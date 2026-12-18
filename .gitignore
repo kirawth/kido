@@ -1,0 +1,7 @@
+target/
+node_modules/
+.env
+*.log
+web/out/
+web/.next/
+web/.source/
