@@ -45,5 +45,9 @@ tracing.workspace = true
 webpki-roots.workspace = true
 zstd = { version = "0.13", optional = true, default-features = false }
 
+[dev-dependencies]
+kido-test = { path = "../kido-test" }
+tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }
+
 [lints]
 workspace = true

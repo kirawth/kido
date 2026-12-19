@@ -59,7 +59,7 @@ pub(super) fn validate_message(
     classic: bool,
 ) -> Result {
     if let Some(content) = content {
-        length("content", content, 0, 4000)?;
+        length("content", content, 0, 2000)?;
     }
     count("embeds", embeds.len(), 0, 10)?;
     embeds.iter().enumerate().try_for_each(|(index, embed)| validate_embed(&format!("embeds[{index}]"), embed))?;

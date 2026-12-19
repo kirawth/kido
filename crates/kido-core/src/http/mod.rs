@@ -103,7 +103,10 @@ impl HttpBuilder {
         connector.enforce_http(false);
         connector.set_nodelay(true);
         connector.set_connect_timeout(Some(CONNECT_TIMEOUT));
-        #[allow(deprecated, reason = "deprecated only for lacking post-quantum keys; the alternative builds four times as long")]
+        #[allow(
+            deprecated,
+            reason = "deprecated only for lacking post-quantum keys; the alternative builds four times as long"
+        )]
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let tls = rustls::ClientConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()

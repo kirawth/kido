@@ -477,3 +477,238 @@ impl Global {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use hyper::header::HeaderValue;
+    use tokio::time::sleep;
+
+    use super::*;
+
+    const MESSAGES: &str = "/channels/{channel}/messages";
+
+    fn route(template: &'static str, id: u64) -> Route {
+        Route::new(template.into(), &[&id]).unwrap()
+    }
+
+    fn answer(bucket: &str, limit: u32, remaining: u32, reset_after: f64) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        for (name, value) in [
+            ("x-ratelimit-bucket", bucket.to_owned()),
+            ("x-ratelimit-limit", limit.to_string()),
+            ("x-ratelimit-remaining", remaining.to_string()),
+            ("x-ratelimit-reset-after", reset_after.to_string()),
+        ] {
+            headers.insert(name, HeaderValue::from_str(&value).unwrap());
+        }
+        headers
+    }
+
+    fn refused(scope: &'static str, retry_after: f64) -> (HeaderMap, Vec<u8>) {
+        let mut headers = HeaderMap::new();
+        headers.insert("x-ratelimit-scope", HeaderValue::from_static(scope));
+        (headers, format!(r#"{{"retry_after":{retry_after},"global":{}}}"#, scope == "global").into_bytes())
+    }
+
+    /// Discord's side of one bucket: a fixed window that starts with the first request.
+    struct Server {
+        limit: u32,
+        window: Duration,
+        state: Mutex<(Option<Instant>, u32)>,
+        order: Mutex<Vec<u32>>,
+    }
+
+    impl Server {
+        fn new(limit: u32, window: Duration) -> Self {
+            Self { limit, window, state: Mutex::default(), order: Mutex::default() }
+        }
+
+        async fn handle(&self, id: u32) -> (StatusCode, HeaderMap) {
+            sleep(Duration::from_millis(20)).await;
+            let answer = {
+                let now = Instant::now();
+                let mut state = lock(&self.state);
+                if state.0.is_none_or(|reset| reset <= now) {
+                    *state = (Some(now + self.window), 0);
+                }
+                let reset_after = (state.0.unwrap() - now).as_secs_f64();
+                if state.1 == self.limit {
+                    (StatusCode::TOO_MANY_REQUESTS, answer("m", self.limit, 0, reset_after))
+                } else {
+                    state.1 += 1;
+                    lock(&self.order).push(id);
+                    (StatusCode::OK, answer("m", self.limit, self.limit - state.1, reset_after))
+                }
+            };
+            sleep(Duration::from_millis(20)).await;
+            answer
+        }
+    }
+
+    async fn send(limiter: &RateLimiter, route: &Route, server: &Server, id: u32) -> StatusCode {
+        let permit = limiter.acquire(&Method::POST, route).await.unwrap();
+        let (status, headers) = server.handle(id).await;
+        let _ = permit.finish(status, &headers, b"");
+        status
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn many_requests_to_one_bucket_stay_in_order_and_in_the_limit() {
+        let limiter = RateLimiter::new();
+        let server = Server::new(5, Duration::from_secs(2));
+        let route = route(MESSAGES, 1);
+        let started = Instant::now();
+        let results = futures_util::future::join_all((0..200).map(|id| send(&limiter, &route, &server, id))).await;
+        assert!(results.iter().all(|status| *status == StatusCode::OK));
+        let order = lock(&server.order).clone();
+        assert!(order.is_sorted(), "{order:?}");
+        // 200 requests at 5 per 2 seconds need 39 resets. The limiter may lose the round trips, not more.
+        let elapsed = started.elapsed().as_secs_f64();
+        assert!((78.0..83.0).contains(&elapsed), "{elapsed}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn one_request_at_a_time_until_the_bucket_is_known() {
+        let limiter = RateLimiter::new();
+        let route = route(MESSAGES, 1);
+        let first = limiter.acquire(&Method::GET, &route).await.unwrap();
+        let second = limiter.acquire(&Method::GET, &route);
+        tokio::pin!(second);
+        assert!(tokio::time::timeout(Duration::from_secs(5), &mut second).await.is_err());
+        first.finish(StatusCode::OK, &answer("a", 5, 4, 1.0), b"").ok().unwrap();
+        assert!(tokio::time::timeout(Duration::from_millis(1), second).await.is_ok());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_cancelled_request_gives_its_slot_back() {
+        let limiter = RateLimiter::new();
+        let route = route(MESSAGES, 1);
+        drop(limiter.acquire(&Method::GET, &route).await.unwrap());
+        assert!(tokio::time::timeout(Duration::from_millis(1), limiter.acquire(&Method::GET, &route)).await.is_ok());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn routes_with_the_same_bucket_share_it() {
+        let limiter = RateLimiter::new();
+        let (send, edit) = (route(MESSAGES, 1), route("/channels/{channel}/typing", 1));
+        let other_channel = route("/channels/{channel}/typing", 2);
+        for (route, remaining) in [(&send, 1), (&edit, 0)] {
+            let permit = limiter.acquire(&Method::POST, route).await.unwrap();
+            permit.finish(StatusCode::OK, &answer("shared", 2, remaining, 3.0), b"").ok().unwrap();
+        }
+        let started = Instant::now();
+        drop(limiter.acquire(&Method::POST, &other_channel).await.unwrap());
+        assert_eq!(started.elapsed(), Duration::ZERO);
+        drop(limiter.acquire(&Method::POST, &send).await.unwrap());
+        assert!(started.elapsed() >= Duration::from_secs(3));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_refusal_holds_back_only_its_own_route() {
+        let limiter = RateLimiter::new();
+        let (busy, free) = (route(MESSAGES, 1), route(MESSAGES, 2));
+        for scope in ["user", "shared"] {
+            let permit = limiter.acquire(&Method::POST, &busy).await.unwrap();
+            let (headers, body) = refused(scope, 4.0);
+            let limited = permit.finish(StatusCode::TOO_MANY_REQUESTS, &headers, &body).unwrap_err();
+            assert_eq!((limited.retry_after, limited.too_long), (Duration::from_secs(4), false));
+            let started = Instant::now();
+            drop(limiter.acquire(&Method::POST, &free).await.unwrap());
+            assert_eq!(started.elapsed(), Duration::ZERO);
+            drop(limiter.acquire(&Method::POST, &busy).await.unwrap());
+            assert!(started.elapsed() >= Duration::from_secs(4));
+        }
+        // Shared limits are not the bot's fault and do not count towards the block.
+        assert_eq!(lock(&limiter.invalid).1, 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_global_refusal_holds_back_everything_but_interactions() {
+        let limiter = RateLimiter::new();
+        let any = route(MESSAGES, 1);
+        let permit = limiter.acquire(&Method::POST, &any).await.unwrap();
+        let (headers, body) = refused("global", 2.0);
+        assert!(permit.finish(StatusCode::TOO_MANY_REQUESTS, &headers, &body).is_err());
+
+        let started = Instant::now();
+        let callback = Route::new("/interactions/{id}/{token}/callback".into(), &[&1, &"t"]).unwrap();
+        drop(limiter.acquire(&Method::POST, &callback).await.unwrap());
+        assert_eq!(started.elapsed(), Duration::ZERO);
+        drop(limiter.acquire(&Method::POST, &route(MESSAGES, 2)).await.unwrap());
+        assert!(started.elapsed() >= Duration::from_secs(2));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_cloudflare_block_fails_requests_instead_of_holding_them() {
+        let limiter = RateLimiter::new();
+        let any = route(MESSAGES, 1);
+        let permit = limiter.acquire(&Method::POST, &any).await.unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert("retry-after", HeaderValue::from_static("3000"));
+        assert!(permit.finish(StatusCode::TOO_MANY_REQUESTS, &headers, b"error code: 1015").unwrap_err().too_long);
+        assert!(matches!(limiter.acquire(&Method::POST, &any).await, Err(HttpError::RateLimited(_))));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn at_most_fifty_requests_start_per_second() {
+        let limiter = RateLimiter::new();
+        let started = Instant::now();
+        for id in 0..120 {
+            drop(limiter.acquire(&Method::GET, &route(MESSAGES, id)).await.unwrap());
+        }
+        assert_eq!(started.elapsed().as_secs(), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stops_when_the_token_is_refused() {
+        let limiter = RateLimiter::new();
+        let any = route(MESSAGES, 1);
+        for _ in 0..MAX_UNAUTHORIZED {
+            let permit = limiter.acquire(&Method::GET, &any).await.unwrap();
+            let _ = permit.finish(StatusCode::UNAUTHORIZED, &HeaderMap::new(), b"");
+        }
+        assert!(matches!(limiter.acquire(&Method::GET, &any).await, Err(HttpError::InvalidToken)));
+        let webhook = Route::new("/webhooks/{id}/{token}".into(), &[&1, &"t"]).unwrap();
+        assert!(limiter.acquire(&Method::GET, &webhook).await.is_ok());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn pauses_before_discord_blocks_the_address() {
+        let limiter = RateLimiter::new();
+        for _ in 0..MAX_INVALID {
+            limiter.count_invalid();
+        }
+        let any = route(MESSAGES, 1);
+        assert!(matches!(limiter.acquire(&Method::GET, &any).await, Err(HttpError::TooManyInvalidRequests)));
+        tokio::time::advance(INVALID_WINDOW).await;
+        assert!(limiter.acquire(&Method::GET, &any).await.is_ok());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_queue_of_a_bucket_is_bounded() {
+        let limiter = RateLimiter::new();
+        let route = route(MESSAGES, 1);
+        let _first = limiter.acquire(&Method::GET, &route).await.unwrap();
+        let waiting = futures_util::future::join_all((0..MAX_WAITING).map(|_| limiter.acquire(&Method::GET, &route)));
+        let one_more = async {
+            sleep(Duration::from_millis(1)).await;
+            limiter.acquire(&Method::GET, &route).await
+        };
+        tokio::select! {
+            _ = waiting => unreachable!("the first request never finishes"),
+            result = one_more => assert!(matches!(result, Err(HttpError::QueueFull))),
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn idle_buckets_are_dropped() {
+        let limiter = RateLimiter::new();
+        for id in 0..20_000 {
+            let route = route(MESSAGES, id);
+            let permit = limiter.acquire(&Method::GET, &route).await.unwrap();
+            let _ = permit.finish(StatusCode::OK, &answer("m", 5, 4, 1.0), b"");
+        }
+        let kept: usize = limiter.shards.iter().map(|shard| lock(shard).buckets.len()).sum();
+        assert!(kept < 3_000, "{kept}");
+    }
+}

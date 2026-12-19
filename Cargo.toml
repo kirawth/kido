@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/kido-core"]
+members = ["crates/*"]
 exclude = ["benches", "web"]
 
 [workspace.package]
