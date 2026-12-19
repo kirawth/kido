@@ -1,0 +1,261 @@
+//! The REST client.
+//!
+//! [`Http`] has a typed method for every operation a bot can use. Each one returns a [`Request`]
+//! that is sent when awaited. [`Http::raw`] reaches routes that are newer than this version of Kido.
+//! Rate limits, retries and errors work the same for both.
+
+mod api;
+mod error;
+mod ratelimit;
+mod raw;
+mod request;
+mod route;
+
+use std::fmt::Display;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use bytes::Bytes;
+use http_body_util::{BodyExt, Full, Limited};
+use hyper::header::{AUTHORIZATION, CONTENT_TYPE, HeaderValue, USER_AGENT};
+use hyper::{HeaderMap, Method, StatusCode};
+use hyper_rustls::HttpsConnector;
+use hyper_util::client::legacy::Client;
+use hyper_util::client::legacy::connect::HttpConnector;
+use hyper_util::rt::{TokioExecutor, TokioTimer};
+
+pub use error::{DiscordError, FieldError, HttpError};
+pub use raw::{Raw, RawRequest};
+pub use request::{Request, Search};
+
+use ratelimit::RateLimiter;
+use request::{Builder, Content, Parts};
+use route::Route;
+
+const BASE_URL: &str = "https://discord.com/api/v10";
+const AGENT: &str = concat!("DiscordBot (https://github.com/kirawth/kido, ", env!("CARGO_PKG_VERSION"), ")");
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// How often a request is sent at most, counting the first time.
+const MAX_ATTEMPTS: u32 = 4;
+/// No answer of Discord comes near this. It stops a broken proxy from filling the memory.
+const MAX_ANSWER: usize = 64 * 1024 * 1024;
+
+/// A REST client. Clones share connections and rate limits.
+#[derive(Clone)]
+pub struct Http(Arc<Inner>);
+
+struct Inner {
+    client: Client<HttpsConnector<HttpConnector>, Full<Bytes>>,
+    limiter: RateLimiter,
+    token: Option<HeaderValue>,
+    base_url: Box<str>,
+    timeout: Duration,
+    observer: Option<Observer>,
+}
+
+type Observer = Box<dyn Fn(&RequestInfo<'_>) + Send + Sync>;
+
+/// What a request observer sees. Holds no tokens and no content.
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct RequestInfo<'a> {
+    /// The HTTP method.
+    pub method: &'a Method,
+    /// The route without its parameters, such as `/channels/{channel_id}/messages`.
+    pub route: &'a str,
+    /// Discord's answer. `None` if there was none.
+    pub status: Option<StatusCode>,
+    /// Time from sending to the end of the answer.
+    pub duration: Duration,
+}
+
+/// Settings for an [`Http`] client.
+#[must_use]
+pub struct HttpBuilder {
+    token: Option<HeaderValue>,
+    base_url: Box<str>,
+    timeout: Duration,
+    observer: Option<Observer>,
+}
+
+impl HttpBuilder {
+    /// Sends requests to another server, such as a proxy. Defaults to `https://discord.com/api/v10`.
+    pub fn base_url(mut self, url: &str) -> Self {
+        self.base_url = url.trim_end_matches('/').into();
+        self
+    }
+
+    /// Longest time one attempt may take. 30 seconds by default.
+    pub fn timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
+    }
+
+    /// Calls a function after every attempt to send a request.
+    pub fn observer(mut self, observer: impl Fn(&RequestInfo<'_>) + Send + Sync + 'static) -> Self {
+        self.observer = Some(Box::new(observer));
+        self
+    }
+
+    /// Creates the client.
+    pub fn build(self) -> Http {
+        let mut connector = HttpConnector::new();
+        connector.enforce_http(false);
+        connector.set_nodelay(true);
+        connector.set_connect_timeout(Some(CONNECT_TIMEOUT));
+        #[allow(deprecated, reason = "deprecated only for lacking post-quantum keys; the alternative builds four times as long")]
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let tls = rustls::ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .expect("ring supports the default TLS versions")
+            .with_root_certificates(webpki_roots::TLS_SERVER_ROOTS.iter().cloned().collect::<rustls::RootCertStore>())
+            .with_no_client_auth();
+        let connector = hyper_rustls::HttpsConnectorBuilder::new()
+            .with_tls_config(tls)
+            .https_or_http()
+            .enable_all_versions()
+            .wrap_connector(connector);
+        let client = Client::builder(TokioExecutor::new())
+            .timer(TokioTimer::new())
+            .pool_timer(TokioTimer::new())
+            .http2_adaptive_window(true)
+            .http2_keep_alive_interval(Duration::from_secs(30))
+            .build(connector);
+        Http(Arc::new(Inner {
+            client,
+            limiter: RateLimiter::new(),
+            token: self.token,
+            base_url: self.base_url,
+            timeout: self.timeout,
+            observer: self.observer,
+        }))
+    }
+}
+
+impl std::fmt::Debug for Http {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Http").field("base_url", &self.0.base_url).finish_non_exhaustive()
+    }
+}
+
+impl Http {
+    /// A client with default settings.
+    pub fn new(token: &str) -> Self {
+        Self::builder(token).build()
+    }
+
+    /// Starts from a bot token. An empty one is fine for routes with their own token, such as webhooks.
+    pub fn builder(token: &str) -> HttpBuilder {
+        let token = token.trim().trim_start_matches("Bot ");
+        let token =
+            HeaderValue::from_str(&format!("Bot {token}")).ok().filter(|_| !token.is_empty()).map(|mut value| {
+                value.set_sensitive(true);
+                value
+            });
+        HttpBuilder { token, base_url: BASE_URL.into(), timeout: Duration::from_secs(30), observer: None }
+    }
+
+    /// Requests to any route, for what Discord added after this version of Kido.
+    pub fn raw(&self) -> Raw<'_> {
+        Raw(self)
+    }
+
+    fn request(&self, method: Method, template: &'static str, params: &[&dyn Display]) -> Builder {
+        let parts =
+            Route::new(template.into(), params).map(|route| Parts { method, route, content: Content::default() });
+        Builder { http: self.clone(), parts }
+    }
+
+    /// Sends a request, repeating it where that is safe.
+    async fn send(&self, parts: &Parts) -> Result<(StatusCode, Bytes), HttpError> {
+        let repeatable = parts.method != Method::POST && parts.method != Method::PATCH;
+        let mut attempt = 1;
+        loop {
+            let permit = self.0.limiter.acquire(&parts.method, &parts.route).await?;
+            let sent = Instant::now();
+            let result = self.attempt(parts).await;
+            if let Some(observer) = &self.0.observer {
+                observer(&RequestInfo {
+                    method: &parts.method,
+                    route: &parts.route.template,
+                    status: result.as_ref().ok().map(|answer| answer.0),
+                    duration: sent.elapsed(),
+                });
+            }
+            let error = match result {
+                Ok((status, headers, body)) => {
+                    let limited = permit.finish(status, &headers, &body).err();
+                    if status.is_success() {
+                        return Ok((status, body));
+                    }
+                    if let Some(limited) = limited {
+                        if limited.too_long || attempt == MAX_ATTEMPTS {
+                            return Err(HttpError::RateLimited(limited.retry_after));
+                        }
+                        // The limiter holds the next attempt back for as long as needed.
+                        attempt += 1;
+                        continue;
+                    }
+                    let error =
+                        DiscordError::parse(format!("{} {}", parts.method, parts.route.template), status, &body);
+                    if !status.is_server_error() || !repeatable {
+                        return Err(Box::new(error).into());
+                    }
+                    Box::new(error).into()
+                }
+                Err(Failure { error, sent }) if repeatable || !sent => error,
+                Err(Failure { error, .. }) => return Err(error),
+            };
+            if attempt == MAX_ATTEMPTS {
+                return Err(error);
+            }
+            let wait = Duration::from_millis(250 << attempt).mul_f64(0.5 + fastrand::f64() / 2.0);
+            tracing::debug!(route = %parts.route.template, %error, ?wait, "request failed, trying again");
+            tokio::time::sleep(wait).await;
+            attempt += 1;
+        }
+    }
+
+    async fn attempt(&self, parts: &Parts) -> Result<(StatusCode, HeaderMap, Bytes), Failure> {
+        let before_sending =
+            |error: hyper::http::Error| Failure { error: HttpError::InvalidRoute(error.to_string()), sent: true };
+        let mut request = hyper::Request::builder()
+            .method(parts.method.clone())
+            .uri(format!("{}{}{}", self.0.base_url, parts.route.path, parts.content.query))
+            .header(USER_AGENT, AGENT);
+        if let Some(token) = self.0.token.as_ref().filter(|_| !parts.route.own_token) {
+            request = request.header(AUTHORIZATION, token);
+        }
+        if let Some(content_type) = &parts.content.content_type {
+            request = request.header(CONTENT_TYPE, content_type);
+        }
+        if let Some(reason) = &parts.content.reason {
+            request = request.header("x-audit-log-reason", reason);
+        }
+        let request = request.body(Full::new(parts.content.body.clone())).map_err(before_sending)?;
+
+        let exchange = async {
+            let answer =
+                self.0.client.request(request).await.map_err(|error| Failure {
+                    sent: !error.is_connect(),
+                    error: HttpError::Connection(error.into()),
+                })?;
+            let (head, body) = answer.into_parts();
+            let body = Limited::new(body, MAX_ANSWER)
+                .collect()
+                .await
+                .map_err(|error| Failure { error: HttpError::Connection(error), sent: true })?;
+            Ok((head.status, head.headers, body.to_bytes()))
+        };
+        tokio::time::timeout(self.0.timeout, exchange)
+            .await
+            .unwrap_or(Err(Failure { error: HttpError::Timeout, sent: true }))
+    }
+}
+
+/// An attempt without an answer.
+struct Failure {
+    error: HttpError,
+    /// Whether Discord may have received the request.
+    sent: bool,
+}

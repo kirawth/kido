@@ -1,0 +1,283 @@
+use std::fmt::Display;
+use std::future::{Future, IntoFuture};
+use std::marker::PhantomData;
+use std::pin::Pin;
+use std::time::Duration;
+
+use bytes::Bytes;
+use hyper::header::HeaderValue;
+use hyper::{Method, StatusCode};
+use percent_encoding::utf8_percent_encode;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+
+use super::route::{ESCAPED, Route};
+use super::{Http, HttpError};
+use crate::model::File;
+use crate::model::body::MessageBody;
+
+type Decode<T> = fn(StatusCode, &Bytes) -> Result<T, serde_json::Error>;
+
+/// A request that is sent when awaited.
+///
+/// ```no_run
+/// # async fn example(http: kido_core::http::Http) -> Result<(), kido_core::http::HttpError> {
+/// # let (channel, message) = (1.into(), 2.into());
+/// http.delete_message(channel, message).reason("spam").await?;
+/// # Ok(())
+/// # }
+/// ```
+#[must_use = "a request is only sent when awaited"]
+pub struct Request<T, Q = ()> {
+    http: Http,
+    parts: Result<Parts, HttpError>,
+    decode: Decode<T>,
+    query: PhantomData<fn(Q)>,
+}
+
+pub(super) struct Parts {
+    pub method: Method,
+    pub route: Route,
+    pub content: Content,
+}
+
+/// Everything a request carries besides its route.
+#[derive(Default)]
+pub(super) struct Content {
+    /// Empty, or starts with `?`.
+    pub query: String,
+    pub reason: Option<HeaderValue>,
+    pub content_type: Option<HeaderValue>,
+    pub body: Bytes,
+}
+
+impl<T, Q> Request<T, Q> {
+    /// Shown in the guild's audit log, up to 512 characters.
+    pub fn reason(mut self, reason: &str) -> Self {
+        if let Ok(parts) = &mut self.parts {
+            parts.content.reason(reason);
+        }
+        self
+    }
+}
+
+impl<T, Q: Serialize> Request<T, Q> {
+    /// Sets the optional parameters.
+    pub fn query(mut self, query: Q) -> Self {
+        self.parts = self.parts.and_then(|mut parts| {
+            parts.content.query(&query)?;
+            Ok(parts)
+        });
+        self
+    }
+}
+
+impl<T: Send + 'static, Q> IntoFuture for Request<T, Q> {
+    type Output = Result<T, HttpError>;
+    type IntoFuture = Pin<Box<dyn Future<Output = Self::Output> + Send>>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        let Self { http, parts, decode, .. } = self;
+        Box::pin(async move {
+            let parts = parts?;
+            let (status, body) = http.send(&parts).await?;
+            decode(status, &body).map_err(|source| HttpError::Deserialize {
+                route: format!("{} {}", parts.method, parts.route.template),
+                source,
+            })
+        })
+    }
+}
+
+/// A request whose answer type is not chosen yet.
+pub(super) struct Builder {
+    pub http: Http,
+    pub parts: Result<Parts, HttpError>,
+}
+
+impl Builder {
+    fn change(mut self, change: impl FnOnce(&mut Content) -> Result<(), HttpError>) -> Self {
+        self.parts = self.parts.and_then(|mut parts| {
+            change(&mut parts.content)?;
+            Ok(parts)
+        });
+        self
+    }
+
+    pub fn query(self, query: impl Serialize) -> Self {
+        self.change(|content| content.query(&query))
+    }
+
+    pub fn body(self, body: &(impl Serialize + ?Sized)) -> Self {
+        self.change(|content| content.json(body))
+    }
+
+    pub fn message(self, body: impl MessageBody) -> Self {
+        self.change(|content| content.message(body))
+    }
+
+    pub fn form(self, form: Form) -> Self {
+        self.change(|content| {
+            content.form(form);
+            Ok(())
+        })
+    }
+
+    fn decode<T, Q>(self, decode: Decode<T>) -> Request<T, Q> {
+        Request { http: self.http, parts: self.parts, decode, query: PhantomData }
+    }
+
+    pub fn json<T: DeserializeOwned, Q>(self) -> Request<T, Q> {
+        self.decode(|_, body| serde_json::from_slice(body))
+    }
+
+    /// Reads an empty answer as `null`, so it fits `()`, `Option` and `Value`.
+    pub fn json_or_empty<T: DeserializeOwned + 'static, Q>(self) -> Request<T, Q> {
+        self.decode(|_, body| {
+            if body.is_empty() || is_unit::<T>() {
+                serde_json::from_slice(b"null")
+            } else {
+                serde_json::from_slice(body)
+            }
+        })
+    }
+
+    /// For routes that answer 204 when there is nothing to return.
+    pub fn optional<T: DeserializeOwned, Q>(self) -> Request<Option<T>, Q> {
+        self.decode(|_, body| if body.is_empty() { Ok(None) } else { serde_json::from_slice(body).map(Some) })
+    }
+
+    pub fn empty<Q>(self) -> Request<(), Q> {
+        self.decode(|_, _| Ok(()))
+    }
+
+    pub fn bytes<Q>(self) -> Request<Bytes, Q> {
+        self.decode(|_, body| Ok(body.clone()))
+    }
+
+    pub fn search<T: DeserializeOwned, Q>(self) -> Request<Search<T>, Q> {
+        self.decode(|status, body| {
+            if status != StatusCode::ACCEPTED {
+                return serde_json::from_slice(body).map(Search::Found);
+            }
+            #[derive(serde::Deserialize)]
+            struct Pending {
+                #[serde(default)]
+                retry_after: f64,
+            }
+            let pending: Pending = serde_json::from_slice(body)?;
+            Ok(Search::Indexing { retry_after: Duration::try_from_secs_f64(pending.retry_after).unwrap_or_default() })
+        })
+    }
+}
+
+/// Answer to a search.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Search<T> {
+    /// The results.
+    Found(T),
+    /// Discord is still building the search index. Try again later.
+    Indexing {
+        /// How long Discord suggests waiting. Zero means "a short while".
+        retry_after: Duration,
+    },
+}
+
+impl Content {
+    pub fn reason(&mut self, reason: &str) {
+        // Escaped text is ASCII, which is always a valid header.
+        self.reason = HeaderValue::from_str(&utf8_percent_encode(reason, ESCAPED).to_string()).ok();
+    }
+
+    pub fn json(&mut self, body: &(impl Serialize + ?Sized)) -> Result<(), HttpError> {
+        self.body = serde_json::to_vec(body).map_err(HttpError::Serialize)?.into();
+        self.content_type = Some(HeaderValue::from_static("application/json"));
+        Ok(())
+    }
+
+    /// A body that is checked first and may carry files.
+    pub fn message(&mut self, mut body: impl MessageBody) -> Result<(), HttpError> {
+        body.prepare()?;
+        let files = body.take_files();
+        if files.is_empty() {
+            return self.json(&body);
+        }
+        let mut form = Form::new();
+        form.json("payload_json", &serde_json::to_vec(&body).map_err(HttpError::Serialize)?);
+        for (index, file) in files.iter().enumerate() {
+            form.file(&format!("files[{index}]"), file);
+        }
+        self.form(form);
+        Ok(())
+    }
+
+    fn form(&mut self, form: Form) {
+        self.content_type = HeaderValue::from_str(&format!("multipart/form-data; boundary={}", form.boundary)).ok();
+        self.body = form.finish();
+    }
+
+    /// Writes an object as `key=value` pairs. Lists repeat their key.
+    pub fn query(&mut self, query: &impl Serialize) -> Result<(), HttpError> {
+        let Value::Object(entries) = serde_json::to_value(query).map_err(HttpError::Serialize)? else { return Ok(()) };
+        for (key, value) in entries {
+            let values = if let Value::Array(values) = value { values } else { vec![value] };
+            for value in values {
+                let text = value.as_str().map_or_else(|| value.to_string(), str::to_owned);
+                self.query.push(if self.query.is_empty() { '?' } else { '&' });
+                self.query.extend(utf8_percent_encode(&key, ESCAPED));
+                self.query.push('=');
+                self.query.extend(utf8_percent_encode(&text, ESCAPED));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A `multipart/form-data` body.
+pub(super) struct Form {
+    boundary: String,
+    body: Vec<u8>,
+}
+
+impl Form {
+    pub fn new() -> Self {
+        // 128 random bits cannot turn up inside a file by accident.
+        Self { boundary: format!("kido-{:032x}", fastrand::u128(..)), body: Vec::new() }
+    }
+
+    fn part(&mut self, name: &str, extra: impl Display, content: &[u8]) {
+        let head = format!("--{}\r\nContent-Disposition: form-data; name=\"{name}\"{extra}\r\n\r\n", self.boundary);
+        self.body.reserve(head.len() + content.len() + 2);
+        self.body.extend_from_slice(head.as_bytes());
+        self.body.extend_from_slice(content);
+        self.body.extend_from_slice(b"\r\n");
+    }
+
+    pub fn text(&mut self, name: &str, text: &str) {
+        self.part(name, "", text.as_bytes());
+    }
+
+    fn json(&mut self, name: &str, json: &[u8]) {
+        self.part(name, "\r\nContent-Type: application/json", json);
+    }
+
+    pub fn file(&mut self, name: &str, file: &File) {
+        // Quotes and line breaks would end the header early.
+        let filename = file.name.replace('"', "%22").replace('\r', "%0D").replace('\n', "%0A");
+        self.part(
+            name,
+            format_args!("; filename=\"{filename}\"\r\nContent-Type: application/octet-stream"),
+            &file.bytes,
+        );
+    }
+
+    fn finish(mut self) -> Bytes {
+        self.body.extend_from_slice(format!("--{}--\r\n", self.boundary).as_bytes());
+        self.body.into()
+    }
+}
+
+fn is_unit<T: 'static>() -> bool {
+    std::any::TypeId::of::<T>() == std::any::TypeId::of::<()>()
+}
