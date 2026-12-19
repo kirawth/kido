@@ -133,7 +133,7 @@ pub struct AuditLog {
     pub webhooks: Vec<Webhook>,
     pub guild_scheduled_events: Vec<ScheduledEvent>,
     pub threads: Vec<Channel>,
-    pub application_commands: Vec<Command>,
+    pub application_commands: Vec<ApplicationCommand>,
     pub auto_moderation_rules: Vec<AutoModerationRule>,
 }
 }
@@ -171,7 +171,7 @@ pub struct AutoModerationRule {
     pub name: String,
     pub event_type: AutoModerationEvent,
     pub actions: Vec<AutoModerationAction>,
-    pub trigger_type: u32,
+    pub trigger_type: AutoModerationTrigger,
     pub enabled: bool,
     pub exempt_roles: Vec<RoleId>,
     pub exempt_channels: Vec<ChannelId>,
@@ -200,7 +200,7 @@ object! {
 /// Discord auto moderation action object.
 pub struct AutoModerationAction {
     #[serde(rename = "type")]
-    pub kind: u32,
+    pub kind: AutoModerationActionType,
     pub metadata: ActionMetadata,
 }
 }

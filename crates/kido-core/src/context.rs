@@ -1,0 +1,409 @@
+//! What handlers get besides their input.
+
+use std::fmt;
+use std::marker::PhantomData;
+use std::ops::Deref;
+use std::sync::Arc;
+
+use crate::client::Client;
+use crate::command::{Autocomplete, Options};
+use crate::component::SelectValue;
+use crate::handler::{State, kind};
+use crate::http::Http;
+use crate::middleware::Middleware;
+use crate::model::event::{InteractionCreate, MessageCreate};
+use crate::model::*;
+use crate::reply::{Phase, Place, Reply, Responder};
+use crate::{Error, Result};
+
+/// The context of a command. `S` is the bot's state, `M` the middleware of the command.
+///
+/// It dereferences to [`BaseContext`], which has most of the methods.
+pub struct Context<S, M: Middleware<S> = (), K = kind::Command> {
+    base: BaseContext<S>,
+    output: M::Output,
+    kind: PhantomData<fn() -> K>,
+}
+
+/// The context of a component.
+pub type ComponentContext<S, M = ()> = Context<S, M, kind::Component>;
+/// The context of a submitted modal.
+pub type ModalContext<S, M = ()> = Context<S, M, kind::Modal>;
+
+impl<S, M: Middleware<S>, K> Context<S, M, K> {
+    pub(crate) fn new(base: BaseContext<S>, output: M::Output) -> Self {
+        Self { base, output, kind: PhantomData }
+    }
+
+    /// What the middleware returned.
+    pub fn middleware(&self) -> &M::Output {
+        &self.output
+    }
+
+    /// The part that is the same for every handler. It is cheap to clone and can be sent to other tasks.
+    pub fn base(&self) -> &BaseContext<S> {
+        &self.base
+    }
+}
+
+impl<S, M: Middleware<S>, K> Deref for Context<S, M, K> {
+    type Target = BaseContext<S>;
+
+    fn deref(&self) -> &BaseContext<S> {
+        &self.base
+    }
+}
+
+/// The context every handler and middleware shares.
+pub struct BaseContext<S>(pub(crate) Arc<Call<S>>);
+
+impl<S> Clone for BaseContext<S> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+impl<S> fmt::Debug for BaseContext<S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("BaseContext").field("name", &self.0.name).finish_non_exhaustive()
+    }
+}
+
+pub(crate) struct Call<S> {
+    pub client: Client<S>,
+    pub origin: Origin,
+    pub name: Box<str>,
+    pub responder: Responder,
+}
+
+pub(crate) enum Origin {
+    Interaction(Arc<InteractionCreate>),
+    /// A prefix command, with its arguments in the form of a slash command.
+    Message {
+        message: Arc<MessageCreate>,
+        data: Box<CommandData>,
+    },
+}
+
+impl<S> BaseContext<S> {
+    pub(crate) fn new(client: Client<S>, origin: Origin, name: Box<str>) -> Self {
+        Self(Arc::new(Call { client, origin, name, responder: Responder::default() }))
+    }
+
+    /// The bot.
+    pub fn client(&self) -> &Client<S> {
+        &self.0.client
+    }
+
+    /// The bot's state.
+    pub fn state(&self) -> &S {
+        self.0.client.state()
+    }
+
+    /// The REST client.
+    pub fn http(&self) -> &Http {
+        self.0.client.http()
+    }
+
+    /// What runs: the full command name such as `ticket close`, or the pattern of the custom ID.
+    pub fn name(&self) -> &str {
+        &self.0.name
+    }
+
+    /// The interaction. `None` for prefix commands.
+    pub fn interaction(&self) -> Option<&Interaction> {
+        match &self.0.origin {
+            Origin::Interaction(interaction) => Some(interaction),
+            Origin::Message { .. } => None,
+        }
+    }
+
+    /// The message with a prefix command. `None` for interactions.
+    pub fn command_message(&self) -> Option<&Message> {
+        match &self.0.origin {
+            Origin::Interaction(_) => None,
+            Origin::Message { message, .. } => Some(message),
+        }
+    }
+
+    /// Who used the command or component.
+    pub fn user(&self) -> &User {
+        match &self.0.origin {
+            Origin::Interaction(interaction) => {
+                interaction.user().expect("interactions without a user are not dispatched")
+            }
+            Origin::Message { message, .. } => &message.author,
+        }
+    }
+
+    /// The user's member data. `None` outside guilds.
+    pub fn member(&self) -> Option<&Member> {
+        match &self.0.origin {
+            Origin::Interaction(interaction) => interaction.member.as_ref(),
+            Origin::Message { message, .. } => message.member.as_ref(),
+        }
+    }
+
+    /// The guild. `None` in direct messages.
+    pub fn guild_id(&self) -> Option<GuildId> {
+        match &self.0.origin {
+            Origin::Interaction(interaction) => interaction.guild_id,
+            Origin::Message { message, .. } => message.guild_id,
+        }
+    }
+
+    /// The channel.
+    pub fn channel_id(&self) -> ChannelId {
+        match &self.0.origin {
+            Origin::Interaction(interaction) => interaction.channel_id.unwrap_or_default(),
+            Origin::Message { message, .. } => message.channel_id,
+        }
+    }
+
+    /// The user's permissions in this channel. Empty outside guilds.
+    ///
+    /// Interactions carry them. A prefix command has to ask Discord.
+    pub async fn permissions(&self) -> Result<Permissions> {
+        match &self.0.origin {
+            Origin::Interaction(interaction) => {
+                Ok(interaction.member.as_ref().and_then(|member| member.permissions).unwrap_or_default())
+            }
+            Origin::Message { message, .. } if message.guild_id.is_some() => {
+                Ok(self.http().get_channel_member_permissions(message.channel_id, message.author.id).await?.permissions)
+            }
+            Origin::Message { .. } => Ok(Permissions::empty()),
+        }
+    }
+
+    /// The user's language, if Discord sent it.
+    pub fn locale(&self) -> Option<&Locale> {
+        self.interaction()?.locale.as_ref()
+    }
+
+    /// Answers the user.
+    ///
+    /// The first call responds to the interaction, or fills in the answer after a [`defer`](Self::defer).
+    /// Later calls send further messages. A prefix command gets a reply to its message.
+    pub async fn reply(&self, message: impl Into<CreateMessage>) -> Result<Reply> {
+        let message = message.into();
+        let http = self.http().clone();
+        let interaction = match &self.0.origin {
+            Origin::Interaction(interaction) => interaction,
+            Origin::Message { message: command, .. } => {
+                let sent = http.create_message(command.channel_id, message.reply_to(command.id)).await?;
+                return Ok(Reply { http, place: Place::Channel(Box::new(sent)) });
+            }
+        };
+        let (application, token) = (interaction.application_id, &interaction.token);
+        let original = Reply { http: http.clone(), place: Place::Original(application, token.clone()) };
+        match self.0.responder.claim(&[Phase::Open, Phase::Thinking]).await {
+            Ok(claim) if claim.from == Phase::Open => {
+                self.respond(interaction, InteractionResponse::Message(Box::new(message))).await?;
+                claim.answered(Phase::Replied);
+                Ok(original)
+            }
+            Ok(claim) => {
+                original.edit(message).await?;
+                claim.answered(Phase::Replied);
+                Ok(original)
+            }
+            Err(_) => {
+                let sent = token.follow_up(&http, application, message).await?;
+                Ok(Reply { http, place: Place::FollowUp(application, token.clone(), Box::new(sent)) })
+            }
+        }
+    }
+
+    /// Shows "thinking" until [`reply`](Self::reply) is called, which may then take up to 15 minutes.
+    ///
+    /// Does nothing if something was already answered. A prefix command shows "typing" instead.
+    pub async fn defer(&self) -> Result {
+        self.defer_as(InteractionResponse::DeferMessage { ephemeral: false }, Phase::Thinking).await
+    }
+
+    /// Like [`defer`](Self::defer), but only the user sees it and the answer.
+    pub async fn defer_ephemeral(&self) -> Result {
+        self.defer_as(InteractionResponse::DeferMessage { ephemeral: true }, Phase::Thinking).await
+    }
+
+    pub(crate) async fn defer_as(&self, response: InteractionResponse, phase: Phase) -> Result {
+        let Some(interaction) = self.interaction() else {
+            return Ok(self.http().trigger_typing_indicator(self.channel_id()).await?);
+        };
+        if let Ok(claim) = self.0.responder.claim(&[Phase::Open]).await {
+            self.respond(interaction, response).await?;
+            claim.answered(phase);
+        }
+        Ok(())
+    }
+
+    async fn respond(&self, interaction: &Interaction, response: InteractionResponse) -> Result {
+        Ok(self.http().create_interaction_response(interaction.id, &interaction.token, response).await?)
+    }
+
+    /// Sends a response that is only possible as the first one.
+    async fn respond_first(&self, response: InteractionResponse, name: &'static str) -> Result {
+        let interaction = self.interaction().ok_or(ResponseError::Prefix(name))?;
+        let claim = self.0.responder.claim(&[Phase::Open]).await.map_err(|_| ResponseError::Late(name))?;
+        self.respond(interaction, response).await?;
+        claim.answered(Phase::Replied);
+        Ok(())
+    }
+
+    /// Changes the message a component or modal belongs to.
+    async fn update_message(&self, message: EditMessage) -> Result {
+        let interaction = self.interaction().ok_or(ResponseError::Prefix("an update"))?;
+        match self.0.responder.claim(&[Phase::Open]).await {
+            Ok(claim) => {
+                self.respond(interaction, InteractionResponse::Update(Box::new(message))).await?;
+                claim.answered(Phase::Updated);
+            }
+            Err(Phase::Updated) => {
+                let webhook = interaction.token.webhook(interaction.application_id);
+                self.http().update_original_webhook_message(webhook, interaction.token.expose(), message).await?;
+            }
+            Err(_) => {
+                let target = interaction.message.as_ref().ok_or(ResponseError::NoMessage)?;
+                self.http().update_message(target.channel_id, target.id, message).await?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn options(&self) -> Result<Options<'_>> {
+        match &self.0.origin {
+            Origin::Interaction(interaction) => match &interaction.data {
+                InteractionData::Command(data) | InteractionData::Autocomplete(data) => Ok(Options::new(data)),
+                _ => Err(ResponseError::NoCommand.into()),
+            },
+            Origin::Message { data, .. } => Ok(Options::new(data)),
+        }
+    }
+}
+
+/// Why a response is not possible here.
+#[derive(Debug, thiserror::Error)]
+enum ResponseError {
+    #[error("{0} is not possible for a prefix command")]
+    Prefix(&'static str),
+    #[error("{0} has to be the first response, but something was already answered")]
+    Late(&'static str),
+    #[error("the interaction has no message to update")]
+    NoMessage,
+    #[error("the interaction is not a command")]
+    NoCommand,
+}
+
+impl<S, M: Middleware<S>> Context<S, M, kind::Command> {
+    /// Opens a form. It has to be the first response.
+    pub async fn open(&self, form: ModalForm) -> Result {
+        self.respond_first(InteractionResponse::Modal(form), "a form").await
+    }
+
+    /// Launches the app's Activity. It has to be the first response.
+    pub async fn launch_activity(&self) -> Result {
+        self.respond_first(InteractionResponse::LaunchActivity, "an Activity").await
+    }
+}
+
+impl<S, M: Middleware<S>> Context<S, M, kind::Component> {
+    /// Opens a form. It has to be the first response.
+    pub async fn open(&self, form: ModalForm) -> Result {
+        self.respond_first(InteractionResponse::Modal(form), "a form").await
+    }
+
+    /// Launches the app's Activity. It has to be the first response.
+    pub async fn launch_activity(&self) -> Result {
+        self.respond_first(InteractionResponse::LaunchActivity, "an Activity").await
+    }
+
+    /// Changes the message the component sits on.
+    pub async fn update(&self, message: impl Into<EditMessage>) -> Result {
+        self.update_message(message.into()).await
+    }
+
+    /// Acknowledges the click without showing anything. [`update`](Self::update) may follow later.
+    pub async fn defer_update(&self) -> Result {
+        self.defer_as(InteractionResponse::DeferUpdate, Phase::Updated).await
+    }
+
+    /// The message the component sits on.
+    pub fn message(&self) -> Option<&Message> {
+        self.interaction()?.message.as_deref()
+    }
+
+    /// What the user picked in a select menu. Values that do not fit the type are left out.
+    pub fn values<T: SelectValue>(&self) -> Vec<T> {
+        match self.interaction().map(|interaction| &interaction.data) {
+            Some(InteractionData::Component(data)) => {
+                data.values.iter().filter_map(|value| T::read(value, &data.resolved)).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+}
+
+impl<S, M: Middleware<S>> Context<S, M, kind::Modal> {
+    /// Changes the message with the component that opened the form. Fails if a command opened it.
+    pub async fn update(&self, message: impl Into<EditMessage>) -> Result {
+        self.update_message(message.into()).await
+    }
+
+    /// Acknowledges the form without showing anything.
+    pub async fn defer_update(&self) -> Result {
+        self.defer_as(InteractionResponse::DeferUpdate, Phase::Updated).await
+    }
+}
+
+/// The context for suggesting option values.
+pub struct AutocompleteContext<S> {
+    base: BaseContext<S>,
+    /// How many subcommand names to step over.
+    depth: usize,
+}
+
+impl<S> Deref for AutocompleteContext<S> {
+    type Target = BaseContext<S>;
+
+    fn deref(&self) -> &BaseContext<S> {
+        &self.base
+    }
+}
+
+impl<S: State> AutocompleteContext<S> {
+    pub(crate) fn new(base: BaseContext<S>) -> Self {
+        Self { base, depth: 0 }
+    }
+
+    /// The options filled in so far. Discord does not check them yet, so they may not fit their type.
+    pub fn filled_in(&self) -> Result<Options<'_>> {
+        let mut options = self.base.options()?;
+        for _ in 0..self.depth {
+            (_, options) = options.subcommand().ok_or(crate::command::OptionError::SUBCOMMAND)?;
+        }
+        Ok(options)
+    }
+
+    /// Used by derives to go into the chosen subcommand.
+    #[doc(hidden)]
+    pub fn into_subcommand(mut self) -> Result<(String, Self)> {
+        let (name, _) = self.filled_in()?.subcommand().ok_or(crate::command::OptionError::SUBCOMMAND)?;
+        let name = name.to_owned();
+        self.depth += 1;
+        Ok((name, self))
+    }
+
+    /// Used by derives to find the option being typed.
+    #[doc(hidden)]
+    pub fn focused(&self) -> Option<(&str, String)> {
+        let option = self.filled_in().ok()?.focused()?;
+        let text = option.value.as_ref().map(|value| value.as_str().map_or_else(|| value.to_string(), str::to_owned));
+        Some((&option.name, text.unwrap_or_default()))
+    }
+
+    /// Used by derives to ask one source of suggestions.
+    #[doc(hidden)]
+    pub async fn suggest<A: Autocomplete<S>>(&self, input: &str) -> Result<Vec<CommandChoice>, Error> {
+        A::suggest(self, input).await
+    }
+}

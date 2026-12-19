@@ -307,6 +307,25 @@ impl ModalForm {
         self.components.push(component.into());
         self
     }
+
+    /// Fills in a text input before the form opens. Does nothing if there is no text input with this
+    /// custom ID, which is the name of the field for forms from `#[derive(Modal)]`.
+    #[must_use]
+    pub fn prefill(mut self, input: &str, text: impl Param<String>) -> Self {
+        let inputs = self.components.iter_mut().filter_map(|component| match component {
+            AnyComponent::Label(label) => label.component.as_deref_mut(),
+            _ => None,
+        });
+        for component in inputs {
+            if let AnyComponent::TextInput(field) = component
+                && field.custom_id == input
+            {
+                field.value = Some(text.param());
+                break;
+            }
+        }
+        self
+    }
 }
 
 /// The first answer to an interaction.

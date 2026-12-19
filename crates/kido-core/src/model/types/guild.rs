@@ -716,7 +716,7 @@ object! {
 /// Discord invite object.
 pub struct Invite {
     #[serde(rename = "type")]
-    pub kind: u32,
+    pub kind: InviteType,
     pub code: String,
     pub inviter: Option<User>,
     pub max_age: Option<u32>,
@@ -857,7 +857,7 @@ object! {
 pub struct SnapshotChannel {
     pub id: Option<AnyId>,
     #[serde(rename = "type")]
-    pub kind: u32,
+    pub kind: ChannelType,
     pub name: Option<String>,
     pub position: Option<i32>,
     pub topic: Option<String>,
@@ -930,7 +930,7 @@ pub struct Webhook {
     pub id: WebhookId,
     pub name: String,
     #[serde(rename = "type")]
-    pub kind: u32,
+    pub kind: WebhookType,
     pub user: Option<User>,
     pub token: Option<String>,
     pub url: Option<String>,

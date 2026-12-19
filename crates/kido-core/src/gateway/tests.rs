@@ -8,9 +8,9 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::http::Http;
-use crate::model::{ChannelId, UserId};
 use crate::model::event::{MessageCreate, Resumed};
 use crate::model::presence::{Activity, Status};
+use crate::model::{ChannelId, UserId};
 
 struct Bot {
     shards: Shards,

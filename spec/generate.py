@@ -145,10 +145,13 @@ def struct(name, schemas, extra=(), sent=False, doc=None):
             lines.append('    #[serde(skip_serializing_if = "Present::is_unset")]')
             lines.append(f"    pub {field}: Present,")
             continue
-        optional = field in nullable or (field not in required and not plain)
+        forced = f"{name}.{field}" in cfg.PLAIN_FIELDS
+        optional = not forced and (field in nullable or (field not in required and not plain))
         if optional and not rust.startswith("Option<"):
             rust = f"Option<{rust}>"
         attrs = []
+        if forced:
+            attrs.append('deserialize_with = "crate::model::int::or_default"')
         if rust_field(field) != field:
             attrs.append(f'rename = "{field}"')
         if sent and rust.startswith("Option<"):

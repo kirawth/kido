@@ -5,3 +5,4 @@ node_modules/
 web/out/
 web/.next/
 web/.source/
+__pycache__/

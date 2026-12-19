@@ -103,7 +103,7 @@ object! {
 pub struct Channel {
     pub id: ChannelId,
     #[serde(rename = "type")]
-    pub kind: u32,
+    pub kind: ChannelType,
     pub last_message_id: Option<MessageId>,
     pub flags: ChannelFlags,
     pub last_pin_timestamp: Option<Timestamp>,

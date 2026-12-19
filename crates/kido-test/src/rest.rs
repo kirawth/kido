@@ -209,6 +209,8 @@ async fn answer(request: Request<Incoming>, state: Arc<State>) -> Result<Respons
     let reply = queued.or_else(|| state.always.lock().unwrap().get(&key).cloned()).unwrap_or_else(|| {
         if key.ends_with("/callback") {
             Reply::status(204)
+        } else if key.ends_with("/commands") {
+            Reply::json(serde_json::json!([]))
         } else {
             Reply::status(200).body(serde_json::json!({ "id": "1" }))
         }

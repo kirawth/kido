@@ -51,28 +51,40 @@ impl Http {
     pub fn list_application_commands(
         &self,
         application_id: ApplicationId,
-    ) -> Request<Vec<Command>, ListApplicationCommandsQuery> {
+    ) -> Request<Vec<ApplicationCommand>, ListApplicationCommandsQuery> {
         self.request(Method::GET, "/applications/{application_id}/commands", &[&application_id]).json()
     }
 
     /// Set application commands.
     ///
     /// `PUT /applications/{application_id}/commands`
-    pub fn set_application_commands(&self, application_id: ApplicationId, body: &[Command]) -> Request<Vec<Command>> {
+    pub fn set_application_commands(
+        &self,
+        application_id: ApplicationId,
+        body: &[ApplicationCommand],
+    ) -> Request<Vec<ApplicationCommand>> {
         self.request(Method::PUT, "/applications/{application_id}/commands", &[&application_id]).body(body).json()
     }
 
     /// Create application command.
     ///
     /// `POST /applications/{application_id}/commands`
-    pub fn create_application_command(&self, application_id: ApplicationId, body: &Command) -> Request<Command> {
+    pub fn create_application_command(
+        &self,
+        application_id: ApplicationId,
+        body: &ApplicationCommand,
+    ) -> Request<ApplicationCommand> {
         self.request(Method::POST, "/applications/{application_id}/commands", &[&application_id]).body(body).json()
     }
 
     /// Get application command.
     ///
     /// `GET /applications/{application_id}/commands/{command_id}`
-    pub fn get_application_command(&self, application_id: ApplicationId, command_id: CommandId) -> Request<Command> {
+    pub fn get_application_command(
+        &self,
+        application_id: ApplicationId,
+        command_id: CommandId,
+    ) -> Request<ApplicationCommand> {
         self.request(
             Method::GET,
             "/applications/{application_id}/commands/{command_id}",
@@ -100,8 +112,8 @@ impl Http {
         &self,
         application_id: ApplicationId,
         command_id: CommandId,
-        body: &Command,
-    ) -> Request<Command> {
+        body: &ApplicationCommand,
+    ) -> Request<ApplicationCommand> {
         self.request(
             Method::PATCH,
             "/applications/{application_id}/commands/{command_id}",
@@ -224,7 +236,7 @@ impl Http {
         &self,
         application_id: ApplicationId,
         guild_id: GuildId,
-    ) -> Request<Vec<Command>, ListGuildApplicationCommandsQuery> {
+    ) -> Request<Vec<ApplicationCommand>, ListGuildApplicationCommandsQuery> {
         self.request(
             Method::GET,
             "/applications/{application_id}/guilds/{guild_id}/commands",
@@ -240,8 +252,8 @@ impl Http {
         &self,
         application_id: ApplicationId,
         guild_id: GuildId,
-        body: &[Command],
-    ) -> Request<Vec<Command>> {
+        body: &[ApplicationCommand],
+    ) -> Request<Vec<ApplicationCommand>> {
         self.request(
             Method::PUT,
             "/applications/{application_id}/guilds/{guild_id}/commands",
@@ -258,8 +270,8 @@ impl Http {
         &self,
         application_id: ApplicationId,
         guild_id: GuildId,
-        body: &Command,
-    ) -> Request<Command> {
+        body: &ApplicationCommand,
+    ) -> Request<ApplicationCommand> {
         self.request(
             Method::POST,
             "/applications/{application_id}/guilds/{guild_id}/commands",
@@ -293,7 +305,7 @@ impl Http {
         application_id: ApplicationId,
         guild_id: GuildId,
         command_id: CommandId,
-    ) -> Request<Command> {
+    ) -> Request<ApplicationCommand> {
         self.request(
             Method::GET,
             "/applications/{application_id}/guilds/{guild_id}/commands/{command_id}",
@@ -327,8 +339,8 @@ impl Http {
         application_id: ApplicationId,
         guild_id: GuildId,
         command_id: CommandId,
-        body: &Command,
-    ) -> Request<Command> {
+        body: &ApplicationCommand,
+    ) -> Request<ApplicationCommand> {
         self.request(
             Method::PATCH,
             "/applications/{application_id}/guilds/{guild_id}/commands/{command_id}",

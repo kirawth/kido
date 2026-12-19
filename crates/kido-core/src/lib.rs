@@ -1,5 +1,35 @@
-//! Everything that runs a Kido bot. Most people want the `kido` crate, which re-exports this one.
+//! Everything that runs a Kido bot. Most people want the `kido` crate, which re-exports this one
+//! together with the derive macros.
+//!
+//! - [`client`] puts a bot together and runs it.
+//! - [`command`], [`component`] and [`modal`] define what users can do, [`context`] answers them.
+//! - [`middleware`], [`collector`] and [`plugin`] build on these.
+//! - [`http`] and [`gateway`] talk to Discord, [`model`] has its types. None of the three knows about
+//!   the framework above.
 
+pub mod client;
+pub mod collector;
+pub mod command;
+pub mod component;
+pub mod context;
+#[doc(hidden)]
+pub mod custom_id;
 pub mod gateway;
+pub mod handler;
 pub mod http;
+pub mod middleware;
+pub mod modal;
 pub mod model;
+pub mod plugin;
+mod reply;
+
+use std::pin::Pin;
+
+pub use reply::Reply;
+
+/// Any error. Handlers can use `?` on everything.
+pub type Error = Box<dyn std::error::Error + Send + Sync>;
+/// What handlers return.
+pub type Result<T = (), E = Error> = std::result::Result<T, E>;
+
+type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;

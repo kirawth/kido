@@ -1,0 +1,199 @@
+use std::panic::AssertUnwindSafe;
+use std::sync::Arc;
+
+use futures_util::FutureExt;
+use tokio::sync::{Semaphore, mpsc};
+use tokio::task::JoinSet;
+use tokio::time::timeout;
+
+use super::{Client, ErrorContext, GRACE, prefix};
+use crate::context::{BaseContext, Origin};
+use crate::gateway::{AnyEvent, Incoming};
+use crate::handler::State;
+use crate::middleware::Flow;
+use crate::model::event::{Event, EventKind, InteractionCreate, MessageCreate};
+use crate::model::*;
+use crate::{BoxFuture, Error, Result};
+
+/// A handler for one kind of event.
+pub(super) type EventHandler<S> = Arc<dyn Fn(Client<S>, AnyEvent) -> BoxFuture<'static, Result> + Send + Sync>;
+pub(super) type GlobalMiddleware<S> = for<'a> fn(&'a BaseContext<S>) -> BoxFuture<'a, Result<Flow>>;
+pub(super) type ErrorHook<S> = Box<dyn Fn(ErrorContext<S>, Error) -> BoxFuture<'static, ()> + Send + Sync>;
+
+/// What to do with events. All shards share it.
+pub(super) struct Dispatch<S> {
+    /// Handlers by event, indexed by [`EventKind`].
+    pub events: Vec<Vec<EventHandler<S>>>,
+    pub middleware: Vec<GlobalMiddleware<S>>,
+    pub on_error: ErrorHook<S>,
+    pub prefixes: Vec<String>,
+    /// Limits how many handlers run at once.
+    pub slots: Arc<Semaphore>,
+}
+
+/// Turns a typed handler into one for any event.
+pub(super) fn erase<S, E, F, Fut>(handler: F) -> EventHandler<S>
+where
+    E: Event,
+    F: Fn(Client<S>, Arc<E>) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = Result> + Send + 'static,
+{
+    Arc::new(move |client, event| match event.downcast::<E>() {
+        Ok(event) => Box::pin(handler(client, event)),
+        Err(_) => Box::pin(async { Ok(()) }),
+    })
+}
+
+/// Handles the events of one shard in order. Handlers run on their own, so a slow one blocks nothing.
+pub(super) async fn run<S: State>(client: Client<S>, dispatch: Arc<Dispatch<S>>, mut events: mpsc::Receiver<Incoming>) {
+    let mut running = JoinSet::new();
+    while let Some(Incoming { kind, event }) = events.recv().await {
+        if kind == EventKind::InteractionCreate {
+            if let Ok(interaction) = event.clone().downcast::<InteractionCreate>()
+                && let Some(task) = dispatch.interaction(&client, interaction)
+            {
+                dispatch.spawn(&mut running, task).await;
+            }
+        } else if kind == EventKind::MessageCreate
+            && let Ok(message) = event.clone().downcast::<MessageCreate>()
+        {
+            client.shared().collectors.messages.offer_all(&message);
+            if let Some(task) = prefix::command(&client, &dispatch, message) {
+                dispatch.spawn(&mut running, task).await;
+            }
+        }
+        for handler in dispatch.events.get(kind as usize).into_iter().flatten() {
+            let (client, handler, event) = (client.clone(), handler.clone(), event.clone());
+            let guard = dispatch.clone();
+            let task = Box::pin(async move {
+                let result = catch_panic(handler(client.clone(), event)).await;
+                guard.report(client, None, kind.name(), result).await;
+            });
+            dispatch.spawn(&mut running, task).await;
+        }
+        while running.try_join_next().is_some() {}
+    }
+    if timeout(GRACE, async { while running.join_next().await.is_some() {} }).await.is_err() {
+        tracing::warn!(handlers = running.len(), "stopped handlers that did not finish in time");
+    }
+}
+
+/// Turns a panic in a handler into an error, so the user still gets an answer.
+async fn catch_panic(handler: impl Future<Output = Result>) -> Result {
+    AssertUnwindSafe(handler).catch_unwind().await.unwrap_or_else(|panic| {
+        let text = panic.downcast_ref::<&str>().copied().or_else(|| panic.downcast_ref::<String>().map(String::as_str));
+        Err(format!("the handler panicked: {}", text.unwrap_or("no message")).into())
+    })
+}
+
+impl<S: State> Dispatch<S> {
+    async fn spawn(&self, running: &mut JoinSet<()>, task: BoxFuture<'static, ()>) {
+        let slot = match self.slots.clone().try_acquire_owned() {
+            Ok(slot) => Ok(slot),
+            Err(_) => {
+                tracing::warn!("the most handlers allowed are running, new events wait");
+                self.slots.clone().acquire_owned().await
+            }
+        };
+        running.spawn(async move {
+            let _slot = slot;
+            task.await;
+        });
+    }
+
+    async fn report(&self, client: Client<S>, context: Option<BaseContext<S>>, name: &str, result: Result) {
+        if let Err(error) = result {
+            (self.on_error)(ErrorContext { client, context, name: name.to_owned() }, error).await;
+        }
+    }
+
+    /// Runs a command, component or modal with the global middleware.
+    pub fn call(self: &Arc<Self>, ctx: BaseContext<S>, invoke: super::routes::Invoke<S>) -> BoxFuture<'static, ()> {
+        let dispatch = self.clone();
+        Box::pin(async move {
+            let run = async {
+                for middleware in &dispatch.middleware {
+                    if middleware(&ctx).await? == Flow::Stop {
+                        return Ok(());
+                    }
+                }
+                invoke(ctx.clone()).await
+            };
+            let result = catch_panic(run).await;
+            dispatch.report(ctx.client().clone(), Some(ctx.clone()), ctx.name(), result).await;
+        })
+    }
+
+    fn interaction(
+        self: &Arc<Self>,
+        client: &Client<S>,
+        interaction: Arc<InteractionCreate>,
+    ) -> Option<BoxFuture<'static, ()>> {
+        interaction.user()?;
+        let routes = &client.shared().routes;
+        let context =
+            |name: &str| BaseContext::new(client.clone(), Origin::Interaction(interaction.clone()), name.into());
+        match &interaction.data {
+            InteractionData::Command(data) => {
+                let Some(route) = routes.commands.get(&(data.kind, data.name.as_str())) else {
+                    tracing::warn!(command = data.name, "Discord knows a command that this bot does not have");
+                    return None;
+                };
+                Some(self.call(context(&full_name(data)), route.invoke))
+            }
+            InteractionData::Autocomplete(data) => {
+                let suggest = routes.commands.get(&(data.kind, data.name.as_str()))?.suggest;
+                let (dispatch, ctx) = (self.clone(), context(&full_name(data)));
+                Some(Box::pin(async move {
+                    let result = async {
+                        let mut choices = suggest(ctx.clone()).await?;
+                        choices.truncate(25);
+                        ctx.defer_as(InteractionResponse::Autocomplete(choices), crate::reply::Phase::Replied).await
+                    };
+                    let result = catch_panic(result).await;
+                    dispatch.report(ctx.client().clone(), None, ctx.name(), result).await;
+                }))
+            }
+            InteractionData::Component(data) => {
+                self.by_custom_id(client, routes.components.find(&data.custom_id), context, &data.custom_id)
+            }
+            InteractionData::Modal(data) => {
+                self.by_custom_id(client, routes.modals.find(&data.custom_id), context, &data.custom_id)
+            }
+            _ => None,
+        }
+    }
+
+    fn by_custom_id(
+        self: &Arc<Self>,
+        client: &Client<S>,
+        route: Option<&super::routes::PatternRoute<S>>,
+        context: impl Fn(&str) -> BaseContext<S>,
+        custom_id: &str,
+    ) -> Option<BoxFuture<'static, ()>> {
+        let ctx = context(route.map_or(custom_id, |route| route.pattern));
+        if client.shared().collectors.interactions.offer(&ctx) {
+            return None;
+        }
+        let Some(route) = route else {
+            tracing::debug!("nothing handles this custom ID");
+            return None;
+        };
+        Some(self.call(ctx, route.invoke))
+    }
+}
+
+/// The name of a command with its group and subcommand.
+pub(super) fn full_name(data: &CommandData) -> String {
+    let mut name = data.name.clone();
+    let mut options = &data.options;
+    while let Some(chosen) = options
+        .iter()
+        .find(|option| matches!(option.kind, CommandOptionType::SubCommand | CommandOptionType::SubCommandGroup))
+    {
+        name.push(' ');
+        name.push_str(&chosen.name);
+        options = &chosen.options;
+    }
+    name
+}

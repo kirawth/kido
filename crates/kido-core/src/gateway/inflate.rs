@@ -150,7 +150,8 @@ mod plain {
     }
 }
 
-#[cfg(all(test, feature = "zlib", not(feature = "zstd")))]
+#[cfg(test)]
+#[cfg(all(feature = "zlib", not(feature = "zstd")))]
 mod tests {
     use std::io::Write;
 

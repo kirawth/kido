@@ -2,8 +2,8 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::str::FromStr;
 
-use serde::Deserializer;
 use serde::de::{Error, Visitor};
+use serde::{Deserialize, Deserializer};
 
 /// Reads an integer written as a number or as a string.
 pub(crate) fn deserialize<'de, D: Deserializer<'de>, T: TryFrom<u64> + FromStr>(
@@ -32,4 +32,11 @@ pub(crate) fn deserialize<'de, D: Deserializer<'de>, T: TryFrom<u64> + FromStr>(
     }
 
     deserializer.deserialize_any(Integer(PhantomData))
+}
+
+/// Reads `null` as the default value.
+pub(crate) fn or_default<'de, D: Deserializer<'de>, T: Deserialize<'de> + Default>(
+    deserializer: D,
+) -> Result<T, D::Error> {
+    Option::deserialize(deserializer).map(Option::unwrap_or_default)
 }

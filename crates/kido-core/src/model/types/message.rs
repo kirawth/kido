@@ -418,7 +418,7 @@ object! {
 pub struct InteractionMetadata {
     pub id: InteractionId,
     #[serde(rename = "type")]
-    pub kind: u32,
+    pub kind: InteractionType,
     pub user: Option<User>,
     pub authorizing_integration_owners: HashMap<InstallationKind, AnyId>,
     pub original_response_message_id: Option<MessageId>,
@@ -444,10 +444,14 @@ pub struct MessageInteraction {
 object! {
 /// Full objects for the IDs in an interaction or message.
 pub struct ResolvedData {
-    pub users: Option<HashMap<UserId, User>>,
-    pub members: Option<HashMap<UserId, Member>>,
-    pub channels: Option<HashMap<ChannelId, Channel>>,
-    pub roles: Option<HashMap<RoleId, Role>>,
+    #[serde(deserialize_with = "crate::model::int::or_default")]
+    pub users: HashMap<UserId, User>,
+    #[serde(deserialize_with = "crate::model::int::or_default")]
+    pub members: HashMap<UserId, Member>,
+    #[serde(deserialize_with = "crate::model::int::or_default")]
+    pub channels: HashMap<ChannelId, Channel>,
+    #[serde(deserialize_with = "crate::model::int::or_default")]
+    pub roles: HashMap<RoleId, Role>,
     /// Messages by ID.
     pub messages: HashMap<MessageId, Message>,
     /// Attachments by ID.
@@ -670,7 +674,7 @@ pub struct Sticker {
     pub name: String,
     pub tags: String,
     #[serde(rename = "type")]
-    pub kind: u32,
+    pub kind: StickerType,
     pub format_type: Option<StickerFormat>,
     pub description: Option<String>,
     pub available: bool,

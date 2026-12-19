@@ -84,7 +84,7 @@ pub struct ScheduledEvent {
     pub scheduled_start_time: Timestamp,
     pub scheduled_end_time: Option<Timestamp>,
     pub status: ScheduledEventStatus,
-    pub entity_type: u32,
+    pub entity_type: ScheduledEventKind,
     pub entity_id: Option<AnyId>,
     pub recurrence_rule: Option<RecurrenceRule>,
     pub user_count: Option<u32>,

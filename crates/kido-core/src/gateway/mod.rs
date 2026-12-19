@@ -20,7 +20,7 @@ mod tests;
 use std::any::Any;
 use std::fmt;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use tokio::sync::{mpsc, watch};
@@ -28,7 +28,7 @@ use tokio::task::JoinSet;
 
 pub use command::{GatewayCommand, RequestMembers, UpdateVoiceState};
 
-use crate::model::event::{Event, EventKind};
+use crate::model::event::{Event, EventKind, MessageCreate};
 use crate::model::presence::UpdatePresence;
 use crate::model::{GatewayBotInfo, GuildId, Intents};
 use identify::IdentifyQueue;
@@ -101,6 +101,8 @@ pub struct RawEvent<'a> {
 pub(crate) struct Wanted {
     decoders: Vec<Option<Decode>>,
     pub observers: Vec<RawObserver>,
+    /// How many collectors wait for messages. They need messages parsed even without a handler.
+    pub message_collectors: Arc<AtomicUsize>,
 }
 
 impl Wanted {
@@ -110,13 +112,21 @@ impl Wanted {
             self.decoders.resize(index + 1, None);
         }
         if let Some(slot) = self.decoders.get_mut(index) {
-            *slot = Some(|data| Ok(Arc::new(serde_json::from_str::<E>(data)?)));
+            *slot = Some(decode::<E>);
         }
     }
 
     fn decoder(&self, kind: EventKind) -> Option<Decode> {
-        self.decoders.get(kind as usize).copied().flatten()
+        let collecting = || {
+            let waiting = kind == EventKind::MessageCreate && self.message_collectors.load(Ordering::Relaxed) > 0;
+            waiting.then_some(decode::<MessageCreate> as Decode)
+        };
+        self.decoders.get(kind as usize).copied().flatten().or_else(collecting)
     }
+}
+
+fn decode<E: Event>(data: &str) -> Result<AnyEvent, serde_json::Error> {
+    Ok(Arc::new(serde_json::from_str::<E>(data)?))
 }
 
 /// An event on its way to the bot.

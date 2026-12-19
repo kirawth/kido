@@ -1,7 +1,7 @@
 //! A local stand-in for Discord: a REST server with scripted answers and a gateway that tests drive
 //! message by message. It knows nothing about Kido's types, so it cannot share their mistakes.
 
-#![allow(clippy::unwrap_used, clippy::panic, reason = "a failure here is a failed test")]
+#![allow(clippy::indexing_slicing, clippy::unwrap_used, clippy::panic, reason = "a failure here is a failed test")]
 
 mod gateway;
 mod rest;

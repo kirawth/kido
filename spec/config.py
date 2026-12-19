@@ -90,7 +90,7 @@ STRUCT_IDS = {
     "ScheduledEvent": "ScheduledEventId", "StageInstance": "StageInstanceId", "Webhook": "WebhookId",
     "OnboardingPrompt": "AnyId", "OnboardingOption": "AnyId", "OnboardingPromptUpdate": "AnyId", "OnboardingOptionUpdate": "AnyId",
     "JoinRequest": "JoinRequestId", "Integration": "IntegrationId", "Entitlement": "EntitlementId",
-    "Subscription": "SubscriptionId", "Command": "CommandId", "CommandPermissions": "AnyId", "CommandPermission": "AnyId",
+    "Subscription": "SubscriptionId", "ApplicationCommand": "CommandId", "CommandPermissions": "AnyId", "CommandPermission": "AnyId",
     "ChannelPosition": "ChannelId", "RolePosition": "RoleId", "SetApplicationCommands": "CommandId",
     "CommandUpsert": "CommandId",
 }
@@ -125,9 +125,12 @@ _UPLOADS = {
 FIELD_TYPES = {
     "CreateChannelInvite.target_type": "InviteTargetType",
     "MessageReference.channel_id": "Option<ChannelId>",
-    "Command.id": "Option<CommandId>", "Command.application_id": "Option<ApplicationId>", "Command.version": "Option<AnyId>",
+    "ApplicationCommand.id": "Option<CommandId>", "ApplicationCommand.application_id": "Option<ApplicationId>", "ApplicationCommand.version": "Option<AnyId>",
     "ScheduledEventUser.guild_scheduled_event_exception_id": "AnyId", "Embed.type": "Option<String>",
     **_UPLOADS,
+    "Channel.type": "ChannelType", "SnapshotChannel.type": "ChannelType", "Invite.type": "InviteType", "Webhook.type": "WebhookType",
+    "InteractionMetadata.type": "InteractionType", "Sticker.type": "StickerType", "AutoModerationAction.type": "AutoModerationActionType",
+    "AutoModerationRule.trigger_type": "AutoModerationTrigger", "ScheduledEvent.entity_type": "ScheduledEventKind",
     "User.flags": "i64", "Member.flags": "MemberFlags", "Role.flags": "RoleFlags", "Channel.flags": "ChannelFlags",
     "Message.flags": "MessageFlags", "Attachment.flags": "AttachmentFlags", "Embed.flags": "EmbedFlags",
     "Application.flags": "ApplicationFlags", "Invite.flags": "InviteFlags", "ThreadMember.flags": "u64",
@@ -159,7 +162,7 @@ FIELD_TYPES = {
     "TeamMember.permissions": "Vec<String>", "PermissionsResult.permissions": "Permissions",
     "ActivityLocation.id": "String", "ScheduledEvent.entity_metadata": "Option<ScheduledEventMetadata>",
     "ScheduledEvent.image": "ImageHash", "WelcomeMessage.author_ids": "Vec<UserId>", "SoundboardSound.volume": "f64",
-    "Command.options": "Vec<CommandOption>", "CreateGuildApplicationCommand.options": "Vec<CommandOption>",
+    "ApplicationCommand.options": "Vec<CommandOption>", "CreateGuildApplicationCommand.options": "Vec<CommandOption>",
     "InteractionCallbackResource.type": "InteractionResponseType", "EntitlementFulfillment": "u32",
     "Entitlement.parent_id": "AnyId", "Subscription.renewal_sku_ids": "Option<Vec<SkuId>>", "GuildSearch.messages": "Vec<Vec<Message>>",
     "RecurrenceRule.by_weekday": "Option<Vec<Weekday>>", "RecurrenceRule.interval": "u32",
@@ -189,17 +192,20 @@ for _query, _id in {
     for _field in ("before", "after", "around"):
         FIELD_TYPES[f"{_query}.{_field}"] = _id
 
-SKIP_FIELDS = {"UpdateApplication.type", "UpdateMyApplication.type", "CreateGuildBan.delete_message_days", "Command.dm_permission",
+SKIP_FIELDS = {"UpdateApplication.type", "UpdateMyApplication.type", "CreateGuildBan.delete_message_days", "ApplicationCommand.dm_permission",
                "CreateGuildApplicationCommand.dm_permission", "UpdateGuildApplicationCommand.dm_permission",
                "CreateApplicationCommand.dm_permission", "UpdateApplicationCommand.dm_permission"}
+# Fields that read null and missing as empty.
+PLAIN_FIELDS = {"ResolvedData.users", "ResolvedData.members", "ResolvedData.channels", "ResolvedData.roles"}
+
 COMMA_LISTS = {"sku_ids", "include_roles", "tag"}
 
 BODIES = {
     "create_message": "CreateMessage", "update_message": "EditMessage", "execute_webhook": "ExecuteWebhook",
     "update_webhook_message": "EditMessage", "update_original_webhook_message": "EditMessage",
-    "set_application_commands": "&[Command]", "set_guild_application_commands": "&[Command]",
-    "create_application_command": "&Command", "create_guild_application_command": "&Command",
-    "update_application_command": "&Command", "update_guild_application_command": "&Command",
+    "set_application_commands": "&[ApplicationCommand]", "set_guild_application_commands": "&[ApplicationCommand]",
+    "create_application_command": "&ApplicationCommand", "create_guild_application_command": "&ApplicationCommand",
+    "update_application_command": "&ApplicationCommand", "update_guild_application_command": "&ApplicationCommand",
     "update_application_role_connections_metadata": "&[RoleConnectionMetadata]",
     "execute_github_compatible_webhook": "&serde_json::Value", "execute_slack_compatible_webhook": "&serde_json::Value",
 }
@@ -493,7 +499,7 @@ STRUCTS = {
         "ScheduledEventUserCount": _s("ScheduledEventUserCountResponse"),
     },
     "interaction": {
-        "Command": _s("ApplicationCommandResponse", sent=True, doc="An application command, as registered with Discord."),
+        "ApplicationCommand": _s("ApplicationCommandResponse", sent=True, doc="An application command, as registered with Discord."),
         "CommandPermissions": _s("CommandPermissionsResponse"),
         "CommandPermission": _s("CommandPermissionResponse", "ApplicationCommandPermission", sent=True),
         "InteractionCallbackResponse": _s("InteractionCallbackResponse"),

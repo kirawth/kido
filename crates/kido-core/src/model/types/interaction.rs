@@ -93,7 +93,7 @@ pub enum CommandPermissionType {
 
 object! {
 /// An application command, as registered with Discord.
-pub struct Command {
+pub struct ApplicationCommand {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<CommandId>,
     #[serde(skip_serializing_if = "Option::is_none")]

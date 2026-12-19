@@ -361,6 +361,9 @@ pub struct EditMessage {
     /// New flags.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub flags: Option<MessageFlags>,
+    /// A poll. Discord only accepts it while the message is still a deferred answer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub poll: Option<CreatePoll>,
     /// Files to upload.
     #[serde(skip)]
     pub files: Vec<File>,
@@ -464,6 +467,7 @@ impl From<CreateMessage> for EditMessage {
             embeds: Some(message.embeds),
             components: Some(message.components),
             allowed_mentions: message.allowed_mentions,
+            poll: message.poll,
             files: message.files,
             ..Self::default()
         }

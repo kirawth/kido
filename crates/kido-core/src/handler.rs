@@ -1,0 +1,63 @@
+//! What commands, components and modals have in common.
+
+use std::future::Future;
+
+use crate::Result;
+use crate::context::Context;
+use crate::middleware::Middleware;
+
+/// What every bot state can do. Implemented for every type that fits.
+pub trait State: Send + Sync + 'static {}
+
+impl<T: Send + Sync + 'static> State for T {}
+
+/// The three things a user can trigger. They mark which methods a [`Context`] has.
+pub mod kind {
+    /// A slash command, context menu command, prefix command or entry point.
+    #[derive(Debug)]
+    pub enum Command {}
+    /// A button click or a choice in a select menu.
+    #[derive(Debug)]
+    pub enum Component {}
+    /// A submitted form.
+    #[derive(Debug)]
+    pub enum Modal {}
+}
+
+/// What commands, components and modals have in common. Written by their derives.
+pub trait Handler: Sized + Send + 'static {
+    /// Middleware that runs first. `()` for none, a tuple for several.
+    type Middleware;
+    /// What triggers it, from [`kind`].
+    type Kind: 'static;
+    /// Whether Discord shows "thinking" while it runs.
+    const DEFER: Defer = Defer::No;
+}
+
+/// Whether to acknowledge an interaction before its handler runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Defer {
+    /// The handler answers within 3 seconds.
+    No,
+    /// Everyone sees the answer. A component or modal updates its message later.
+    Yes,
+    /// Only the user sees the answer.
+    Ephemeral,
+}
+
+/// The code behind a command, component or modal.
+///
+/// `S` is the bot's state. Implement it for your own state type, or for every `S: State` if the
+/// handler does not need one.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` has no code to run with the state `{S}`",
+    label = "implement `Run<{S}>` for `{Self}`",
+    note = "if `{Self}` implements `Run` for another state, call `.state(..)` before registering it"
+)]
+pub trait Run<S>: Handler
+where
+    Self::Middleware: Middleware<S>,
+{
+    /// Runs with the parsed input.
+    fn run(self, ctx: Context<S, Self::Middleware, Self::Kind>) -> impl Future<Output = Result> + Send;
+}
