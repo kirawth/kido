@@ -20,6 +20,7 @@
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
+use serde_json::value::RawValue;
 
 use super::{AnyId, AttachmentId, ChannelType, Param, PartialEmoji, SkuId};
 
@@ -723,11 +724,18 @@ macro_rules! any_component {
 
         impl<'de> Deserialize<'de> for AnyComponent {
             fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-                let raw = Value::deserialize(deserializer)?;
-                match raw.get("type").and_then(Value::as_u64) {
-                    $(Some($value) => serde_json::from_value(raw).map(Self::$variant).map_err(D::Error::custom),)*
-                    _ => Ok(Self::Unknown(raw)),
+                #[derive(Deserialize)]
+                struct Tag {
+                    #[serde(default, rename = "type")]
+                    kind: Option<u64>,
                 }
+                let raw = Box::<RawValue>::deserialize(deserializer)?;
+                let raw = raw.get();
+                let component = match serde_json::from_str::<Tag>(raw).map_err(D::Error::custom)?.kind {
+                    $(Some($value) => serde_json::from_str(raw).map(Self::$variant),)*
+                    _ => serde_json::from_str(raw).map(Self::Unknown),
+                };
+                component.map_err(D::Error::custom)
             }
         }
     };

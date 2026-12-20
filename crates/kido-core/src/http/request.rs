@@ -15,7 +15,7 @@ use serde_json::Value;
 use super::route::{ESCAPED, Route};
 use super::{Http, HttpError};
 use crate::model::body::MessageBody;
-use crate::model::{File, parse_without_nulls};
+use crate::model::{File, parse};
 
 type Decode<T> = fn(StatusCode, &Bytes) -> Result<T, serde_json::Error>;
 
@@ -91,7 +91,7 @@ impl<T: Send + 'static, Q> IntoFuture for Request<T, Q> {
 }
 
 fn read<T: DeserializeOwned>(body: &[u8]) -> Result<T, serde_json::Error> {
-    serde_json::from_slice(body).or_else(|error| parse_without_nulls(body, error))
+    parse(std::str::from_utf8(body).map_err(serde::de::Error::custom)?)
 }
 
 /// A request whose answer type is not chosen yet.
@@ -138,11 +138,7 @@ impl Builder {
 
     /// Reads an empty answer as `null`, so it fits `()`, `Option` and `Value`.
     pub fn json_or_empty<T: DeserializeOwned + 'static, Q>(self) -> Request<T, Q> {
-        self.decode(
-            |_, body| {
-                if body.is_empty() || is_unit::<T>() { serde_json::from_slice(b"null") } else { read(body) }
-            },
-        )
+        self.decode(|_, body| if body.is_empty() || is_unit::<T>() { serde_json::from_str("null") } else { read(body) })
     }
 
     /// For routes that answer 204 when there is nothing to return.
@@ -168,7 +164,7 @@ impl Builder {
                 #[serde(default)]
                 retry_after: f64,
             }
-            let pending: Pending = serde_json::from_slice(body)?;
+            let pending: Pending = read(body)?;
             Ok(Search::Indexing { retry_after: Duration::try_from_secs_f64(pending.retry_after).unwrap_or_default() })
         })
     }

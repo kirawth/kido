@@ -41,7 +41,7 @@ pub use id::*;
 pub use image::*;
 pub use interaction::*;
 pub use param::Param;
-pub(crate) use parse::parse_without_nulls;
+pub(crate) use parse::parse;
 pub use patch::Patch;
 pub use sku::*;
 pub use time::*;

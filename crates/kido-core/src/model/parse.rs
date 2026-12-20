@@ -1,15 +1,24 @@
 use serde::de::DeserializeOwned;
 use serde_json::{Error, Value};
 
-/// Reads JSON from Discord after the normal way failed.
+/// Reads JSON from Discord.
 ///
 /// Now and then Discord sends `null` where its docs promise a value. Then the field gets its default
 /// instead of the whole object being lost.
-pub(crate) fn parse_without_nulls<T: DeserializeOwned>(json: &[u8], error: Error) -> Result<T, Error> {
-    let mut value: Value = serde_json::from_slice(json)?;
+///
+/// Everything goes through `from_str`, because each other way to read JSON would compile the code of all
+/// models once more.
+pub(crate) fn parse<T: DeserializeOwned>(json: &str) -> Result<T, Error> {
+    serde_json::from_str(json).or_else(|error| {
+        // The first error says more, because it has the position.
+        without_nulls(json).and_then(|json| serde_json::from_str(&json)).map_err(|_| error)
+    })
+}
+
+fn without_nulls(json: &str) -> Result<String, Error> {
+    let mut value: Value = serde_json::from_str(json)?;
     drop_nulls(&mut value);
-    // The first error says more, because it has the position.
-    serde_json::from_value(value).map_err(|_| error)
+    serde_json::to_string(&value)
 }
 
 fn drop_nulls(value: &mut Value) {
@@ -29,10 +38,6 @@ mod tests {
 
     use super::super::*;
     use super::*;
-
-    fn parse<T: DeserializeOwned>(json: &str) -> Result<T, Error> {
-        serde_json::from_str(json).or_else(|error| parse_without_nulls(json.as_bytes(), error))
-    }
 
     #[test]
     fn unexpected_nulls_become_defaults() {
