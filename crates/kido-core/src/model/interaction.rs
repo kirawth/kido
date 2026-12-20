@@ -332,8 +332,6 @@ impl ModalForm {
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum InteractionResponse {
-    /// Answers a ping.
-    Pong,
     /// Sends a message.
     Message(Box<CreateMessage>),
     /// Shows "thinking" until the answer is edited.
@@ -374,7 +372,6 @@ impl Serialize for InteractionResponse {
         use InteractionResponseType as Type;
         let plain = |kind| Body::<()> { kind, data: None };
         match self {
-            Self::Pong => plain(Type::Pong).serialize(serializer),
             Self::DeferUpdate => plain(Type::DeferredUpdateMessage).serialize(serializer),
             Self::LaunchActivity => plain(Type::LaunchActivity).serialize(serializer),
             Self::DeferMessage { ephemeral } => {

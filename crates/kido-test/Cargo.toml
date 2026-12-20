@@ -18,5 +18,9 @@ serde_json.workspace = true
 tokio.workspace = true
 tokio-tungstenite.workspace = true
 
+[dev-dependencies]
+kido-core = { workspace = true, features = ["zlib"] }
+toml = "0.9"
+
 [lints]
 workspace = true

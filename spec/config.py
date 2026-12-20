@@ -128,7 +128,7 @@ FIELD_TYPES = {
     "ApplicationCommand.id": "Option<CommandId>", "ApplicationCommand.application_id": "Option<ApplicationId>", "ApplicationCommand.version": "Option<AnyId>",
     "ScheduledEventUser.guild_scheduled_event_exception_id": "AnyId", "Embed.type": "Option<String>",
     **_UPLOADS,
-    "Channel.type": "ChannelType", "SnapshotChannel.type": "ChannelType", "Invite.type": "InviteType", "Webhook.type": "WebhookType",
+    "Guild.region": "Option<String>", "Channel.type": "ChannelType", "SnapshotChannel.type": "ChannelType", "Invite.type": "InviteType", "Webhook.type": "WebhookType",
     "InteractionMetadata.type": "InteractionType", "Sticker.type": "StickerType", "AutoModerationAction.type": "AutoModerationActionType",
     "AutoModerationRule.trigger_type": "AutoModerationTrigger", "ScheduledEvent.entity_type": "ScheduledEventKind",
     "User.flags": "i64", "Member.flags": "MemberFlags", "Role.flags": "RoleFlags", "Channel.flags": "ChannelFlags",

@@ -30,7 +30,7 @@ pub use command::{GatewayCommand, RequestMembers, UpdateVoiceState};
 
 use crate::model::event::{Event, EventKind, MessageCreate};
 use crate::model::presence::UpdatePresence;
-use crate::model::{GatewayBotInfo, GuildId, Intents};
+use crate::model::{GatewayBotInfo, GuildId, Intents, parse_without_nulls};
 use identify::IdentifyQueue;
 use session::{Identity, Machine};
 
@@ -126,7 +126,8 @@ impl Wanted {
 }
 
 fn decode<E: Event>(data: &str) -> Result<AnyEvent, serde_json::Error> {
-    Ok(Arc::new(serde_json::from_str::<E>(data)?))
+    let event: E = serde_json::from_str(data).or_else(|error| parse_without_nulls(data.as_bytes(), error))?;
+    Ok(Arc::new(event))
 }
 
 /// An event on its way to the bot.

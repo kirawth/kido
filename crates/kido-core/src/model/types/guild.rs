@@ -239,7 +239,7 @@ pub struct Guild {
     pub banner: Option<ImageHash>,
     pub owner_id: UserId,
     pub application_id: Option<ApplicationId>,
-    pub region: String,
+    pub region: Option<String>,
     pub afk_channel_id: Option<ChannelId>,
     pub afk_timeout: AfkTimeout,
     pub system_channel_id: Option<ChannelId>,

@@ -1,0 +1,35 @@
+name: Discord API changes
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TITLE: Discord's API spec has changed
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compare the pinned spec with the latest one
+        run: |
+          curl --fail --silent --show-error --location --output latest.json \
+            https://raw.githubusercontent.com/discord/discord-api-spec/main/specs/openapi.json
+          python spec/compare.py spec/openapi.json latest.json > changes.md
+      - name: Open or update an issue
+        run: |
+          if [ ! -s changes.md ]; then exit 0; fi
+          # Issue texts are limited to 65,536 characters.
+          head --bytes=60000 changes.md > body.md
+          issue=$(gh issue list --state open --search "in:title \"$TITLE\"" --json number --jq '.[0].number // empty')
+          if [ -n "$issue" ]; then
+            gh issue edit "$issue" --body-file body.md
+          else
+            gh issue create --title "$TITLE" --body-file body.md
+          fi

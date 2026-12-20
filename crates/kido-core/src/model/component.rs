@@ -768,9 +768,16 @@ pub struct Section {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<u32>,
     /// The texts.
+    #[serde(default)]
     pub components: Vec<AnyComponent>,
     /// The button, thumbnail or overflow menu.
+    #[serde(default = "no_accessory")]
     pub accessory: Box<AnyComponent>,
+}
+
+/// Stands in when Discord leaves the accessory out.
+fn no_accessory() -> Box<AnyComponent> {
+    Box::new(AnyComponent::Unknown(Value::Null))
 }
 
 impl Section {

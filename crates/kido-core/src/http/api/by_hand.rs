@@ -78,3 +78,15 @@ impl Http {
         self.request(Method::PUT, "/invites/{code}/target-users", &[&code]).form(form).empty()
     }
 }
+
+/// Methods that the docs describe and the spec leaves out.
+impl Http {
+    /// Lists what the application sells.
+    ///
+    /// Every subscription shows up twice. Use the one with [`SkuType::Subscription`].
+    ///
+    /// `GET /applications/{application_id}/skus`
+    pub fn list_skus(&self, application_id: ApplicationId) -> Request<Vec<Sku>> {
+        self.request(Method::GET, "/applications/{application_id}/skus", &[&application_id]).json()
+    }
+}

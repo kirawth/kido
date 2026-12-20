@@ -14,8 +14,8 @@ use serde_json::Value;
 
 use super::route::{ESCAPED, Route};
 use super::{Http, HttpError};
-use crate::model::File;
 use crate::model::body::MessageBody;
+use crate::model::{File, parse_without_nulls};
 
 type Decode<T> = fn(StatusCode, &Bytes) -> Result<T, serde_json::Error>;
 
@@ -90,6 +90,10 @@ impl<T: Send + 'static, Q> IntoFuture for Request<T, Q> {
     }
 }
 
+fn read<T: DeserializeOwned>(body: &[u8]) -> Result<T, serde_json::Error> {
+    serde_json::from_slice(body).or_else(|error| parse_without_nulls(body, error))
+}
+
 /// A request whose answer type is not chosen yet.
 pub(super) struct Builder {
     pub http: Http,
@@ -129,23 +133,21 @@ impl Builder {
     }
 
     pub fn json<T: DeserializeOwned, Q>(self) -> Request<T, Q> {
-        self.decode(|_, body| serde_json::from_slice(body))
+        self.decode(|_, body| read(body))
     }
 
     /// Reads an empty answer as `null`, so it fits `()`, `Option` and `Value`.
     pub fn json_or_empty<T: DeserializeOwned + 'static, Q>(self) -> Request<T, Q> {
-        self.decode(|_, body| {
-            if body.is_empty() || is_unit::<T>() {
-                serde_json::from_slice(b"null")
-            } else {
-                serde_json::from_slice(body)
-            }
-        })
+        self.decode(
+            |_, body| {
+                if body.is_empty() || is_unit::<T>() { serde_json::from_slice(b"null") } else { read(body) }
+            },
+        )
     }
 
     /// For routes that answer 204 when there is nothing to return.
     pub fn optional<T: DeserializeOwned, Q>(self) -> Request<Option<T>, Q> {
-        self.decode(|_, body| if body.is_empty() { Ok(None) } else { serde_json::from_slice(body).map(Some) })
+        self.decode(|_, body| if body.is_empty() { Ok(None) } else { read(body).map(Some) })
     }
 
     pub fn empty<Q>(self) -> Request<(), Q> {
@@ -159,7 +161,7 @@ impl Builder {
     pub fn search<T: DeserializeOwned, Q>(self) -> Request<Search<T>, Q> {
         self.decode(|status, body| {
             if status != StatusCode::ACCEPTED {
-                return serde_json::from_slice(body).map(Search::Found);
+                return read(body).map(Search::Found);
             }
             #[derive(serde::Deserialize)]
             struct Pending {

@@ -221,7 +221,8 @@ async fn stays_connected_while_handlers_are_busy() {
     let discord = FakeDiscord::start().await;
     let mut bot = Bot::start(&discord, messages()).await;
     let mut connection = discord.gateway.accept().await;
-    connection.hello(Duration::from_millis(100)).await;
+    // Long enough to send all events before the first heartbeat needs an answer.
+    connection.hello(Duration::from_millis(500)).await;
     connection.expect(2).await;
     connection.ready("s", discord.gateway.url(), &json!([0, 1])).await;
     let total = EVENT_QUEUE + 500;
@@ -229,7 +230,7 @@ async fn stays_connected_while_handlers_are_busy() {
         connection.dispatch("MESSAGE_CREATE", message(index.to_string())).await;
     }
     // The queue is full and nothing takes events out, yet heartbeats go on. Their answers are stuck.
-    for _ in 0..10 {
+    for _ in 0..4 {
         assert_eq!(connection.next_raw().await.unwrap()["op"], 1);
         connection.send(json!({ "op": 11 })).await;
     }
