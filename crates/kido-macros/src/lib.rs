@@ -1,0 +1,144 @@
+//! Derive macros for [kido](https://docs.rs/kido), which re-exports them. Use that crate instead of
+//! this one.
+
+#![forbid(unsafe_code)]
+
+mod attr;
+mod choice;
+mod command;
+mod component;
+mod modal;
+mod pattern;
+
+use proc_macro::TokenStream;
+use syn::{DeriveInput, parse_macro_input};
+
+/// Makes a struct a command, or an enum a command with subcommands.
+///
+/// - A struct with named fields is a slash command. Each field is an option, described by its doc
+///   comment. Fields of the type `Option` are optional.
+/// - A tuple struct with a `User`, `Member` or `Message` is a context menu command.
+/// - An enum is a command with subcommands. Each variant holds another command, such as `Add(Add)`.
+///   One of those can be an enum again, which makes it a group.
+///
+/// The code goes into an implementation of `Run`. Enums get theirs from the derive.
+///
+/// ```ignore
+/// /// Ban a member
+/// #[derive(Command)]
+/// #[command(permissions = Permissions::BAN_MEMBERS, contexts(Guild))]
+/// struct Ban {
+///     /// Who to ban
+///     user: User,
+///     /// Why they are being banned
+///     #[option(max_length = 200)]
+///     reason: Option<String>,
+/// }
+/// ```
+///
+/// # `#[command(…)]`
+///
+/// | Setting | Meaning |
+/// |---|---|
+/// | `name = "ban"` | Name of the command. Without it, the name of the struct |
+/// | `description = "…"` | Description. Without it, the doc comment |
+/// | `middleware = Type` | Middleware that runs first. A tuple for several |
+/// | `defer`, `defer = "ephemeral"` | Show "thinking" while the command runs |
+/// | `permissions = …` | `Permissions` a member needs to see the command |
+/// | `contexts(Guild, BotDm, PrivateChannel)` | Where the command can be used |
+/// | `integrations(GuildInstall, UserInstall)` | For which kinds of installation it exists |
+/// | `nsfw` | Only for age-restricted channels |
+/// | `names("de" = "…")`, `descriptions("de" = "…")` | Translations |
+/// | `prefix` | Also works in messages that start with the bot's prefix |
+/// | `aliases("b")` | Further names for the prefix version |
+/// | `entry_point` | Makes a struct without fields the command that launches the app's Activity |
+///
+/// # `#[option(…)]`
+///
+/// | Setting | Meaning |
+/// |---|---|
+/// | `name = "…"`, `description = "…"` | Instead of the field's name and doc comment |
+/// | `min = 1`, `max = 10` | Limits of a number |
+/// | `min_length = 1`, `max_length = 200` | Limits of a text |
+/// | `channel_types(GuildText)` | Which channels can be picked |
+/// | `autocomplete = Type` | Suggests values while the user types |
+/// | `names("de" = "…")`, `descriptions("de" = "…")` | Translations |
+#[proc_macro_derive(Command, attributes(command, option))]
+pub fn command(input: TokenStream) -> TokenStream {
+    command::derive(parse_macro_input!(input as DeriveInput)).into()
+}
+
+/// Makes the variants of an enum choices, for command options, string selects and modals.
+///
+/// ```ignore
+/// #[derive(Choice)]
+/// enum Color {
+///     Red,
+///     #[choice(name = "Navy blue", names("de" = "Marineblau"))]
+///     Navy,
+/// }
+/// ```
+///
+/// `#[choice(…)]` on a variant takes `name`, `value` and `names`. Without them, `DarkRed` is shown as
+/// `Dark Red` and its value is `DarkRed`.
+#[proc_macro_derive(Choice, attributes(choice))]
+pub fn choice(input: TokenStream) -> TokenStream {
+    choice::derive(parse_macro_input!(input as DeriveInput)).into()
+}
+
+/// Makes a struct a button or select menu. Its fields travel in the custom ID.
+///
+/// ```ignore
+/// #[derive(Component)]
+/// #[component("ticket:{id}:close")]
+/// struct CloseTicket {
+///     id: u64,
+/// }
+/// ```
+///
+/// The pattern consists of parts separated by `:`. The first part is fixed text. A part is either
+/// fixed text or a field in braces, and every field has to be in the pattern. Fields need `Display`
+/// and `FromStr`.
+///
+/// After the pattern, `#[component(…)]` takes `middleware = Type`, `defer` and `defer = "ephemeral"`.
+///
+/// Users can send any custom ID they like. Check that the user is allowed to do what the values say.
+#[proc_macro_derive(Component, attributes(component))]
+pub fn component(input: TokenStream) -> TokenStream {
+    component::derive(parse_macro_input!(input as DeriveInput)).into()
+}
+
+/// Makes a struct a form. Its fields are the inputs.
+///
+/// ```ignore
+/// #[derive(Modal)]
+/// #[modal("report:{user}", title = "Report a user")]
+/// struct Report {
+///     user: UserId,
+///     /// What happened?
+///     #[input(paragraph, max = 1000)]
+///     details: String,
+///     /// Screenshots
+///     files: Option<Vec<Attachment>>,
+/// }
+/// ```
+///
+/// Fields in the pattern travel in the custom ID, like those of a component. The others are inputs.
+/// The derive adds a function `form` that takes the fields in the pattern and returns the form to open.
+///
+/// After the pattern, `#[modal(…)]` takes `title`, `middleware`, `defer` and `defer = "ephemeral"`.
+///
+/// # `#[input(…)]`
+///
+/// | Setting | Meaning |
+/// |---|---|
+/// | `label = "…"` | Text above the input. Without it, the doc comment |
+/// | `description = "…"` | Text below the label |
+/// | `placeholder = "…"` | Text shown while the input is empty |
+/// | `paragraph` | Several lines of text |
+/// | `expanded` | Shows the choices as radio buttons or checkboxes instead of a menu |
+/// | `min = 1`, `max = 1000` | Limits: characters of a text, entries of a list |
+#[proc_macro_derive(Modal, attributes(modal, input))]
+pub fn modal(input: TokenStream) -> TokenStream {
+    modal::derive(parse_macro_input!(input as DeriveInput)).into()
+}

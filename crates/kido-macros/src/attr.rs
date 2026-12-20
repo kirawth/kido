@@ -1,0 +1,275 @@
+//! Reading attributes, and what all derives share.
+
+use proc_macro2::{Span, TokenStream};
+use quote::{ToTokens, quote};
+use syn::ext::IdentExt;
+use syn::meta::ParseNestedMeta;
+use syn::parse::Parse;
+use syn::punctuated::Punctuated;
+use syn::spanned::Spanned;
+use syn::{
+    Attribute, Data, DeriveInput, Expr, ExprLit, Field, Fields, Ident, Lit, LitStr, Meta, Token, Type, parenthesized,
+};
+
+/// Mistakes found so far. The derives go on after one, so that all are shown at once and the code they
+/// write does not go missing, which would cause further errors.
+#[derive(Default)]
+pub struct Errors(Option<syn::Error>);
+
+impl Errors {
+    pub fn add(&mut self, at: impl Spanned, message: impl std::fmt::Display) {
+        self.push(syn::Error::new(at.span(), message));
+    }
+
+    pub fn push(&mut self, error: syn::Error) {
+        match &mut self.0 {
+            Some(errors) => errors.combine(error),
+            None => self.0 = Some(error),
+        }
+    }
+
+    pub fn check(&mut self, result: syn::Result<()>) {
+        if let Err(error) = result {
+            self.push(error);
+        }
+    }
+
+    pub fn into_tokens(self) -> TokenStream {
+        self.0.map(syn::Error::into_compile_error).unwrap_or_default()
+    }
+}
+
+/// A text with the place it came from.
+#[derive(Clone)]
+pub struct Text {
+    pub value: String,
+    pub span: Span,
+}
+
+impl Text {
+    /// Counts like Discord does.
+    pub fn len(&self) -> usize {
+        self.value.chars().count()
+    }
+
+    pub fn limit(&self, what: &str, max: usize, errors: &mut Errors) {
+        match self.len() {
+            0 => errors.add(self.span, format!("{what} cannot be empty")),
+            length if length > max => {
+                errors.add(self.span, format!("{what} has {length} characters, the limit is {max}"));
+            }
+            _ => {}
+        }
+    }
+}
+
+impl From<LitStr> for Text {
+    fn from(literal: LitStr) -> Self {
+        Self { value: literal.value(), span: literal.span() }
+    }
+}
+
+impl ToTokens for Text {
+    fn to_tokens(&self, tokens: &mut TokenStream) {
+        LitStr::new(&self.value, self.span).to_tokens(tokens);
+    }
+}
+
+/// Reads `setting = value`.
+pub fn value<T: Parse>(meta: &ParseNestedMeta<'_>) -> syn::Result<T> {
+    meta.value()?.parse()
+}
+
+pub fn text(meta: &ParseNestedMeta<'_>) -> syn::Result<Option<Text>> {
+    Ok(Some(value::<LitStr>(meta)?.into()))
+}
+
+/// Reads `setting(A, B)`.
+pub fn list<T: Parse>(meta: &ParseNestedMeta<'_>) -> syn::Result<Vec<T>> {
+    let content;
+    parenthesized!(content in meta.input);
+    Ok(Punctuated::<T, Token![,]>::parse_terminated(&content)?.into_iter().collect())
+}
+
+/// Reads settings from the attributes with this name.
+pub fn settings(
+    attrs: &[Attribute],
+    name: &str,
+    errors: &mut Errors,
+    mut read: impl FnMut(&ParseNestedMeta<'_>) -> syn::Result<bool>,
+    known: &str,
+) {
+    for attr in attrs.iter().filter(|attr| attr.path().is_ident(name)) {
+        errors.check(attr.parse_nested_meta(|meta| known_setting(&meta, &mut read, known)));
+    }
+}
+
+/// Reads one setting, or explains which ones there are.
+pub fn known_setting(
+    meta: &ParseNestedMeta<'_>,
+    read: &mut impl FnMut(&ParseNestedMeta<'_>) -> syn::Result<bool>,
+    known: &str,
+) -> syn::Result<()> {
+    if read(meta)? { Ok(()) } else { Err(meta.error(format!("unknown setting, expected one of: {known}"))) }
+}
+
+/// Text in several languages, as `("de" = "…", "fr" = "…")`.
+#[derive(Default)]
+pub struct Localized(Vec<(Text, Text)>);
+
+struct Pair(Text, Text);
+
+impl Parse for Pair {
+    fn parse(input: syn::parse::ParseStream<'_>) -> syn::Result<Self> {
+        let locale: LitStr = input.parse()?;
+        input.parse::<Token![=]>()?;
+        Ok(Self(locale.into(), input.parse::<LitStr>()?.into()))
+    }
+}
+
+const LOCALES: &[&str] = &[
+    "ar", "bg", "cs", "da", "de", "el", "en-GB", "en-US", "es-419", "es-ES", "fi", "fr", "he", "hi", "hr", "hu", "id",
+    "it", "ja", "ko", "lt", "nl", "no", "pl", "pt-BR", "ro", "ru", "sv-SE", "th", "tr", "uk", "vi", "zh-CN", "zh-TW",
+];
+
+impl Localized {
+    pub fn parse(meta: &ParseNestedMeta<'_>) -> syn::Result<Self> {
+        let pairs = list::<Pair>(meta)?;
+        for (index, Pair(locale, _)) in pairs.iter().enumerate() {
+            if !LOCALES.contains(&locale.value.as_str()) {
+                let message = format!("Discord has no such language, expected one of: {}", LOCALES.join(", "));
+                return Err(syn::Error::new(locale.span, message));
+            }
+            if pairs.iter().take(index).any(|Pair(other, _)| other.value == locale.value) {
+                return Err(syn::Error::new(locale.span, "this language is here twice"));
+            }
+        }
+        Ok(Self(pairs.into_iter().map(|Pair(locale, text)| (locale, text)).collect()))
+    }
+
+    pub fn texts(&self) -> impl Iterator<Item = &Text> {
+        self.0.iter().map(|(_, text)| text)
+    }
+}
+
+impl ToTokens for Localized {
+    fn to_tokens(&self, tokens: &mut TokenStream) {
+        let pairs = self.0.iter().map(|(locale, text)| quote!((#locale, #text)));
+        tokens.extend(quote!(::kido::__private::localized(&[#(#pairs),*])));
+    }
+}
+
+/// Settings of commands, components and modals alike.
+#[derive(Default)]
+pub struct Shared {
+    middleware: Option<Type>,
+    defer: Option<TokenStream>,
+}
+
+impl Shared {
+    pub fn read(&mut self, meta: &ParseNestedMeta<'_>) -> syn::Result<bool> {
+        if meta.path.is_ident("middleware") {
+            self.middleware = Some(value(meta)?);
+        } else if meta.path.is_ident("defer") {
+            self.defer = Some(if meta.input.peek(Token![=]) {
+                let how: LitStr = value(meta)?;
+                if how.value() != "ephemeral" {
+                    return Err(syn::Error::new(how.span(), "expected `defer` or `defer = \"ephemeral\"`"));
+                }
+                quote!(Ephemeral)
+            } else {
+                quote!(Yes)
+            });
+        } else {
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
+    pub fn middleware(&self) -> TokenStream {
+        self.middleware.as_ref().map_or_else(|| quote!(()), ToTokens::to_token_stream)
+    }
+
+    /// Writes the implementation of `Handler`.
+    pub fn handler(&self, name: &Ident, kind: &TokenStream) -> TokenStream {
+        let middleware = self.middleware();
+        let defer = self.defer.clone().unwrap_or_else(|| quote!(No));
+        quote! {
+            #[automatically_derived]
+            impl ::kido::handler::Handler for #name {
+                type Middleware = #middleware;
+                type Kind = ::kido::handler::kind::#kind;
+                const DEFER: ::kido::handler::Defer = ::kido::handler::Defer::#defer;
+            }
+        }
+    }
+}
+
+/// The first paragraph of the doc comment as one line.
+pub fn docs(attrs: &[Attribute]) -> Option<Text> {
+    let mut lines = Vec::new();
+    let mut span = None;
+    for attr in attrs {
+        let Meta::NameValue(meta) = &attr.meta else { continue };
+        let Expr::Lit(ExprLit { lit: Lit::Str(line), .. }) = &meta.value else { continue };
+        if !meta.path.is_ident("doc") {
+            continue;
+        }
+        let line_text = line.value().trim().to_owned();
+        if line_text.is_empty() {
+            if lines.is_empty() { continue } else { break }
+        }
+        span.get_or_insert(line.span());
+        lines.push(line_text);
+    }
+    Some(Text { value: lines.join(" "), span: span? })
+}
+
+/// The name of a field or type without `r#`.
+pub fn plain(ident: &Ident) -> String {
+    ident.unraw().to_string()
+}
+
+/// Splits `UserInfo` into `User` and `Info`.
+pub fn words(ident: &Ident) -> Vec<String> {
+    let mut words: Vec<String> = Vec::new();
+    let mut after_lowercase = true;
+    for char in plain(ident).chars() {
+        match words.last_mut() {
+            Some(word) if !(char.is_uppercase() && after_lowercase) => word.push(char),
+            _ => words.push(char.into()),
+        }
+        after_lowercase = !char.is_uppercase();
+    }
+    words
+}
+
+/// The named fields of a struct. `None` after reporting why there are none.
+pub fn named_fields<'a>(
+    input: &'a DeriveInput,
+    what: &str,
+    errors: &mut Errors,
+) -> Option<Vec<(&'a Ident, &'a Field)>> {
+    if !no_generics(input, what, errors) {
+        return None;
+    }
+    match &input.data {
+        Data::Struct(data) => match &data.fields {
+            Fields::Unit => return Some(Vec::new()),
+            Fields::Named(fields) => {
+                return Some(fields.named.iter().filter_map(|field| Some((field.ident.as_ref()?, field))).collect());
+            }
+            Fields::Unnamed(fields) => errors.add(fields, format!("a {what} needs named fields")),
+        },
+        _ => errors.add(&input.ident, format!("a {what} has to be a struct")),
+    }
+    None
+}
+
+pub fn no_generics(input: &DeriveInput, what: &str, errors: &mut Errors) -> bool {
+    if input.generics.params.is_empty() {
+        return true;
+    }
+    errors.add(&input.generics, format!("a {what} cannot have generic parameters"));
+    false
+}
