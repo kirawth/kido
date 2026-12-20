@@ -1,0 +1,13 @@
+error[E0053]: method `run` has an incompatible type for trait
+ --> tests/mistakes/wrong_middleware.rs:9:27
+  |
+9 |     async fn run(self, _: Context<S, OwnerOnly>) -> kido::Result {
+  |                           ^^^^^^^^^^^^^^^^^^^^^ expected `kido::prelude::GuildOnly`, found `kido::prelude::OwnerOnly`
+  |
+  = note: expected signature `fn(Ban, Context<S, kido::prelude::GuildOnly>) -> impl Future<Output = Result<(), Box<(dyn std::error::Error + Send + Sync + 'static)>>>`
+             found signature `fn(Ban, Context<S, kido::prelude::OwnerOnly>) -> impl Future<Output = Result<(), Box<(dyn std::error::Error + Send + Sync + 'static)>>>`
+help: change the parameter type to match the trait
+  |
+9 -     async fn run(self, _: Context<S, OwnerOnly>) -> kido::Result {
+9 +     async fn run(self, _: kido::Context<S, kido::prelude::GuildOnly>) -> kido::Result {
+  |

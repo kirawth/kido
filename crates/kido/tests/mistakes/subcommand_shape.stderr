@@ -1,0 +1,11 @@
+error: a subcommand holds another command, such as `Open(Open)`
+ --> tests/mistakes/subcommand_shape.rs:6:5
+  |
+6 |     Open,
+  |     ^^^^
+
+error: a subcommand holds another command, such as `Close(Close)`
+ --> tests/mistakes/subcommand_shape.rs:7:5
+  |
+7 |     Close { id: u64 },
+  |     ^^^^^

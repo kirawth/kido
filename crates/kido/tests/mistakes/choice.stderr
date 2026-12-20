@@ -1,0 +1,23 @@
+error: choices cannot have fields
+ --> tests/mistakes/choice.rs:5:8
+  |
+5 |     Red(u8),
+  |        ^^^^
+
+error: two choices have the name `Blue`
+ --> tests/mistakes/choice.rs:9:5
+  |
+9 |     Blue,
+  |     ^^^^
+
+error: two choices have the value `c`
+ --> tests/mistakes/choice.rs:8:22
+  |
+8 |     #[choice(value = "c")]
+  |                      ^^^
+
+error: choices have to be an enum
+  --> tests/mistakes/choice.rs:13:8
+   |
+13 | struct NotAnEnum;
+   |        ^^^^^^^^^

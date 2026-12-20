@@ -1,0 +1,35 @@
+error: `max` is less than `min`
+  --> tests/mistakes/limits.rs:16:29
+   |
+16 |     #[option(min = 5, max = 1)]
+   |                             ^
+
+error: this has to be from 1 to 6000
+  --> tests/mistakes/limits.rs:19:27
+   |
+19 |     #[option(max_length = 7000)]
+   |                           ^^^^
+
+error[E0080]: evaluation panicked: `min_length` and `max_length` are for text
+ --> tests/mistakes/limits.rs:8:13
+  |
+8 |     number: u8,
+  |             ^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `min` and `max` are for numbers, use `min_length` and `max_length` for text
+  --> tests/mistakes/limits.rs:11:11
+   |
+11 |     text: String,
+   |           ^^^^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: the limits of an integer have to be integers
+  --> tests/mistakes/limits.rs:14:14
+   |
+14 |     integer: i64,
+   |              ^^^ evaluation of `_` failed here
+
+error[E0080]: evaluation panicked: `channel_types` is for channels
+  --> tests/mistakes/limits.rs:23:11
+   |
+23 |     user: User,
+   |           ^^^^ evaluation of `_` failed here

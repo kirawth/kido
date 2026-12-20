@@ -1,0 +1,56 @@
+error: a context menu command holds one `User`, `Member` or `Message`
+ --> tests/mistakes/context_menu.rs:8:12
+  |
+8 | struct Info(User, Member);
+  |            ^^^^^^^^^^^^^^
+
+error: a context menu command cannot be used with a prefix
+ --> tests/mistakes/context_menu.rs:7:11
+  |
+7 | #[command(prefix)]
+  |           ^^^^^^
+
+error[E0277]: a context menu command cannot be used on `std::string::String`
+ --> tests/mistakes/context_menu.rs:4:15
+  |
+4 | struct Report(String);
+  |               ^^^^^^ the trait `Target` is not implemented for `std::string::String`
+  |
+  = note: use `struct Name(User)`, `struct Name(Member)` or `struct Name(Message)`
+help: the following other types implement trait `Target`
+ --> $WORKSPACE/crates/kido-core/src/command.rs
+  |
+  | impl Target for User {
+  | ^^^^^^^^^^^^^^^^^^^^ `kido::prelude::User`
+...
+  | impl Target for Member {
+  | ^^^^^^^^^^^^^^^^^^^^^^ `kido::prelude::Member`
+...
+  | impl Target for Message {
+  | ^^^^^^^^^^^^^^^^^^^^^^^ `kido::prelude::Message`
+
+error[E0277]: a context menu command cannot be used on `std::string::String`
+ --> tests/mistakes/context_menu.rs:4:15
+  |
+4 | struct Report(String);
+  |               ^^^^^^ the trait `Target` is not implemented for `std::string::String`
+  |
+  = note: use `struct Name(User)`, `struct Name(Member)` or `struct Name(Message)`
+help: the following other types implement trait `Target`
+ --> $WORKSPACE/crates/kido-core/src/command.rs
+  |
+  | impl Target for User {
+  | ^^^^^^^^^^^^^^^^^^^^ `kido::prelude::User`
+...
+  | impl Target for Member {
+  | ^^^^^^^^^^^^^^^^^^^^^^ `kido::prelude::Member`
+...
+  | impl Target for Message {
+  | ^^^^^^^^^^^^^^^^^^^^^^^ `kido::prelude::Message`
+note: required by a bound in `Options::<'a>::target`
+ --> $WORKSPACE/crates/kido-core/src/command.rs
+  |
+  | impl<'a> Options<'a> {
+...
+  |     pub fn target<T: Target>(&self) -> Result<T, OptionError> {
+  |                      ^^^^^^ required by this bound in `Options::<'a>::target`

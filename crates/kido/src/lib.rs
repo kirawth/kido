@@ -1,0 +1,136 @@
+//! A framework for Discord bots.
+//!
+//! ```no_run
+//! use kido::prelude::*;
+//!
+//! /// Say hello
+//! #[derive(Command)]
+//! struct Hello {
+//!     /// Who to greet
+//!     user: Option<User>,
+//! }
+//!
+//! impl<S: State> Run<S> for Hello {
+//!     async fn run(self, ctx: Context<S>) -> kido::Result {
+//!         let user = self.user.as_ref().unwrap_or(ctx.user());
+//!         ctx.reply(format!("Hello, {}!", user.mention())).await?;
+//!         Ok(())
+//!     }
+//! }
+//!
+//! #[tokio::main]
+//! async fn main() -> kido::Result {
+//!     Client::builder(std::env::var("DISCORD_TOKEN")?).command::<Hello>().run().await
+//! }
+//! ```
+//!
+//! # Where to look
+//!
+//! - [`Client::builder`] puts a bot together.
+//! - [`macro@Command`], [`macro@Choice`], [`macro@Component`] and [`macro@Modal`] define what users can do.
+//! - [`Context`] answers them.
+//! - [`middleware`] runs checks first and passes data to handlers.
+//! - [`ClientBuilder::event`](client::ClientBuilder::event) handles gateway events from
+//!   [`model::event`].
+//! - [`collector`] waits for clicks, forms and messages inside a handler.
+//! - [`http`] has a method for every REST operation, and
+//!   [`Client::api`] reaches routes that this version does not know.
+//!
+//! The guides are at [kido.h4sib.pro](https://kido.h4sib.pro/docs).
+//!
+//! # Features
+//!
+//! | Feature | Default | Meaning |
+//! |---|---|---|
+//! | `zlib` | yes | Gateway compression in pure Rust |
+//! | `zstd` | no | Gateway compression through the C library, which needs a C compiler |
+//!
+//! # Stability
+//!
+//! Discord adds fields and values all the time, so its types are `#[non_exhaustive]` and unknown
+//! values are kept. New ones arrive in minor releases.
+
+#![forbid(unsafe_code)]
+
+#[doc(inline)]
+pub use kido_core::{
+    Error, Reply, Result, client, collector, command, component, context, gateway, handler, http, middleware, modal,
+    model, plugin,
+};
+pub use kido_core::{client::Client, context::Context};
+pub use kido_macros::{Choice, Command, Component, Modal};
+
+/// What most bots need. Bring it into scope with `use kido::prelude::*`.
+pub mod prelude {
+    pub use kido_core::client::Client;
+    pub use kido_core::command::{Autocomplete, Choice, Command, Mentionable};
+    pub use kido_core::component::Component;
+    pub use kido_core::context::{AutocompleteContext, BaseContext, ComponentContext, Context, ModalContext};
+    pub use kido_core::handler::{Run, State};
+    pub use kido_core::middleware::{Cooldown, Flow, GuildOnly, Middleware, OwnerOnly, RequirePermissions};
+    pub use kido_core::modal::Modal;
+    pub use kido_core::model::component::*;
+    pub use kido_core::model::event::*;
+    pub use kido_core::model::*;
+    pub use kido_macros::{Choice, Command, Component, Modal};
+}
+
+/// What the derives need. Not part of the public API.
+#[doc(hidden)]
+pub mod __private {
+    use std::collections::HashMap;
+
+    pub use kido_core::client::run_subcommand;
+    use kido_core::command::{Command, OptionValue};
+    pub use kido_core::custom_id::{Captures, Escaped};
+    pub use kido_core::modal::{build_choice, read_choice};
+    use kido_core::model::{CommandChoice, CommandOption, CommandOptionType, Locale};
+    pub use serde_json::Value;
+
+    type Localized = Option<HashMap<Locale, String>>;
+
+    pub fn localized(texts: &[(&str, &str)]) -> Localized {
+        (!texts.is_empty()).then(|| texts.iter().map(|&(locale, text)| (locale.into(), text.to_owned())).collect())
+    }
+
+    pub fn choice(name: &str, value: &str, names: Localized) -> CommandChoice {
+        let mut choice = CommandChoice::new(name, value);
+        choice.name_localizations = names;
+        choice
+    }
+
+    pub fn option<T: OptionValue>(
+        name: &str,
+        description: &str,
+        names: Localized,
+        descriptions: Localized,
+    ) -> CommandOption {
+        let mut option = CommandOption::default();
+        option.kind = T::KIND;
+        option.name = name.to_owned();
+        option.description = description.to_owned();
+        option.required = T::REQUIRED;
+        option.name_localizations = names;
+        option.description_localizations = descriptions;
+        T::describe(&mut option);
+        option
+    }
+
+    /// Discord wants required options first. Within the two groups, the order of the fields stays.
+    pub fn required_first(mut options: Vec<CommandOption>) -> Vec<CommandOption> {
+        options.sort_by_key(|option| !option.required);
+        options
+    }
+
+    pub fn subcommand<C: Command>() -> CommandOption {
+        let command = C::definition();
+        let mut option = CommandOption::default();
+        option.kind = if C::DEPTH == 0 { CommandOptionType::SubCommand } else { CommandOptionType::SubCommandGroup };
+        option.name = command.name;
+        option.name_localizations = command.name_localizations;
+        option.description = command.description;
+        option.description_localizations = command.description_localizations;
+        option.options = command.options;
+        option
+    }
+}

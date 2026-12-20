@@ -1,0 +1,23 @@
+error: Discord has no such language, expected one of: ar, bg, cs, da, de, el, en-GB, en-US, es-419, es-ES, fi, fr, he, hi, hr, hu, id, it, ja, ko, lt, nl, no, pl, pt-BR, ro, ru, sv-SE, th, tr, uk, vi, zh-CN, zh-TW
+ --> tests/mistakes/names.rs:5:36
+  |
+5 | #[command(name = "Ban User", names("xx" = "ban"))]
+  |                                    ^^^^
+
+error: the description has 107 characters, the limit is 100
+  --> tests/mistakes/names.rs:12:5
+   |
+12 |     /// This description is far too long for Discord, which allows one hundred characters and not a single one more
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error: two options have the name `first`
+  --> tests/mistakes/names.rs:10:21
+   |
+10 |     #[option(name = "first")]
+   |                     ^^^^^^^
+
+error: ` ` is not allowed in a name, use letters, digits, `-` and `_`
+ --> tests/mistakes/names.rs:5:18
+  |
+5 | #[command(name = "Ban User", names("xx" = "ban"))]
+  |                  ^^^^^^^^^^

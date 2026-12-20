@@ -1,0 +1,55 @@
+error[E0277]: `Id` doesn't implement `std::fmt::Display`
+ --> tests/mistakes/component_field.rs:8:9
+  |
+5 | #[derive(Component)]
+  |          --------- in this derive macro expansion
+...
+8 |     id: Id,
+  |         ^^ `Id` cannot be formatted with the default formatter
+  |
+help: the trait `std::fmt::Display` is not implemented for `Id`
+ --> tests/mistakes/component_field.rs:3:1
+  |
+3 | struct Id(u64);
+  | ^^^^^^^^^
+  = note: in format strings you may be able to use `{:?}` (or `{:#?}` for pretty-print) instead
+help: the trait `std::fmt::Display` is conditionally implemented for `kido::__private::Escaped<T>`
+ --> $WORKSPACE/crates/kido-core/src/custom_id.rs
+  |
+  | impl<T: fmt::Display> fmt::Display for Escaped<T> {
+  | ^^^^^^^^------------^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |         |
+  |         unsatisfied requirement introduced here: `&Id: std::fmt::Display`
+  = note: required for `&Id` to implement `std::fmt::Display`
+  = note: 1 redundant requirement hidden
+  = note: required for `kido::__private::Escaped<&Id>` to implement `std::fmt::Display`
+  = note: this error originates in the macro `$crate::__export::format_args` which comes from the expansion of the derive macro `Component` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0277]: the trait bound `Id: FromStr` is not satisfied
+ --> tests/mistakes/component_field.rs:8:9
+  |
+8 |     id: Id,
+  |         ^^ unsatisfied trait bound
+  |
+help: the trait `FromStr` is not implemented for `Id`
+ --> tests/mistakes/component_field.rs:3:1
+  |
+3 | struct Id(u64);
+  | ^^^^^^^^^
+  = help: the following other types implement trait `FromStr`:
+            AnyId
+            ApplicationId
+            AttachmentId
+            AuditLogEntryId
+            AutoModerationRuleId
+            ByteString
+            CString
+            ChannelId
+          and $N others
+note: required by a bound in `kido::__private::Captures::<'a>::read`
+ --> $WORKSPACE/crates/kido-core/src/custom_id.rs
+  |
+  | impl<'a> Captures<'a> {
+...
+  |     pub fn read<T: FromStr>(&mut self) -> Option<T> {
+  |                    ^^^^^^^ required by this bound in `Captures::<'a>::read`

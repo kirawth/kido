@@ -1,0 +1,35 @@
+error: add the pattern of the custom ID, such as `#[component("component:close")]`
+ --> tests/mistakes/component_pattern.rs:4:8
+  |
+4 | struct NoPattern;
+  |        ^^^^^^^^^
+
+error: there is no field `number`
+ --> tests/mistakes/component_pattern.rs:7:13
+  |
+7 | #[component("ticket:{number}")]
+  |             ^^^^^^^^^^^^^^^^^
+
+error: `id` is not in the pattern, add `:{id}`
+ --> tests/mistakes/component_pattern.rs:9:5
+  |
+9 |     id: u64,
+  |     ^^
+
+error: the pattern has to start with fixed text, by which the handler is found
+  --> tests/mistakes/component_pattern.rs:13:13
+   |
+13 | #[component("{id}:close")]
+   |             ^^^^^^^^^^^^
+
+error: `id-{id}` mixes text and a field, separate them with `:`
+  --> tests/mistakes/component_pattern.rs:19:13
+   |
+19 | #[component("ticket:id-{id}")]
+   |             ^^^^^^^^^^^^^^^^
+
+error: `id` is not in the pattern, add `:{id}`
+  --> tests/mistakes/component_pattern.rs:21:5
+   |
+21 |     id: u64,
+   |     ^^

@@ -1,0 +1,5 @@
+error[E0080]: evaluation panicked: a group of subcommands cannot contain further groups
+  --> tests/mistakes/deep_groups.rs:28:12
+   |
+28 |     Middle(Middle),
+   |            ^^^^^^ evaluation of `_` failed here

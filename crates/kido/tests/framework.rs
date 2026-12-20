@@ -1,0 +1,183 @@
+//! Events, errors, middleware, observers and shutdown.
+
+#![allow(clippy::panic, reason = "one handler panics on purpose")]
+
+mod support;
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
+
+use kido::client::ErrorContext;
+use kido::prelude::*;
+use serde_json::json;
+use support::*;
+use tokio::sync::mpsc;
+
+type Log = mpsc::UnboundedSender<String>;
+
+#[tokio::test]
+async fn several_handlers_share_an_event_and_a_slow_one_blocks_nothing() {
+    let (log, mut logged) = mpsc::unbounded_channel::<String>();
+    let bot = Client::builder(token())
+        .state::<Log>(log)
+        .event(|client: Client<Log>, message: Arc<MessageCreate>| async move {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            Ok(client.state().send(format!("slow {}", message.content))?)
+        })
+        .event(|client: Client<Log>, message: Arc<MessageCreate>| async move {
+            Ok(client.state().send(format!("fast {}", message.content))?)
+        });
+    let mut bot = start(bot).await;
+    bot.say("one").await;
+    bot.say("two").await;
+    let mut seen = Vec::new();
+    for _ in 0..4 {
+        seen.push(logged.recv().await.unwrap());
+    }
+    seen[..2].sort();
+    seen[2..].sort();
+    assert_eq!(seen, ["fast one", "fast two", "slow one", "slow two"]);
+
+    // Stopping waits for handlers.
+    bot.say("three").await;
+    assert_eq!(logged.recv().await.unwrap(), "fast three");
+    bot.stop().await;
+    assert_eq!(logged.recv().await.unwrap(), "slow three");
+}
+
+#[tokio::test]
+async fn asks_only_for_the_intents_handlers_need() {
+    let discord = kido_test::FakeDiscord::start().await;
+    let bot = Client::builder(token())
+        .event(|_, _: Arc<GuildMemberAdd>| async { Ok(()) })
+        .intents(Intents::GUILDS)
+        .api_url(discord.rest.url());
+    let running = bot.start().await.unwrap();
+    let mut gateway = discord.gateway.accept().await;
+    gateway.hello(Duration::from_secs(40)).await;
+    let identify = gateway.expect(2).await;
+    assert_eq!(identify["d"]["intents"], (Intents::GUILDS | Intents::GUILD_MEMBERS).bits());
+    drop(running);
+}
+
+/// Fail in different ways
+#[derive(Command)]
+struct Fail {
+    /// How
+    how: String,
+}
+
+impl<S: State> Run<S> for Fail {
+    async fn run(self, _: Context<S>) -> kido::Result {
+        match self.how.as_str() {
+            "panic" => panic!("a secret detail"),
+            _ => Err("a secret detail".into()),
+        }
+    }
+}
+
+#[tokio::test]
+async fn errors_and_panics_are_reported_without_details() {
+    let mut bot = start(Client::builder(token()).command::<Fail>()).await;
+    for how in ["panic", "error"] {
+        let id = bot.command("fail", json!([{ "name": "how", "type": 3, "value": how }])).await;
+        assert_eq!(bot.answer(&id).await, "Something went wrong.");
+    }
+    bot.stop().await;
+}
+
+#[tokio::test]
+async fn the_error_hook_gets_everything() {
+    let (log, mut logged) = mpsc::unbounded_channel::<String>();
+    let bot = Client::builder(token())
+        .state(log)
+        .command::<Fail>()
+        .event(|_, _: Arc<MessageCreate>| async { Err("event".into()) })
+        .on_error(|ctx: ErrorContext<Log>, error| async move {
+            let _ = ctx.client.state().send(format!("{} {} {error}", ctx.name, ctx.context.is_some()));
+        });
+    let mut bot = start(bot).await;
+    bot.command("fail", json!([{ "name": "how", "type": 3, "value": "panic" }])).await;
+    assert_eq!(logged.recv().await.unwrap(), "fail true the handler panicked: a secret detail");
+    bot.command("fail", json!([])).await;
+    assert_eq!(logged.recv().await.unwrap(), "fail true the option `how` is missing");
+    bot.say("hi").await;
+    assert_eq!(logged.recv().await.unwrap(), "MESSAGE_CREATE false event");
+    bot.stop().await;
+}
+
+/// Delete everything
+#[derive(Command)]
+#[command(middleware = (GuildOnly, RequirePermissions<{ Permissions::BAN_MEMBERS.bits() }>, OwnerOnly, Cooldown<60>))]
+struct Guarded;
+
+type Guards = (GuildOnly, RequirePermissions<{ Permissions::BAN_MEMBERS.bits() }>, OwnerOnly, Cooldown<60>);
+
+impl<S: State> Run<S> for Guarded {
+    async fn run(self, ctx: Context<S, Guards>) -> kido::Result {
+        let (guild, permissions, (), ()) = ctx.middleware();
+        ctx.reply(format!("{guild} {}", permissions.bits())).await?;
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn built_in_middleware_refuses_and_explains() {
+    static OUTCOMES: AtomicU32 = AtomicU32::new(0);
+    let bot = Client::builder(token()).command::<Guarded>().observe_middleware(|info| {
+        assert!(info.handler == "guarded");
+        OUTCOMES.fetch_add(1, Ordering::Relaxed);
+    });
+    let mut bot = start(bot).await;
+    let data = json!({ "id": "1", "name": "guarded", "type": 1 });
+    let mut by = member(MIA);
+    let id = bot.interaction(2, data.clone(), by.clone()).await;
+    let refusal = bot.response(&id).await;
+    assert_eq!(refusal["data"], json!({ "content": "You need these permissions: ban members.", "flags": 64 }));
+
+    by["permissions"] = "4".into();
+    let id = bot.interaction(2, data.clone(), by).await;
+    assert_eq!(bot.answer(&id).await, "Only the owner of this bot can do that.");
+
+    let mut owner = member(OWNER);
+    owner["permissions"] = "4".into();
+    let id = bot.interaction(2, data.clone(), owner.clone()).await;
+    assert_eq!(bot.answer(&id).await, "50 4");
+    let id = bot.interaction(2, data, owner).await;
+    assert_eq!(bot.answer(&id).await, "Try again in 60 seconds.");
+    bot.stop().await;
+    assert_eq!(OUTCOMES.load(Ordering::Relaxed), 2 + 3 + 4 + 4);
+}
+
+#[tokio::test]
+async fn mistakes_in_the_setup_are_listed_before_connecting() {
+    let result = Client::builder(" ").command::<Fail>().command::<Fail>().prefix("").state(5).start().await;
+    let error = result.err().unwrap().to_string();
+    for part in ["`state` has to be called before", "token is empty", "prefix is empty"] {
+        assert!(error.contains(part), "{error}");
+    }
+}
+
+#[tokio::test]
+async fn hooks_and_observers_run() {
+    let (log, mut logged) = mpsc::unbounded_channel::<String>();
+    let (events, requests, stop) = (log.clone(), log.clone(), log.clone());
+    let bot = Client::builder(token())
+        .on_start(move |client: Client| async move { Ok(log.send(format!("start {}", client.application_id()))?) })
+        .on_stop(move |_| async move { Ok(stop.send("stop".into())?) })
+        .observe_events(move |event| drop(events.send(format!("event {}", event.name))))
+        .observe_requests(move |request| drop(requests.send(format!("request {}", request.route))));
+    let mut bot = start(bot).await;
+    bot.gateway.dispatch("SOMETHING_NEW", json!({ "a": 1 })).await;
+    let mut seen = Vec::new();
+    while seen.last().is_none_or(|line| line != "event SOMETHING_NEW") {
+        seen.push(logged.recv().await.unwrap());
+    }
+    bot.stop().await;
+    seen.extend(std::iter::from_fn(|| logged.try_recv().ok()));
+    for line in ["request /applications/@me", "request /gateway/bot", "event READY", "stop"] {
+        assert!(seen.iter().any(|seen| seen == line), "{line} is not in {seen:?}");
+    }
+    assert!(seen.contains(&format!("start {}", kido_test::APPLICATION_ID)));
+}

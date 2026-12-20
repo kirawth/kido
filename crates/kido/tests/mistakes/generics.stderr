@@ -1,0 +1,5 @@
+error: a command cannot have generic parameters
+ --> tests/mistakes/generics.rs:5:15
+  |
+5 | struct Generic<T> {
+  |               ^

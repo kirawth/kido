@@ -1,0 +1,62 @@
+error: add a title: `#[modal("…", title = "…")]`
+ --> tests/mistakes/modal.rs:5:8
+  |
+5 | struct NoTitle {
+  |        ^^^^^^^
+
+error: add a label with a doc comment or `#[input(label = "…")]`
+ --> tests/mistakes/modal.rs:6:5
+  |
+6 |     details: String,
+  |     ^^^^^^^
+
+error: a modal can have at most 5 inputs
+  --> tests/mistakes/modal.rs:23:5
+   |
+23 |     f: String,
+   |     ^
+
+error[E0277]: `u8` cannot be an input in a modal
+  --> tests/mistakes/modal.rs:30:12
+   |
+30 |     count: u8,
+   |            ^^ not an input type
+   |
+   = help: the trait `Input` is not implemented for `u8`
+   = note: inputs can be `String`, `bool`, `Color`, enums with `#[derive(Choice)]`, `User`, `Member`, `Role`, `Channel`, `Mentionable`, `Attachment`, their IDs, `Vec` of any that can be picked several times, and `Option` for inputs that may stay empty
+   = help: the following other types implement trait `Input`:
+             ChannelId
+             Option<T>
+             RoleId
+             UserId
+             Vec<T>
+             bool
+             kido::modal::Color
+             kido::prelude::Attachment
+           and $N others
+
+error[E0277]: `u8` cannot be an input in a modal
+  --> tests/mistakes/modal.rs:30:12
+   |
+30 |     count: u8,
+   |            ^^ not an input type
+   |
+   = help: the trait `Input` is not implemented for `u8`
+   = note: inputs can be `String`, `bool`, `Color`, enums with `#[derive(Choice)]`, `User`, `Member`, `Role`, `Channel`, `Mentionable`, `Attachment`, their IDs, `Vec` of any that can be picked several times, and `Option` for inputs that may stay empty
+   = help: the following other types implement trait `Input`:
+             ChannelId
+             Option<T>
+             RoleId
+             UserId
+             Vec<T>
+             bool
+             kido::modal::Color
+             kido::prelude::Attachment
+           and $N others
+note: required by a bound in `Inputs::<'_>::get`
+  --> $WORKSPACE/crates/kido-core/src/modal.rs
+   |
+   | impl Inputs<'_> {
+   |     /// Reads an input.
+   |     pub fn get<T: Input>(&self, name: &'static str) -> Result<T, OptionError> {
+   |                   ^^^^^ required by this bound in `Inputs::<'_>::get`

@@ -1,0 +1,25 @@
+error[E0277]: `Ban` has no code to run with the state `()`
+  --> tests/mistakes/wrong_state.rs:16:48
+   |
+16 |     let _ = Client::builder("token").command::<Ban>();
+   |                                      -------   ^^^ implement `Run<()>` for `Ban`
+   |                                      |
+   |                                      required by a bound introduced by this call
+   |
+   = note: if `Ban` implements `Run` for another state, call `.state(..)` before registering it
+help: the trait `Run<()>` is not implemented for `Ban`
+      but trait `Run<App>` is implemented for it
+  --> tests/mistakes/wrong_state.rs:9:1
+   |
+ 9 | impl Run<App> for Ban {
+   | ^^^^^^^^^^^^^^^^^^^^^
+   = help: for that trait implementation, expected `App`, found `()`
+note: required by a bound in `ClientBuilder::<S>::command`
+  --> $WORKSPACE/crates/kido-core/src/client/builder.rs
+   |
+   | impl<S: State> ClientBuilder<S> {
+...
+   |     pub fn command<C>(mut self) -> Self
+   |     where
+   |         C: Run<S> + Complete<S>,
+   |            ^^^^^^ required by this bound in `ClientBuilder::<S>::command`

@@ -1,0 +1,11 @@
+error: describe this option with a doc comment or `#[option(description = "…")]`
+ --> tests/mistakes/missing_description.rs:5:5
+  |
+5 |     user: User,
+  |     ^^^^
+
+error: describe the command with a doc comment or `#[command(description = "…")]`
+ --> tests/mistakes/missing_description.rs:4:8
+  |
+4 | struct Ban {
+  |        ^^^
