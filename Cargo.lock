@@ -388,6 +388,7 @@ dependencies = [
  "kido-core",
  "kido-macros",
  "kido-test",
+ "serde",
  "serde_json",
  "tokio",
  "trybuild",

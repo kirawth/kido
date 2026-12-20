@@ -6,6 +6,7 @@ use tokio::task::JoinSet;
 use super::dispatch::{self, Dispatch, ErrorHook, EventHandler, GlobalMiddleware};
 use super::routes::Routes;
 use super::{Client, ClientError, ErrorContext, Hook, MiddlewareObserver, Running, Shared, register};
+use crate::cache::{Caches, Caching};
 use crate::collector::Collectors;
 use crate::command::Complete;
 use crate::component::Component;
@@ -38,6 +39,7 @@ pub struct ClientBuilder<S> {
     on_error: ErrorHook<S>,
     prefixes: Vec<String>,
     wanted: Wanted,
+    caches: Caches,
     intents: Intents,
     presence: Option<UpdatePresence>,
     shards: Option<u32>,
@@ -69,6 +71,7 @@ impl ClientBuilder<()> {
                 .push("`state` has to be called before commands, components, events and plugins are added".into());
         }
         builder.api_url = self.api_url;
+        builder.caches = self.caches;
         builder.prefixes = self.prefixes;
         builder.intents = self.intents;
         builder.presence = self.presence;
@@ -92,6 +95,7 @@ impl<S: State> ClientBuilder<S> {
             on_error: Box::new(|ctx, error| Box::pin(default_error_hook(ctx, error))),
             prefixes: Vec::new(),
             wanted: Wanted::default(),
+            caches: Caches::default(),
             intents: Intents::empty(),
             presence: None,
             shards: None,
@@ -210,6 +214,15 @@ impl<S: State> ClientBuilder<S> {
         self
     }
 
+    /// Keeps what Discord sends. See [`cache`](crate::cache) for what is possible.
+    ///
+    /// Call it several times to keep some things in one place and some in another.
+    pub fn cache<C>(mut self, caching: Caching<C>) -> Self {
+        let result = self.caches.add(caching);
+        self.check(result);
+        self
+    }
+
     /// Requests more intents than the event handlers need.
     pub fn intents(mut self, intents: Intents) -> Self {
         self.intents |= intents;
@@ -308,6 +321,7 @@ impl<S: State> ClientBuilder<S> {
         if !self.problems.is_empty() {
             return Err(ClientError::Setup(std::mem::take(&mut self.problems)));
         }
+        self.intents |= self.caches.want(&mut self.wanted);
         if !self.routes.is_empty() {
             self.wanted.add::<InteractionCreate>();
         }
@@ -371,6 +385,7 @@ impl<S: State> ClientBuilder<S> {
             intents: self.intents,
             routes: self.routes,
             collectors,
+            caches: self.caches,
             cooldowns: Cooldowns::default(),
             middleware_observers: self.middleware_observers,
             stop,

@@ -5,6 +5,7 @@ use std::marker::PhantomData;
 use std::ops::Deref;
 use std::sync::Arc;
 
+use crate::cache::Caches;
 use crate::client::Client;
 use crate::command::{Autocomplete, Options};
 use crate::component::SelectValue;
@@ -98,6 +99,11 @@ impl<S> BaseContext<S> {
     /// The bot's state.
     pub fn state(&self) -> &S {
         self.0.client.state()
+    }
+
+    /// What the bot keeps, from [`ClientBuilder::cache`](crate::client::ClientBuilder::cache).
+    pub fn cache(&self) -> &Caches {
+        self.0.client.cache()
     }
 
     /// The REST client.

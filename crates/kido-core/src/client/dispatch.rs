@@ -47,7 +47,9 @@ where
 /// Handles the events of one shard in order. Handlers run on their own, so a slow one blocks nothing.
 pub(super) async fn run<S: State>(client: Client<S>, dispatch: Arc<Dispatch<S>>, mut events: mpsc::Receiver<Incoming>) {
     let mut running = JoinSet::new();
-    while let Some(Incoming { kind, event }) = events.recv().await {
+    while let Some(incoming) = events.recv().await {
+        client.cache().update(&incoming).await;
+        let Incoming { kind, event } = incoming;
         if kind == EventKind::InteractionCreate {
             if let Ok(interaction) = event.clone().downcast::<InteractionCreate>()
                 && let Some(task) = dispatch.interaction(&client, interaction)

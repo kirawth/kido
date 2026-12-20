@@ -82,7 +82,7 @@ fn names(intents: Intents) -> String {
 
 /// A decoded event. Handlers share it.
 pub(crate) type AnyEvent = Arc<dyn Any + Send + Sync>;
-type Decode = fn(&str) -> Result<AnyEvent, serde_json::Error>;
+pub(crate) type Decode = fn(&str) -> Result<AnyEvent, serde_json::Error>;
 type RawObserver = Box<dyn Fn(&RawEvent<'_>) + Send + Sync>;
 
 /// An event as Discord sent it.
@@ -107,12 +107,16 @@ pub(crate) struct Wanted {
 
 impl Wanted {
     pub fn add<E: Event>(&mut self) {
-        let index = E::KIND as usize;
+        self.add_decoder(decoder::<E>());
+    }
+
+    pub fn add_decoder(&mut self, (kind, decode): (EventKind, Decode)) {
+        let index = kind as usize;
         if self.decoders.len() <= index {
             self.decoders.resize(index + 1, None);
         }
         if let Some(slot) = self.decoders.get_mut(index) {
-            *slot = Some(decode::<E>);
+            *slot = Some(decode);
         }
     }
 
@@ -123,6 +127,11 @@ impl Wanted {
         };
         self.decoders.get(kind as usize).copied().flatten().or_else(collecting)
     }
+}
+
+/// How to parse an event.
+pub(crate) fn decoder<E: Event>() -> (EventKind, Decode) {
+    (E::KIND, decode::<E>)
 }
 
 fn decode<E: Event>(data: &str) -> Result<AnyEvent, serde_json::Error> {

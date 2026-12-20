@@ -22,6 +22,8 @@ default = ["zlib"]
 zlib = ["dep:flate2"]
 ## Gateway compression through the C library. Faster than zlib, needs a C compiler.
 zstd = ["dep:zstd"]
+## Tests for your own cache backends, in `cache::conformance`.
+conformance = []
 
 [dependencies]
 base64 = "0.22"

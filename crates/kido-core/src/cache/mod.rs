@@ -1,0 +1,422 @@
+//! Keeping what Discord sends, so that handlers do not have to ask for it.
+//!
+//! Nothing is kept unless you say so. You choose each resource, its fields, how much of it and for
+//! how long:
+//!
+//! ```
+//! use kido_core::cache::{Caching, InMemory, Policy, Projection};
+//! use kido_core::model::{Guild, Member};
+//! use serde::{Deserialize, Serialize};
+//!
+//! /// All this bot needs to know about members.
+//! #[derive(Clone, Serialize, Deserialize)]
+//! struct MemberName {
+//!     nick: Option<Box<str>>,
+//! }
+//!
+//! impl Projection for MemberName {
+//!     type Of = Member;
+//!
+//!     fn project(member: &Member) -> Self {
+//!         Self { nick: member.nick.as_deref().map(Into::into) }
+//!     }
+//! }
+//!
+//! let cache = Caching::new(InMemory).keep::<Guild>(Policy::new()).keep::<MemberName>(Policy::new().limit(100_000));
+//! ```
+//!
+//! Pass this to [`ClientBuilder::cache`](crate::client::ClientBuilder::cache), and read with
+//! `ctx.cache().get::<MemberName>((guild_id, user_id)).await`.
+//!
+//! The cache is up to date with an event before its handlers run. While the bot is offline, it misses
+//! what happens, so things that were deleted in that time can stay in a cache that outlives the bot.
+//! Give those a [`Policy::ttl`].
+
+#[cfg(any(test, feature = "conformance"))]
+pub mod conformance;
+mod memory;
+mod resource;
+
+use std::any::{Any, TypeId};
+use std::collections::HashMap;
+use std::fmt;
+use std::future::Future;
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+
+use crate::BoxFuture;
+use crate::gateway::{Decode, Incoming, Wanted};
+use crate::model::Intents;
+use crate::model::event::EventKind;
+pub use memory::{InMemory, MemoryStore};
+use resource::Change;
+pub use resource::Resource;
+use resource::sealed::{Feed, ToScope};
+
+/// What is kept of a resource.
+///
+/// The resources themselves are projections that keep everything, for example `Channel`. A type of your
+/// own with only the fields you need saves most of the memory.
+pub trait Projection: Clone + Serialize + DeserializeOwned + Send + Sync + 'static {
+    /// The resource it is made from.
+    type Of: Resource;
+
+    /// Takes the fields to keep.
+    fn project(resource: &Self::Of) -> Self;
+}
+
+/// How much to keep and for how long. Without limits, things stay until Discord says they are gone.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+#[must_use]
+pub struct Policy {
+    /// Most entries. The ones written longest ago make room for new ones.
+    pub limit: Option<usize>,
+    /// Time after which an entry is gone, counted from when it was last written.
+    pub ttl: Option<Duration>,
+    /// Whether entries stay when Discord says that the thing was deleted.
+    pub keep_deleted: bool,
+}
+
+impl Policy {
+    /// Keeps everything until it is deleted.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Keeps at most this many entries over all guilds. New ones replace those written longest ago.
+    pub fn limit(mut self, entries: usize) -> Self {
+        self.limit = Some(entries);
+        self
+    }
+
+    /// Forgets entries this long after they were last written.
+    pub fn ttl(mut self, ttl: Duration) -> Self {
+        self.ttl = Some(ttl);
+        self
+    }
+
+    /// Keeps entries after they are deleted on Discord, for example to log deleted messages.
+    /// Use it with a limit or a time.
+    pub fn keep_deleted(mut self) -> Self {
+        self.keep_deleted = true;
+        self
+    }
+}
+
+/// Where an entry is found: inside a guild, inside a channel for messages, or at the top with scope 0.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Key {
+    /// ID of the guild, or of the channel for messages. 0 for guilds and users.
+    pub scope: u64,
+    /// ID of the thing itself.
+    pub id: u64,
+}
+
+/// A place to keep things in, such as memory or a database.
+///
+/// Check your own implementation with the tests in `kido_core::cache::conformance`, which needs the
+/// feature `conformance`.
+pub trait Cache: Send + Sync + 'static {
+    /// Holds the entries of one projection.
+    type Store<P: Projection>: Store<P>;
+
+    /// Opens the store for a projection.
+    fn open<P: Projection>(&self, policy: Policy) -> Self::Store<P>;
+}
+
+/// The entries of one projection.
+///
+/// None of this can fail: a store that has a problem logs it and acts as if the entry was not there.
+pub trait Store<P: Projection>: Send + Sync + 'static {
+    /// Reads one entry.
+    fn get(&self, key: Key) -> impl Future<Output = Option<P>> + Send;
+    /// Writes entries, replacing those that exist.
+    fn set(&self, entries: Vec<(Key, P)>) -> impl Future<Output = ()> + Send;
+    /// Deletes entries. Missing ones are no problem.
+    fn remove(&self, keys: Vec<Key>) -> impl Future<Output = ()> + Send;
+    /// Reads every entry of a scope, in no particular order.
+    fn list(&self, scope: u64) -> impl Future<Output = Vec<(u64, P)>> + Send;
+    /// Deletes every entry of a scope.
+    fn clear(&self, scope: u64) -> impl Future<Output = ()> + Send;
+    /// The number of entries in all scopes.
+    fn count(&self) -> impl Future<Output = usize> + Send;
+}
+
+/// Keeps nothing. Useful to switch a cache off without changing the code that reads it.
+#[derive(Clone, Copy, Debug)]
+pub struct NoCache;
+
+impl Cache for NoCache {
+    type Store<P: Projection> = NoCache;
+
+    fn open<P: Projection>(&self, _: Policy) -> NoCache {
+        NoCache
+    }
+}
+
+impl<P: Projection> Store<P> for NoCache {
+    async fn get(&self, _: Key) -> Option<P> {
+        None
+    }
+
+    async fn set(&self, _: Vec<(Key, P)>) {}
+
+    async fn remove(&self, _: Vec<Key>) {}
+
+    async fn list(&self, _: u64) -> Vec<(u64, P)> {
+        Vec::new()
+    }
+
+    async fn clear(&self, _: u64) {}
+
+    async fn count(&self) -> usize {
+        0
+    }
+}
+
+/// What to keep, and where.
+#[must_use = "pass it to `ClientBuilder::cache`"]
+pub struct Caching<C> {
+    cache: C,
+    kept: Vec<Kept>,
+}
+
+impl<C: Cache> Caching<C> {
+    /// Keeps nothing yet.
+    pub fn new(cache: C) -> Self {
+        Self { cache, kept: Vec::new() }
+    }
+
+    /// Keeps a resource. `P` is either the resource itself, such as `Guild`, or a type of your own that
+    /// implements [`Projection`].
+    ///
+    /// This requests the intents that are needed to stay up to date.
+    pub fn keep<P: Projection>(mut self, policy: Policy) -> Self {
+        let store: Arc<dyn ErasedStore<P>> = Arc::new(self.cache.open::<P>(policy));
+        self.kept.push(Kept {
+            projection: TypeId::of::<P>(),
+            name: std::any::type_name::<P>(),
+            resource: P::Of::NAME,
+            store: Box::new(store.clone()),
+            keeper: Arc::new(Keeper { store, keep_deleted: policy.keep_deleted }),
+            events: P::Of::events(),
+            intents: P::Of::INTENTS,
+        });
+        self
+    }
+}
+
+/// A store and everything the client needs to feed it.
+struct Kept {
+    projection: TypeId,
+    name: &'static str,
+    resource: &'static str,
+    /// An `Arc<dyn ErasedStore<P>>`.
+    store: Box<dyn Any + Send + Sync>,
+    keeper: Arc<dyn Update>,
+    events: Vec<(EventKind, Decode)>,
+    intents: Intents,
+}
+
+/// The bot's cache, from `ctx.cache()` or `client.cache()`.
+#[derive(Default)]
+pub struct Caches {
+    kept: HashMap<TypeId, Kept>,
+}
+
+impl fmt::Debug for Caches {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_set().entries(self.kept.values().map(|kept| kept.name)).finish()
+    }
+}
+
+type KeyOf<P> = <<P as Projection>::Of as Resource>::Key;
+
+impl Caches {
+    pub(crate) fn add<C>(&mut self, caching: Caching<C>) -> Result<(), String> {
+        for kept in caching.kept {
+            let name = kept.name;
+            if self.kept.insert(kept.projection, kept).is_some() {
+                return Err(format!("the cache keeps `{name}` twice"));
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn want(&self, wanted: &mut Wanted) -> Intents {
+        self.kept.values().fold(Intents::empty(), |intents, kept| {
+            kept.events.iter().for_each(|&event| wanted.add_decoder(event));
+            intents | kept.intents
+        })
+    }
+
+    /// Brings every store up to date with an event.
+    pub(crate) async fn update(&self, incoming: &Incoming) {
+        for kept in self.kept.values() {
+            if let Some(update) = kept.keeper.update(incoming) {
+                update.await;
+            }
+        }
+    }
+
+    fn store<P: Projection>(&self) -> Option<&dyn ErasedStore<P>> {
+        let store =
+            self.kept.get(&TypeId::of::<P>()).and_then(|kept| kept.store.downcast_ref::<Arc<dyn ErasedStore<P>>>());
+        if store.is_none() {
+            let name = std::any::type_name::<P>();
+            tracing::error!("`{name}` is not in the cache, add `.keep::<{name}>(..)` where the bot is put together");
+        }
+        store.map(|store| &**store)
+    }
+
+    /// Reads one entry. `None` if it is not there or this type is not kept.
+    ///
+    /// Things that belong to a guild need its ID as well: `get::<Role>((guild_id, role_id))`. Messages
+    /// need the ID of their channel.
+    pub async fn get<P: Projection>(&self, key: impl Into<KeyOf<P>>) -> Option<P> {
+        self.store::<P>()?.get(key.into().into()).await
+    }
+
+    /// Reads every entry of a guild, or of a channel for messages, with its ID. Guilds and users are not
+    /// part of anything, so for them it is `list::<Guild>(())`.
+    pub async fn list<P: Projection>(
+        &self,
+        scope: impl Into<<P::Of as Resource>::Scope>,
+    ) -> Vec<(<P::Of as Resource>::Id, P)> {
+        match self.store::<P>() {
+            Some(store) => {
+                let entries = store.list(scope.into().raw()).await;
+                entries.into_iter().map(|(id, value)| (id.into(), value)).collect()
+            }
+            None => Vec::new(),
+        }
+    }
+
+    /// Writes an entry, for example after asking Discord for something that was not in the cache.
+    pub async fn insert<P: Projection>(&self, key: impl Into<KeyOf<P>>, resource: &P::Of) {
+        if let Some(store) = self.store::<P>() {
+            store.set(vec![(key.into().into(), P::project(resource))]).await;
+        }
+    }
+
+    /// Forgets an entry.
+    pub async fn remove<P: Projection>(&self, key: impl Into<KeyOf<P>>) {
+        if let Some(store) = self.store::<P>() {
+            store.remove(vec![key.into().into()]).await;
+        }
+    }
+
+    /// The number of entries kept of a type.
+    pub async fn count<P: Projection>(&self) -> usize {
+        match self.store::<P>() {
+            Some(store) => store.count().await,
+            None => 0,
+        }
+    }
+
+    /// What is kept and how many entries there are.
+    pub async fn stats(&self) -> Vec<CacheStats> {
+        let mut stats = Vec::new();
+        for kept in self.kept.values() {
+            stats.push(CacheStats {
+                projection: kept.name,
+                resource: kept.resource,
+                entries: kept.keeper.count().await,
+            });
+        }
+        stats.sort_by_key(|stats| (stats.resource, stats.projection));
+        stats
+    }
+}
+
+/// How much is kept of one type, from [`Caches::stats`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CacheStats {
+    /// Name of the projection's type.
+    pub projection: &'static str,
+    /// The resource it is made from, such as `member`.
+    pub resource: &'static str,
+    /// Number of entries.
+    pub entries: usize,
+}
+
+/// [`Store`] with boxed futures, so that stores of different types fit together.
+trait ErasedStore<P>: Send + Sync {
+    fn get(&self, key: Key) -> BoxFuture<'_, Option<P>>;
+    fn set(&self, entries: Vec<(Key, P)>) -> BoxFuture<'_, ()>;
+    fn remove(&self, keys: Vec<Key>) -> BoxFuture<'_, ()>;
+    fn list(&self, scope: u64) -> BoxFuture<'_, Vec<(u64, P)>>;
+    fn clear(&self, scope: u64) -> BoxFuture<'_, ()>;
+    fn count(&self) -> BoxFuture<'_, usize>;
+}
+
+impl<P: Projection, T: Store<P>> ErasedStore<P> for T {
+    fn get(&self, key: Key) -> BoxFuture<'_, Option<P>> {
+        Box::pin(Store::get(self, key))
+    }
+
+    fn set(&self, entries: Vec<(Key, P)>) -> BoxFuture<'_, ()> {
+        Box::pin(Store::set(self, entries))
+    }
+
+    fn remove(&self, keys: Vec<Key>) -> BoxFuture<'_, ()> {
+        Box::pin(Store::remove(self, keys))
+    }
+
+    fn list(&self, scope: u64) -> BoxFuture<'_, Vec<(u64, P)>> {
+        Box::pin(Store::list(self, scope))
+    }
+
+    fn clear(&self, scope: u64) -> BoxFuture<'_, ()> {
+        Box::pin(Store::clear(self, scope))
+    }
+
+    fn count(&self) -> BoxFuture<'_, usize> {
+        Box::pin(Store::count(self))
+    }
+}
+
+/// Feeds a store with events.
+trait Update: Send + Sync {
+    /// `None` if the event changes nothing.
+    fn update(&self, incoming: &Incoming) -> Option<BoxFuture<'_, ()>>;
+    fn count(&self) -> BoxFuture<'_, usize>;
+}
+
+struct Keeper<P> {
+    store: Arc<dyn ErasedStore<P>>,
+    keep_deleted: bool,
+}
+
+impl<P: Projection> Update for Keeper<P> {
+    fn update(&self, incoming: &Incoming) -> Option<BoxFuture<'_, ()>> {
+        fn project<P: Projection>(entries: Vec<(Key, &P::Of)>) -> Vec<(Key, P)> {
+            entries.into_iter().map(|(key, resource)| (key, P::project(resource))).collect()
+        }
+
+        match P::Of::change(incoming.kind, &*incoming.event)? {
+            Change::Set(entries) if entries.is_empty() => None,
+            Change::Set(entries) => Some(self.store.set(project(entries))),
+            Change::Remove(_) | Change::Clear(_) if self.keep_deleted => None,
+            Change::Remove(keys) => Some(self.store.remove(keys)),
+            Change::Clear(scope) => Some(self.store.clear(scope)),
+            Change::Replace(_, entries) if self.keep_deleted => Some(self.store.set(project(entries))),
+            Change::Replace(scope, entries) => {
+                let entries = project(entries);
+                Some(Box::pin(async move {
+                    self.store.clear(scope).await;
+                    self.store.set(entries).await;
+                }))
+            }
+        }
+    }
+
+    fn count(&self) -> BoxFuture<'_, usize> {
+        self.store.count()
+    }
+}

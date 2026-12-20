@@ -19,6 +19,7 @@ pub use routes::RouteInfo;
 pub use routes::run_subcommand;
 pub(crate) use routes::{parse_component, parse_modal};
 
+use crate::cache::Caches;
 use crate::collector::Collectors;
 use crate::context::BaseContext;
 use crate::gateway::{GatewayError, Shards};
@@ -46,6 +47,7 @@ pub(crate) struct Shared<S> {
     pub intents: Intents,
     pub routes: Routes<S>,
     pub collectors: Collectors<S>,
+    pub caches: Caches,
     cooldowns: Cooldowns,
     middleware_observers: Vec<MiddlewareObserver>,
     stop: watch::Sender<bool>,
@@ -92,6 +94,11 @@ impl<S> Client<S> {
     /// The bot's state.
     pub fn state(&self) -> &S {
         &self.0.state
+    }
+
+    /// What the bot keeps, from [`ClientBuilder::cache`].
+    pub fn cache(&self) -> &Caches {
+        &self.0.caches
     }
 
     /// ID of the application.

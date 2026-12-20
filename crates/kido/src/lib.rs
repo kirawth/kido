@@ -32,6 +32,7 @@
 //! - [`middleware`] runs checks first and passes data to handlers.
 //! - [`ClientBuilder::event`](client::ClientBuilder::event) handles gateway events from
 //!   [`model::event`].
+//! - [`cache`] keeps what Discord sends, only as much as you choose.
 //! - [`collector`] waits for clicks, forms and messages inside a handler.
 //! - [`http`] has a method for every REST operation, and
 //!   [`Client::api`] reaches routes that this version does not know.
@@ -54,8 +55,8 @@
 
 #[doc(inline)]
 pub use kido_core::{
-    Error, Reply, Result, client, collector, command, component, context, gateway, handler, http, middleware, modal,
-    model, plugin,
+    Error, Reply, Result, cache, client, collector, command, component, context, gateway, handler, http, middleware,
+    modal, model, plugin,
 };
 pub use kido_core::{client::Client, context::Context};
 pub use kido_macros::{Choice, Command, Component, Modal};

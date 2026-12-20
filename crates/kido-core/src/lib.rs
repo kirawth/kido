@@ -3,10 +3,11 @@
 //!
 //! - [`client`] puts a bot together and runs it.
 //! - [`command`], [`component`] and [`modal`] define what users can do, [`context`] answers them.
-//! - [`middleware`], [`collector`] and [`plugin`] build on these.
+//! - [`middleware`], [`collector`], [`cache`] and [`plugin`] build on these.
 //! - [`http`] and [`gateway`] talk to Discord, [`model`] has its types. None of the three knows about
 //!   the framework above.
 
+pub mod cache;
 pub mod client;
 pub mod collector;
 pub mod command;
