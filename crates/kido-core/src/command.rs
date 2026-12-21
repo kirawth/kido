@@ -95,7 +95,7 @@ impl<'a> Options<'a> {
     }
 
     /// What a context menu command was used on.
-    pub fn target<T: Target>(&self) -> Result<T, OptionError> {
+    pub fn target<T: MenuTarget>(&self) -> Result<T, OptionError> {
         let target = self.target.and_then(|id| T::read(id, self.resolved));
         target.ok_or(OptionError { name: "target", problem: "is missing" })
     }
@@ -286,14 +286,14 @@ impl ResolvedData {
     message = "a context menu command cannot be used on `{Self}`",
     note = "use `struct Name(User)`, `struct Name(Member)` or `struct Name(Message)`"
 )]
-pub trait Target: Sized + Send + 'static {
+pub trait MenuTarget: Sized + Send + 'static {
     /// The menu it shows up in.
     const KIND: CommandType;
     /// Finds the target in the data of the interaction.
     fn read(id: AnyId, resolved: &ResolvedData) -> Option<Self>;
 }
 
-impl Target for User {
+impl MenuTarget for User {
     const KIND: CommandType = CommandType::User;
 
     fn read(id: AnyId, resolved: &ResolvedData) -> Option<Self> {
@@ -301,7 +301,7 @@ impl Target for User {
     }
 }
 
-impl Target for Member {
+impl MenuTarget for Member {
     const KIND: CommandType = CommandType::User;
 
     fn read(id: AnyId, resolved: &ResolvedData) -> Option<Self> {
@@ -309,7 +309,7 @@ impl Target for Member {
     }
 }
 
-impl Target for Message {
+impl MenuTarget for Message {
     const KIND: CommandType = CommandType::Message;
 
     fn read(id: AnyId, resolved: &ResolvedData) -> Option<Self> {

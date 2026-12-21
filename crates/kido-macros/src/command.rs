@@ -246,7 +246,7 @@ fn context_menu(ident: &Ident, fields: &Fields, set: &Settings, errors: &mut Err
     }
     Body {
         slash: false,
-        kind: quote_spanned!(target.span()=> <#target as ::kido::command::Target>::KIND),
+        kind: quote_spanned!(target.span()=> <#target as ::kido::command::MenuTarget>::KIND),
         options: quote!(::std::vec::Vec::new()),
         parse,
         depth: quote!(0),
