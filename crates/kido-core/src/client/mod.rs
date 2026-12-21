@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use tokio::sync::watch;
 use tokio::task::JoinSet;
+use tokio::time::timeout;
 
 pub use builder::ClientBuilder;
 pub use routes::RouteInfo;
@@ -205,6 +206,9 @@ impl<S> Running<S> {
             if let Err(error) = hook(self.client.clone()).await {
                 tracing::error!(%error, "a stop hook failed");
             }
+        }
+        if timeout(GRACE, self.client.cache().flush()).await.is_err() {
+            tracing::warn!("the last changes to the cache could not be stored in time");
         }
         result
     }

@@ -22,10 +22,15 @@ default = ["zlib"]
 zlib = ["kido-core/zlib"]
 ## Gateway compression through the C library. Faster than zlib, needs a C compiler.
 zstd = ["kido-core/zstd"]
+## A cache in Redis, in `kido::redis`.
+redis = ["dep:kido-redis"]
+## The same with encrypted connections.
+redis-tls = ["redis", "kido-redis/tls"]
 
 [dependencies]
 kido-core.workspace = true
 kido-macros.workspace = true
+kido-redis = { workspace = true, optional = true }
 serde_json.workspace = true
 
 [dev-dependencies]

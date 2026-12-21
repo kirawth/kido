@@ -144,6 +144,11 @@ pub trait Store<P: Projection>: Send + Sync + 'static {
     fn clear(&self, scope: u64) -> impl Future<Output = ()> + Send;
     /// The number of entries in all scopes.
     fn count(&self) -> impl Future<Output = usize> + Send;
+    /// Waits until everything written before is stored. The bot calls this when it stops, so only
+    /// stores that write later than they are told need it.
+    fn flush(&self) -> impl Future<Output = ()> + Send {
+        async {}
+    }
 }
 
 /// Keeps nothing. Useful to switch a cache off without changing the code that reads it.
@@ -263,6 +268,12 @@ impl Caches {
         }
     }
 
+    pub(crate) async fn flush(&self) {
+        for kept in self.kept.values() {
+            kept.keeper.flush().await;
+        }
+    }
+
     fn store<P: Projection>(&self) -> Option<&dyn ErasedStore<P>> {
         let store =
             self.kept.get(&TypeId::of::<P>()).and_then(|kept| kept.store.downcast_ref::<Arc<dyn ErasedStore<P>>>());
@@ -353,6 +364,7 @@ trait ErasedStore<P>: Send + Sync {
     fn list(&self, scope: u64) -> BoxFuture<'_, Vec<(u64, P)>>;
     fn clear(&self, scope: u64) -> BoxFuture<'_, ()>;
     fn count(&self) -> BoxFuture<'_, usize>;
+    fn flush(&self) -> BoxFuture<'_, ()>;
 }
 
 impl<P: Projection, T: Store<P>> ErasedStore<P> for T {
@@ -379,6 +391,10 @@ impl<P: Projection, T: Store<P>> ErasedStore<P> for T {
     fn count(&self) -> BoxFuture<'_, usize> {
         Box::pin(Store::count(self))
     }
+
+    fn flush(&self) -> BoxFuture<'_, ()> {
+        Box::pin(Store::flush(self))
+    }
 }
 
 /// Feeds a store with events.
@@ -386,6 +402,7 @@ trait Update: Send + Sync {
     /// `None` if the event changes nothing.
     fn update(&self, incoming: &Incoming) -> Option<BoxFuture<'_, ()>>;
     fn count(&self) -> BoxFuture<'_, usize>;
+    fn flush(&self) -> BoxFuture<'_, ()>;
 }
 
 struct Keeper<P> {
@@ -418,5 +435,9 @@ impl<P: Projection> Update for Keeper<P> {
 
     fn count(&self) -> BoxFuture<'_, usize> {
         self.store.count()
+    }
+
+    fn flush(&self) -> BoxFuture<'_, ()> {
+        self.store.flush()
     }
 }

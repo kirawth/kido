@@ -45,6 +45,8 @@
 //! |---|---|---|
 //! | `zlib` | yes | Gateway compression in pure Rust |
 //! | `zstd` | no | Gateway compression through the C library, which needs a C compiler |
+//! | `redis` | no | A cache in Redis, in `kido::redis` |
+//! | `redis-tls` | no | The same with encrypted connections |
 //!
 //! # Stability
 //!
@@ -60,6 +62,9 @@ pub use kido_core::{
 };
 pub use kido_core::{client::Client, context::Context};
 pub use kido_macros::{Choice, Command, Component, Modal};
+#[cfg(feature = "redis")]
+#[doc(inline)]
+pub use kido_redis as redis;
 
 /// What most bots need. Bring it into scope with `use kido::prelude::*`.
 pub mod prelude {
