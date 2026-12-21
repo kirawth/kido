@@ -38,6 +38,36 @@ jobs:
       - run: cargo test --workspace --all-features
       - run: cargo test --workspace --no-default-features
 
+  redis:
+    runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:8-alpine
+        ports: [6379:6379]
+        options: --health-cmd "redis-cli ping" --health-interval 2s --health-retries 20
+    env:
+      REDIS_URL: redis://127.0.0.1:6379
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST }}
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -p kido-redis --all-features
+
+  benches:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: benches
+      - run: cargo check --locked
+        working-directory: benches
+
   generated:
     runs-on: ubuntu-latest
     steps:

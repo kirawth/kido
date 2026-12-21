@@ -1,0 +1,11 @@
+[package]
+name = "cache-serenity"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+cap = "0.1"
+bench-common.workspace = true
+serenity = { workspace = true, features = ["cache", "client", "gateway", "model", "rustls_backend"] }
+tokio.workspace = true

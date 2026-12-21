@@ -1,0 +1,10 @@
+[package]
+name = "events-kido"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+bench-common.workspace = true
+kido.workspace = true
+tokio.workspace = true

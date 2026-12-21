@@ -1,0 +1,19 @@
+[workspace]
+resolver = "3"
+members = ["cache/*", "common", "events/*", "ping/*", "runner"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+bench-common = { path = "common" }
+kido = { path = "../crates/kido" }
+poise = "=0.7.1"
+serenity = { version = "=0.12.5", default-features = false }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+twilight-cache-inmemory = "=0.18.0"
+twilight-gateway = "=0.18.0"
+twilight-http = "=0.18.0"
+twilight-model = "=0.18.0"

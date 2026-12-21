@@ -1,0 +1,10 @@
+[package]
+name = "events-serenity"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+bench-common.workspace = true
+serenity = { workspace = true, features = ["client", "gateway", "model", "rustls_backend"] }
+tokio.workspace = true

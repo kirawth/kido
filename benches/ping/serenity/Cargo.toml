@@ -1,0 +1,9 @@
+[package]
+name = "ping-serenity"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+serenity = { workspace = true, features = ["client", "gateway", "model", "rustls_backend"] }
+tokio.workspace = true

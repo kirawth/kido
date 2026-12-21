@@ -1,0 +1,10 @@
+[package]
+name = "events-twilight"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+bench-common.workspace = true
+tokio.workspace = true
+twilight-gateway.workspace = true
