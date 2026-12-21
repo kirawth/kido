@@ -28,7 +28,7 @@ pub(super) fn command<S: State>(
     if message.author.bot || message.webhook_id.is_some() {
         return None;
     }
-    let prefix = dispatch.prefixes.iter().find(|prefix| message.content.starts_with(prefix.as_str()))?;
+    let prefix = client.prefixes().iter().find(|prefix| message.content.starts_with(prefix.as_str()))?;
     let mut words = Words(message.content.get(prefix.len()..)?);
     let name = client.shared().routes.prefixed.get(words.next()?.as_str())?;
     let route = client.shared().routes.commands.get(&(CommandType::Chat, name))?;

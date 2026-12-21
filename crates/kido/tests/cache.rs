@@ -6,7 +6,7 @@ mod support;
 
 use std::sync::Arc;
 
-use kido::cache::{Caching, InMemory, NoCache, Policy, Projection};
+use kido::cache::{Caching, InMemory, Key, NoCache, Policy, Projection};
 use kido::model::presence::{Presence, Status};
 use kido::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -135,6 +135,15 @@ async fn events_keep_the_cache_up_to_date() {
     assert_eq!(nick(5).await.as_deref(), Some("Eve"));
     cache.remove::<MemberName>((id, 5.into())).await;
     assert_eq!(nick(5).await, None);
+
+    // Tools read it as JSON, by the name of the resource or of the type.
+    let deleted = cache.get_json("message", Key { scope: 60, id: 77 }).await.unwrap();
+    assert_eq!(deleted["content"], "hello");
+    assert_eq!(cache.list_json("message", 60).await, [(77, deleted)]);
+    assert_eq!(cache.get_json("message", Key { scope: 60, id: 1 }).await, None);
+    assert!(cache.list_json("nothing", 60).await.is_empty());
+    cache.clear().await;
+    assert!(cache.stats().await.iter().all(|stats| stats.entries == 0));
     bot.stop().await;
 }
 

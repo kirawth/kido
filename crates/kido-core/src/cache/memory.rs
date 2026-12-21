@@ -199,6 +199,16 @@ impl<P: Projection> Store<P> for MemoryStore<P> {
         }
     }
 
+    async fn clear_all(&self) {
+        for shard in &self.shards {
+            let mut shard = write(shard);
+            shard.scopes = IdMap::default();
+            if let Some(age) = &mut shard.age {
+                *age = Age { limit: age.limit, ttl: age.ttl, ..Age::default() };
+            }
+        }
+    }
+
     async fn count(&self) -> usize {
         let entries = |shard: &RwLock<Shard<P>>| {
             let mut shard = write(shard);

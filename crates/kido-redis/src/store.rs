@@ -136,9 +136,20 @@ impl<P: Projection> RedisStore<P> {
     }
 
     fn trim(&self) -> Cmd {
+        self.trim_to(self.policy.limit.map_or(-1, |limit| limit as i64))
+    }
+
+    fn trim_to(&self, limit: i64) -> Cmd {
         let mut trim = script(TRIM, &self.base);
-        trim.arg(self.ttl()).arg(self.policy.limit.map_or(-1, |limit| limit as i64));
+        trim.arg(self.ttl()).arg(limit);
         trim
+    }
+
+    /// Every scope with entries. Only without a limit or a time.
+    async fn scopes(&self) -> Vec<u64> {
+        let mut scopes = cmd("SMEMBERS");
+        scopes.arg(format!("{}scopes", self.base));
+        read(self.link.ask(vec![scopes]).await.and_then(|mut answers| answers.pop()))
     }
 
     /// Asks after everything that is too old is gone.
@@ -243,17 +254,26 @@ impl<P: Projection> Store<P> for RedisStore<P> {
         self.link.tell(scope.clear(), vec![scope]).await;
     }
 
+    async fn clear_all(&self) {
+        if is_timed(&self.policy) {
+            // The script deletes a part at a time and returns 1 while there is more.
+            while self.link.ask(vec![self.trim_to(0)]).await.is_some_and(|answers| answers == [Value::Int(1)]) {}
+            return;
+        }
+        for scopes in self.scopes().await.chunks(CHUNK) {
+            let scopes: Vec<_> = scopes.iter().map(|&scope| self.scope(scope)).collect();
+            self.link.tell(scopes.iter().flat_map(Scope::clear).collect(), scopes).await;
+        }
+    }
+
     async fn count(&self) -> usize {
         if is_timed(&self.policy) {
             let mut count = cmd("ZCARD");
             count.arg(format!("{}order", self.base));
             return read(self.ask_trimmed(count).await);
         }
-        let mut scopes = cmd("SMEMBERS");
-        scopes.arg(format!("{}scopes", self.base));
-        let scopes: Vec<u64> = read(self.ask_trimmed(scopes).await);
         let mut entries = 0;
-        for scopes in scopes.chunks(CHUNK) {
+        for scopes in self.scopes().await.chunks(CHUNK) {
             let lengths = scopes.iter().map(|&scope| {
                 let mut length = cmd("HLEN");
                 length.arg(self.hash(scope));

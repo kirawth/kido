@@ -61,6 +61,8 @@ pub async fn check(cache: &impl Cache) {
     limit(&cache.open(Policy::new().limit(10))).await;
     ttl(&cache.open(Policy::new().ttl(Duration::from_millis(300)))).await;
     many_at_once(&cache.open(Policy::new())).await;
+    everything_goes(&cache.open(Policy::new())).await;
+    everything_goes(&cache.open(Policy::new().limit(5_000).ttl(Duration::from_secs(60)))).await;
 }
 
 async fn reads_what_was_written(store: &impl Store<Note>) {
@@ -95,6 +97,17 @@ async fn scopes_are_separate(store: &impl Store<Note>) {
     assert_eq!(list(store, 11).await, [(1, Note::new(1)), (3, Note::new(3))]);
     store.clear(0).await;
     assert_eq!((list(store, 0).await, store.count().await), (vec![], 2));
+}
+
+async fn everything_goes(store: &impl Store<Note>) {
+    store.clear_all().await;
+    store.set((0..2_500).map(|id| (key(id % 700, id), Note::new(id))).collect()).await;
+    assert_eq!(store.count().await, 2_500);
+    store.clear_all().await;
+    assert_eq!((store.count().await, store.get(key(3, 3)).await, list(store, 0).await), (0, None, vec![]));
+    store.set(vec![(key(3, 3), Note::new(4))]).await;
+    assert_eq!((store.count().await, list(store, 3).await), (1, vec![(3, Note::new(4))]));
+    store.clear_all().await;
 }
 
 async fn large_scopes(store: &impl Store<Note>) {

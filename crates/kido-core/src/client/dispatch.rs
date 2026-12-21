@@ -26,7 +26,6 @@ pub(super) struct Dispatch<S> {
     pub events: Vec<Vec<EventHandler<S>>>,
     pub middleware: Vec<GlobalMiddleware<S>>,
     pub on_error: ErrorHook<S>,
-    pub prefixes: Vec<String>,
     /// Limits how many handlers run at once.
     pub slots: Arc<Semaphore>,
 }

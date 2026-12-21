@@ -6,6 +6,8 @@ mod prefix;
 mod register;
 pub(crate) mod routes;
 
+use std::any::{Any, TypeId};
+use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
@@ -26,7 +28,7 @@ use crate::context::BaseContext;
 use crate::gateway::{GatewayError, Shards};
 use crate::http::{Http, HttpError, Raw};
 use crate::middleware::{Cooldowns, MiddlewareInfo};
-use crate::model::{ApplicationId, Intents, UserId};
+use crate::model::{ApplicationId, GuildId, Intents, UserId};
 use crate::{BoxFuture, Error};
 use routes::Routes;
 
@@ -49,11 +51,16 @@ pub(crate) struct Shared<S> {
     pub routes: Routes<S>,
     pub collectors: Collectors<S>,
     pub caches: Caches,
+    pub prefixes: Vec<String>,
+    dev_guild: Option<GuildId>,
+    extensions: Extensions,
     cooldowns: Cooldowns,
     middleware_observers: Vec<MiddlewareObserver>,
     stop: watch::Sender<bool>,
 }
 
+/// What plugins share with their handlers, one value per type.
+type Extensions = HashMap<TypeId, Box<dyn Any + Send + Sync>>;
 type MiddlewareObserver = Box<dyn Fn(&MiddlewareInfo<'_>) + Send + Sync>;
 type Hook<S> = Box<dyn FnOnce(Client<S>) -> BoxFuture<'static, crate::Result> + Send>;
 
@@ -112,7 +119,7 @@ impl<S> Client<S> {
         self.0.user_id
     }
 
-    /// The owner of the application, or the members of the team that owns it.
+    /// The owner of the application, or the members of its team who may change it, as of the start.
     pub fn owners(&self) -> &[UserId] {
         &self.0.owners
     }
@@ -120,6 +127,29 @@ impl<S> Client<S> {
     /// Every registered command, component and modal.
     pub fn routes(&self) -> Vec<RouteInfo> {
         self.0.routes.list()
+    }
+
+    /// What messages have to start with to run a command, from [`ClientBuilder::prefix`].
+    pub fn prefixes(&self) -> &[String] {
+        &self.0.prefixes
+    }
+
+    /// The value of this type from [`ClientBuilder::extension`].
+    pub fn extension<T: Send + Sync + 'static>(&self) -> Option<&T> {
+        self.0.extensions.get(&TypeId::of::<T>())?.downcast_ref()
+    }
+
+    /// Tells Discord about the bot's commands, as on start. With a guild, the global commands are
+    /// registered there instead.
+    pub async fn register_commands(&self, guild: Option<GuildId>) -> Result<(), ClientError> {
+        let Shared { http, application_id, routes, dev_guild, .. } = &*self.0;
+        register::register(http, *application_id, routes, guild.or(*dev_guild)).await
+    }
+
+    /// Waits until the bot begins to stop. Handlers that run for long can use this to finish in time.
+    pub async fn stopping(&self) {
+        // The sender lives as long as this handle, so there is always an answer.
+        let _ = self.0.stop.subscribe().wait_for(|&stopping| stopping).await;
     }
 
     /// Stops the bot. Running handlers get 10 seconds to finish.

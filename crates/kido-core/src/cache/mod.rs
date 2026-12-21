@@ -46,6 +46,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde_json::Value;
 
 use crate::BoxFuture;
 use crate::gateway::{Decode, Incoming, Wanted};
@@ -142,6 +143,8 @@ pub trait Store<P: Projection>: Send + Sync + 'static {
     fn list(&self, scope: u64) -> impl Future<Output = Vec<(u64, P)>> + Send;
     /// Deletes every entry of a scope.
     fn clear(&self, scope: u64) -> impl Future<Output = ()> + Send;
+    /// Deletes every entry.
+    fn clear_all(&self) -> impl Future<Output = ()> + Send;
     /// The number of entries in all scopes.
     fn count(&self) -> impl Future<Output = usize> + Send;
     /// Waits until everything written before is stored. The bot calls this when it stops, so only
@@ -177,6 +180,8 @@ impl<P: Projection> Store<P> for NoCache {
     }
 
     async fn clear(&self, _: u64) {}
+
+    async fn clear_all(&self) {}
 
     async fn count(&self) -> usize {
         0
@@ -329,6 +334,32 @@ impl Caches {
         }
     }
 
+    /// Forgets everything. It fills up again with what Discord sends from then on.
+    pub async fn clear(&self) {
+        for kept in self.kept.values() {
+            kept.keeper.clear().await;
+        }
+    }
+
+    /// Reads an entry as JSON, for tools that do not know the type. The name is that of a resource, such
+    /// as `member`, or of a projection's type, both as in [`CacheStats`].
+    pub async fn get_json(&self, name: &str, key: Key) -> Option<Value> {
+        self.named(name)?.get_json(key).await
+    }
+
+    /// Reads every entry of a guild, of a channel for messages, or with scope 0 of what is in neither.
+    /// See [`get_json`](Self::get_json) for the name.
+    pub async fn list_json(&self, name: &str, scope: u64) -> Vec<(u64, Value)> {
+        match self.named(name) {
+            Some(keeper) => keeper.list_json(scope).await,
+            None => Vec::new(),
+        }
+    }
+
+    fn named(&self, name: &str) -> Option<&dyn Update> {
+        self.kept.values().find(|kept| kept.resource == name || kept.name == name).map(|kept| &*kept.keeper)
+    }
+
     /// What is kept and how many entries there are.
     pub async fn stats(&self) -> Vec<CacheStats> {
         let mut stats = Vec::new();
@@ -363,6 +394,7 @@ trait ErasedStore<P>: Send + Sync {
     fn remove(&self, keys: Vec<Key>) -> BoxFuture<'_, ()>;
     fn list(&self, scope: u64) -> BoxFuture<'_, Vec<(u64, P)>>;
     fn clear(&self, scope: u64) -> BoxFuture<'_, ()>;
+    fn clear_all(&self) -> BoxFuture<'_, ()>;
     fn count(&self) -> BoxFuture<'_, usize>;
     fn flush(&self) -> BoxFuture<'_, ()>;
 }
@@ -388,6 +420,10 @@ impl<P: Projection, T: Store<P>> ErasedStore<P> for T {
         Box::pin(Store::clear(self, scope))
     }
 
+    fn clear_all(&self) -> BoxFuture<'_, ()> {
+        Box::pin(Store::clear_all(self))
+    }
+
     fn count(&self) -> BoxFuture<'_, usize> {
         Box::pin(Store::count(self))
     }
@@ -397,10 +433,13 @@ impl<P: Projection, T: Store<P>> ErasedStore<P> for T {
     }
 }
 
-/// Feeds a store with events.
+/// Works with a store without knowing its type.
 trait Update: Send + Sync {
     /// `None` if the event changes nothing.
     fn update(&self, incoming: &Incoming) -> Option<BoxFuture<'_, ()>>;
+    fn get_json(&self, key: Key) -> BoxFuture<'_, Option<Value>>;
+    fn list_json(&self, scope: u64) -> BoxFuture<'_, Vec<(u64, Value)>>;
+    fn clear(&self) -> BoxFuture<'_, ()>;
     fn count(&self) -> BoxFuture<'_, usize>;
     fn flush(&self) -> BoxFuture<'_, ()>;
 }
@@ -431,6 +470,21 @@ impl<P: Projection> Update for Keeper<P> {
                 }))
             }
         }
+    }
+
+    fn get_json(&self, key: Key) -> BoxFuture<'_, Option<Value>> {
+        Box::pin(async move { serde_json::to_value(self.store.get(key).await?).ok() })
+    }
+
+    fn list_json(&self, scope: u64) -> BoxFuture<'_, Vec<(u64, Value)>> {
+        Box::pin(async move {
+            let entries = self.store.list(scope).await;
+            entries.into_iter().filter_map(|(id, entry)| Some((id, serde_json::to_value(entry).ok()?))).collect()
+        })
+    }
+
+    fn clear(&self) -> BoxFuture<'_, ()> {
+        self.store.clear_all()
     }
 
     fn count(&self) -> BoxFuture<'_, usize> {

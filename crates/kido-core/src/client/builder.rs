@@ -1,3 +1,4 @@
+use std::any::TypeId;
 use std::sync::Arc;
 
 use tokio::sync::{Semaphore, watch};
@@ -5,7 +6,7 @@ use tokio::task::JoinSet;
 
 use super::dispatch::{self, Dispatch, ErrorHook, EventHandler, GlobalMiddleware};
 use super::routes::Routes;
-use super::{Client, ClientError, ErrorContext, Hook, MiddlewareObserver, Running, Shared, register};
+use super::{Client, ClientError, ErrorContext, Extensions, Hook, MiddlewareObserver, Running, Shared, register};
 use crate::cache::{Caches, Caching};
 use crate::collector::Collectors;
 use crate::command::Complete;
@@ -40,6 +41,7 @@ pub struct ClientBuilder<S> {
     prefixes: Vec<String>,
     wanted: Wanted,
     caches: Caches,
+    extensions: Extensions,
     intents: Intents,
     presence: Option<UpdatePresence>,
     shards: Option<u32>,
@@ -72,6 +74,7 @@ impl ClientBuilder<()> {
         }
         builder.api_url = self.api_url;
         builder.caches = self.caches;
+        builder.extensions = self.extensions;
         builder.prefixes = self.prefixes;
         builder.intents = self.intents;
         builder.presence = self.presence;
@@ -96,6 +99,7 @@ impl<S: State> ClientBuilder<S> {
             prefixes: Vec::new(),
             wanted: Wanted::default(),
             caches: Caches::default(),
+            extensions: Extensions::new(),
             intents: Intents::empty(),
             presence: None,
             shards: None,
@@ -271,6 +275,20 @@ impl<S: State> ClientBuilder<S> {
         plugin.install(self)
     }
 
+    /// Keeps a value for handlers, which read it with [`Client::extension`]. This is for plugins. The
+    /// bot's own data belongs in [`ClientBuilder::state`].
+    pub fn extension<T: Send + Sync + 'static>(mut self, value: T) -> Self {
+        if self.extensions.insert(TypeId::of::<T>(), Box::new(value)).is_some() {
+            self.problems.push(format!("`{}` was added twice", std::any::type_name::<T>()));
+        }
+        self
+    }
+
+    /// The bot's token, for plugins that have to keep it out of what they show. Never log it.
+    pub fn token(&self) -> &str {
+        &self.token
+    }
+
     /// Calls a function with every event as Discord sent it, before it is parsed. It runs on the
     /// shard's own task, so it has to be quick.
     pub fn observe_events(mut self, observer: impl Fn(&RawEvent<'_>) + Send + Sync + 'static) -> Self {
@@ -380,12 +398,15 @@ impl<S: State> ClientBuilder<S> {
             shards,
             application_id: application.id,
             user_id: application.bot.as_ref().map_or(UserId::new(application.id.get()), |bot| bot.id),
-            owners: owners(&application),
+            owners: application.owners().into(),
             state: self.state,
             intents: self.intents,
             routes: self.routes,
             collectors,
             caches: self.caches,
+            prefixes: self.prefixes,
+            dev_guild: self.dev_guild,
+            extensions: self.extensions,
             cooldowns: Cooldowns::default(),
             middleware_observers: self.middleware_observers,
             stop,
@@ -397,7 +418,6 @@ impl<S: State> ClientBuilder<S> {
             events: self.events,
             middleware: self.middleware,
             on_error: self.on_error,
-            prefixes: self.prefixes,
             slots: Arc::new(Semaphore::new(self.max_handlers)),
         });
         let mut dispatchers = JoinSet::new();
@@ -419,16 +439,6 @@ impl<S: State> ClientBuilder<S> {
         let result = running.wait().await;
         signal.abort();
         Ok(result?)
-    }
-}
-
-fn owners(application: &Application) -> Box<[UserId]> {
-    match &application.team {
-        Some(team) => {
-            let accepted = |member: &&TeamMember| member.membership_state == MembershipState::Accepted;
-            team.members.iter().filter(accepted).map(|member| member.user.id).collect()
-        }
-        None => application.owner.iter().map(|owner| owner.id).collect(),
     }
 }
 

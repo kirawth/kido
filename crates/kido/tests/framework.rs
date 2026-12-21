@@ -5,10 +5,11 @@
 mod support;
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::time::Duration;
 
-use kido::client::ErrorContext;
+use kido::client::{ClientBuilder, ErrorContext};
+use kido::plugin::Plugin;
 use kido::prelude::*;
 use serde_json::json;
 use support::*;
@@ -180,4 +181,58 @@ async fn hooks_and_observers_run() {
         assert!(seen.iter().any(|seen| seen == line), "{line} is not in {seen:?}");
     }
     assert!(seen.contains(&format!("start {}", kido_test::APPLICATION_ID)));
+}
+
+/// Counts messages in a value that its handlers share.
+struct Counter;
+
+struct Count(AtomicUsize);
+
+impl<S: State> Plugin<S> for Counter {
+    fn install(self, bot: ClientBuilder<S>) -> ClientBuilder<S> {
+        assert_eq!(bot.token(), token());
+        bot.extension(Count(AtomicUsize::new(0))).event(|client: Client<S>, _: Arc<MessageCreate>| async move {
+            let count = client.extension::<Count>().ok_or("the extension is missing")?;
+            let number = count.0.fetch_add(1, Ordering::Relaxed) + 1;
+            client
+                .http()
+                .create_message(ChannelId::new(60), format!("{number} {:?}", client.prefixes()).into())
+                .await?;
+            if number == 2 {
+                client.stopping().await;
+                client.http().create_message(ChannelId::new(60), "goodbye".into()).await?;
+            }
+            Ok(())
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_plugin_shares_values_between_its_handlers() {
+    let mut bot = start(Client::builder(token()).plugin(Counter).prefix("!")).await;
+    assert!(bot.running.client().extension::<String>().is_none());
+    bot.say("a").await;
+    assert_eq!(bot.sent_message().await["content"], "1 [\"!\"]");
+    bot.say("b").await;
+    assert_eq!(bot.sent_message().await["content"], "2 [\"!\"]");
+    bot.quiet("POST", "/messages").await;
+    bot.running.client().stop();
+    assert_eq!(bot.sent_message().await["content"], "goodbye");
+    bot.stop().await;
+
+    let twice = Client::builder(token()).plugin(Counter).plugin(Counter).start().await;
+    assert!(twice.err().unwrap().to_string().contains("Count` was added twice"));
+}
+
+#[tokio::test]
+async fn commands_can_be_registered_again() {
+    let bot = start(Client::builder(token()).command::<Fail>()).await;
+    let global = format!("/applications/{}/commands", kido_test::APPLICATION_ID);
+    bot.discord.rest.take("PUT", &global).await;
+    bot.running.client().register_commands(None).await.unwrap();
+    assert_eq!(bot.discord.rest.take("PUT", &global).await.json()[0]["name"], "fail");
+    bot.running.client().register_commands(Some(GuildId::new(50))).await.unwrap();
+    let guild = format!("/applications/{}/guilds/50/commands", kido_test::APPLICATION_ID);
+    assert_eq!(bot.discord.rest.take("PUT", &guild).await.json()[0]["name"], "fail");
+    bot.stop().await;
 }
