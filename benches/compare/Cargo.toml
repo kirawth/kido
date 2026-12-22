@@ -1,0 +1,11 @@
+[package]
+name = "compare"
+description = "The Poise and Serenity samples that the website puts beside Kido's."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+poise.workspace = true
+serenity = { workspace = true, features = ["client", "gateway", "model", "rustls_backend"] }
+tokio.workspace = true

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["cache/*", "common", "events/*", "ping/*", "runner"]
+members = ["cache/*", "common", "compare", "events/*", "ping/*", "runner"]
 
 [workspace.package]
 version = "0.0.0"

@@ -286,6 +286,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "compare"
+version = "0.0.0"
+dependencies = [
+ "poise",
+ "serenity",
+ "tokio",
+]
+
+[[package]]
 name = "const-oid"
 version = "0.10.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
