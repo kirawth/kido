@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
@@ -58,6 +59,12 @@ pub struct RedisStore<P> {
     base: Arc<str>,
     policy: Policy,
     projection: PhantomData<fn() -> P>,
+}
+
+impl<P> fmt::Debug for RedisStore<P> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RedisStore").finish_non_exhaustive()
+    }
 }
 
 /// One hash of a store.

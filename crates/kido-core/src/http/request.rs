@@ -1,4 +1,4 @@
-use std::fmt::Display;
+use std::fmt::{self, Display};
 use std::future::{Future, IntoFuture};
 use std::marker::PhantomData;
 use std::pin::Pin;
@@ -34,6 +34,12 @@ pub struct Request<T, Q = ()> {
     parts: Result<Parts, HttpError>,
     decode: Decode<T>,
     query: PhantomData<fn(Q)>,
+}
+
+impl<T, Q> fmt::Debug for Request<T, Q> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Request").finish_non_exhaustive()
+    }
 }
 
 pub(super) struct Parts {

@@ -195,6 +195,12 @@ pub struct Caching<C> {
     kept: Vec<Kept>,
 }
 
+impl<C> fmt::Debug for Caching<C> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Caching").finish_non_exhaustive()
+    }
+}
+
 impl<C: Cache> Caching<C> {
     /// Keeps nothing yet.
     pub fn new(cache: C) -> Self {

@@ -7,6 +7,7 @@ use std::str::{FromStr, Split};
 const SEPARATOR: char = ':';
 
 /// Writes a value so that it stays one part of a custom ID.
+#[derive(Debug)]
 pub struct Escaped<T>(pub T);
 
 impl<T: fmt::Display> fmt::Display for Escaped<T> {
@@ -34,6 +35,7 @@ impl<T: fmt::Display> fmt::Display for Escaped<T> {
 /// The values in a custom ID, read in the order of the pattern.
 ///
 /// Users can send any custom ID, so treat the values like other user input.
+#[derive(Debug)]
 pub struct Captures<'a> {
     pattern: Split<'static, char>,
     id: Split<'a, char>,

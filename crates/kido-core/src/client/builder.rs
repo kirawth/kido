@@ -1,4 +1,5 @@
 use std::any::TypeId;
+use std::fmt;
 use std::sync::Arc;
 
 use tokio::sync::{Semaphore, watch};
@@ -53,6 +54,13 @@ pub struct ClientBuilder<S> {
     start_hooks: Vec<Hook<S>>,
     stop_hooks: Vec<Hook<S>>,
     problems: Vec<String>,
+}
+
+// The token stays out of this.
+impl<S> fmt::Debug for ClientBuilder<S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ClientBuilder").field("intents", &self.intents).finish_non_exhaustive()
+    }
 }
 
 impl ClientBuilder<()> {
@@ -281,6 +289,12 @@ impl<S: State> ClientBuilder<S> {
         if self.extensions.insert(TypeId::of::<T>(), Box::new(value)).is_some() {
             self.problems.push(format!("`{}` was added twice", std::any::type_name::<T>()));
         }
+        self
+    }
+
+    /// Reports a mistake in the settings of a plugin. The bot then does not start, and the error lists it.
+    pub fn problem(mut self, problem: impl Into<String>) -> Self {
+        self.problems.push(problem.into());
         self
     }
 

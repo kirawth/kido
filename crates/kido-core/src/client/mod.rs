@@ -206,12 +206,24 @@ pub struct ErrorContext<S> {
     pub name: String,
 }
 
+impl<S> fmt::Debug for ErrorContext<S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ErrorContext").field("context", &self.context).field("name", &self.name).finish_non_exhaustive()
+    }
+}
+
 /// A bot that was started with [`ClientBuilder::start`]. Dropping it stops everything at once.
 pub struct Running<S> {
     client: Client<S>,
     shards: JoinSet<Result<(), GatewayError>>,
     dispatchers: JoinSet<()>,
     stop_hooks: Vec<Hook<S>>,
+}
+
+impl<S> fmt::Debug for Running<S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Running").field("client", &self.client).finish_non_exhaustive()
+    }
 }
 
 impl<S> Running<S> {

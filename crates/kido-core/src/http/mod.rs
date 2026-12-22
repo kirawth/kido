@@ -17,12 +17,14 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full, Limited};
+use hyper::HeaderMap;
 use hyper::header::{AUTHORIZATION, CONTENT_TYPE, HeaderValue, USER_AGENT};
-use hyper::{HeaderMap, Method, StatusCode};
 use hyper_rustls::HttpsConnector;
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::{TokioExecutor, TokioTimer};
+
+pub use hyper::{Method, StatusCode};
 
 pub use error::{DiscordError, FieldError, HttpError};
 pub use raw::{Raw, RawRequest};
@@ -76,6 +78,16 @@ pub struct HttpBuilder {
     base_url: Box<str>,
     timeout: Duration,
     observer: Option<Observer>,
+}
+
+// The token stays out of this.
+impl std::fmt::Debug for HttpBuilder {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HttpBuilder")
+            .field("base_url", &self.base_url)
+            .field("timeout", &self.timeout)
+            .finish_non_exhaustive()
+    }
 }
 
 impl HttpBuilder {

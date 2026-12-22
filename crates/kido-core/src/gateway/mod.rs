@@ -86,6 +86,7 @@ pub(crate) type Decode = fn(&str) -> Result<AnyEvent, serde_json::Error>;
 type RawObserver = Box<dyn Fn(&RawEvent<'_>) + Send + Sync>;
 
 /// An event as Discord sent it.
+#[derive(Debug)]
 #[non_exhaustive]
 pub struct RawEvent<'a> {
     /// The shard that received it.

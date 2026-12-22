@@ -26,6 +26,12 @@ pub struct Context<S, M: Middleware<S> = (), K = kind::Command> {
     kind: PhantomData<fn() -> K>,
 }
 
+impl<S, M: Middleware<S>, K> fmt::Debug for Context<S, M, K> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Context").field("base", &self.base).finish_non_exhaustive()
+    }
+}
+
 /// The context of a component.
 pub type ComponentContext<S, M = ()> = Context<S, M, kind::Component>;
 /// The context of a submitted modal.
@@ -366,6 +372,12 @@ pub struct AutocompleteContext<S> {
     base: BaseContext<S>,
     /// How many subcommand names to step over.
     depth: usize,
+}
+
+impl<S> fmt::Debug for AutocompleteContext<S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AutocompleteContext").field("base", &self.base).finish_non_exhaustive()
+    }
 }
 
 impl<S> Deref for AutocompleteContext<S> {

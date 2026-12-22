@@ -2,6 +2,7 @@
 //! message by message. It knows nothing about Kido's types, so it cannot share their mistakes.
 
 #![allow(clippy::indexing_slicing, clippy::unwrap_used, clippy::panic, reason = "a failure here is a failed test")]
+#![allow(missing_debug_implementations, reason = "tests have no use for it")]
 
 mod gateway;
 mod rest;

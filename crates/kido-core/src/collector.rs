@@ -1,5 +1,6 @@
 //! Waiting inside a handler for what users do next.
 
+use std::fmt;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -98,6 +99,12 @@ pub struct Collector<S: State, T, R: Clone + 'static = BaseContext<S>> {
     receiver: mpsc::Receiver<R>,
     read: fn(R) -> Option<T>,
     ends: Instant,
+}
+
+impl<S: State, T, R: Clone + 'static> fmt::Debug for Collector<S, T, R> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Collector").field("ends", &self.ends).finish_non_exhaustive()
+    }
 }
 
 impl<S: State, T, R: Clone + 'static> Collector<S, T, R> {

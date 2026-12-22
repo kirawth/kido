@@ -21,6 +21,7 @@ pub trait Resource: sealed::Feed + Sized + Send + Sync + 'static {
 }
 
 /// What an event changes.
+#[derive(Debug)]
 pub enum Change<'a, R> {
     Set(Vec<(Key, &'a R)>),
     Remove(Vec<Key>),

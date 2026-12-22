@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::fmt::Display;
+use std::fmt::{self, Display};
 
 use hyper::Method;
 use serde::Serialize;
@@ -18,7 +18,7 @@ use crate::model::body::MessageBody;
 /// # Ok(())
 /// # }
 /// ```
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct Raw<'a>(pub(super) &'a Http);
 
 macro_rules! methods {
@@ -64,6 +64,12 @@ pub struct RawRequest {
     route: Cow<'static, str>,
     params: Vec<(Cow<'static, str>, String)>,
     content: Result<Content, HttpError>,
+}
+
+impl fmt::Debug for RawRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RawRequest").field("method", &self.method).field("route", &self.route).finish_non_exhaustive()
+    }
 }
 
 impl RawRequest {
