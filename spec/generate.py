@@ -265,9 +265,11 @@ def api():
             else:
                 rust = cfg.BODY_NAMES.get(name) or camel(name)
                 bodies.append(body(rust, schemas, method == "patch", f"Body of [`Http::{name}`](crate::http::Http::{name})."))
-            args.append(f"body: {rust}")
+            # A plain text or a layout is a whole message.
+            is_message = rust in ("CreateMessage", "EditMessage")
+            args.append(f"body: impl Into<{rust}>" if is_message else f"body: {rust}")
             if rust in cfg.MESSAGE_BODIES:
-                call += ".message(body)"
+                call += ".message(body.into())" if is_message else ".message(body)"
             else:
                 call += ".body(body)" if rust.startswith("&") else ".body(&body)"
         query = [p for p in op.get("parameters", []) if p.get("in") == "query"]

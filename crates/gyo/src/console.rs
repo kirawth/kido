@@ -247,12 +247,12 @@ impl<S: Send + Sync + 'static> Console<S> {
     ) -> Result<(), HttpError> {
         let by_token = place.private || place.message.is_none();
         if let Some((webhook, token)) = place.token().filter(|_| by_token) {
-            let sent = http.update_original_webhook_message(webhook, token, message.into()).await?;
+            let sent = http.update_original_webhook_message(webhook, token, message).await?;
             session.state().place.message = Some(sent.id);
         } else if place.private {
             tracing::debug!("a private reply can no longer be changed");
         } else if let Some(reply) = place.message {
-            http.update_message(session.channel, reply, message.into()).await?;
+            http.update_message(session.channel, reply, message).await?;
         } else {
             let message = match &session.trigger {
                 Some(trigger) => message.reply_to(trigger.id),

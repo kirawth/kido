@@ -194,13 +194,10 @@ impl<S: State> Plugin<S> for Counter {
         bot.extension(Count(AtomicUsize::new(0))).event(|client: Client<S>, _: Arc<MessageCreate>| async move {
             let count = client.extension::<Count>().ok_or("the extension is missing")?;
             let number = count.0.fetch_add(1, Ordering::Relaxed) + 1;
-            client
-                .http()
-                .create_message(ChannelId::new(60), format!("{number} {:?}", client.prefixes()).into())
-                .await?;
+            client.http().create_message(ChannelId::new(60), format!("{number} {:?}", client.prefixes())).await?;
             if number == 2 {
                 client.stopping().await;
-                client.http().create_message(ChannelId::new(60), "goodbye".into()).await?;
+                client.http().create_message(ChannelId::new(60), "goodbye").await?;
             }
             Ok(())
         })

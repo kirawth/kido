@@ -26,7 +26,7 @@ async fn sends_what_discord_expects() {
         "/channels/5/messages",
         Reply::json(json!({ "id": "9", "channel_id": "5", "content": "hi" })),
     );
-    let message = http.create_message(CHANNEL, "hi".into()).reason("because: ü").await.unwrap();
+    let message = http.create_message(CHANNEL, "hi").reason("because: ü").await.unwrap();
     assert_eq!((message.id, message.content.as_str()), (MessageId::new(9), "hi"));
 
     let request = discord.rest.take("POST", "/messages").await;
@@ -80,7 +80,7 @@ async fn reports_discords_errors_without_the_token() {
     let (discord, http) = start().await;
     let body = json!({ "code": 50013, "message": "Missing Permissions" });
     discord.rest.once("POST", "/channels/5/messages", Reply::status(403).body(body));
-    let error = http.create_message(CHANNEL, "hi".into()).await.unwrap_err();
+    let error = http.create_message(CHANNEL, "hi").await.unwrap_err();
     assert_eq!(
         error.to_string(),
         "POST /channels/{channel_id}/messages failed with 403: Missing Permissions (code 50013)"
@@ -92,7 +92,7 @@ async fn reports_discords_errors_without_the_token() {
 #[tokio::test]
 async fn refuses_broken_messages_before_sending() {
     let (discord, http) = start().await;
-    let error = http.create_message(CHANNEL, "x".repeat(2001).into()).await.unwrap_err();
+    let error = http.create_message(CHANNEL, "x".repeat(2001)).await.unwrap_err();
     assert!(matches!(error, HttpError::Invalid(_)), "{error}");
     assert!(discord.rest.received("POST", "/messages").is_empty());
 }
@@ -108,7 +108,7 @@ async fn repeats_only_safe_requests() {
         discord.rest.take("GET", "/channels/5").await;
 
         discord.rest.once("POST", "/channels/5/messages", reply);
-        assert!(http.create_message(CHANNEL, "hi".into()).await.is_err());
+        assert!(http.create_message(CHANNEL, "hi").await.is_err());
         discord.rest.take("POST", "/messages").await;
         assert!(discord.rest.received("POST", "/messages").is_empty());
     }
@@ -119,7 +119,7 @@ async fn gives_up_when_discord_does_not_answer() {
     let discord = FakeDiscord::start().await;
     let http = Http::builder("t").base_url(discord.rest.url()).timeout(Duration::from_millis(50)).build();
     discord.rest.always("POST", "/channels/5/messages", Reply::status(200).after(Duration::from_secs(5)));
-    assert!(matches!(http.create_message(CHANNEL, "hi".into()).await, Err(HttpError::Timeout)));
+    assert!(matches!(http.create_message(CHANNEL, "hi").await, Err(HttpError::Timeout)));
 }
 
 #[tokio::test]
@@ -129,7 +129,7 @@ async fn waits_out_a_rate_limit() {
         Reply::status(429).header("x-ratelimit-scope", "user").body(json!({ "retry_after": 0.2, "global": false }));
     discord.rest.once("POST", "/channels/5/messages", refusal);
     let started = std::time::Instant::now();
-    http.create_message(CHANNEL, "hi".into()).await.unwrap();
+    http.create_message(CHANNEL, "hi").await.unwrap();
     assert!(started.elapsed() >= Duration::from_millis(200));
 }
 

@@ -129,14 +129,14 @@ impl Http {
         &self,
         webhook_id: WebhookId,
         webhook_token: &str,
-        body: EditMessage,
+        body: impl Into<EditMessage>,
     ) -> Request<Message, UpdateOriginalWebhookMessageQuery> {
         self.request(
             Method::PATCH,
             "/webhooks/{webhook_id}/{webhook_token}/messages/@original",
             &[&webhook_id, &webhook_token],
         )
-        .message(body)
+        .message(body.into())
         .json()
     }
 
@@ -188,14 +188,14 @@ impl Http {
         webhook_id: WebhookId,
         webhook_token: &str,
         message_id: MessageId,
-        body: EditMessage,
+        body: impl Into<EditMessage>,
     ) -> Request<Message, UpdateWebhookMessageQuery> {
         self.request(
             Method::PATCH,
             "/webhooks/{webhook_id}/{webhook_token}/messages/{message_id}",
             &[&webhook_id, &webhook_token, &message_id],
         )
-        .message(body)
+        .message(body.into())
         .json()
     }
 

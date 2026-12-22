@@ -57,8 +57,8 @@ impl Http {
     /// Create message.
     ///
     /// `POST /channels/{channel_id}/messages`
-    pub fn create_message(&self, channel_id: ChannelId, body: CreateMessage) -> Request<Message> {
-        self.request(Method::POST, "/channels/{channel_id}/messages", &[&channel_id]).message(body).json()
+    pub fn create_message(&self, channel_id: ChannelId, body: impl Into<CreateMessage>) -> Request<Message> {
+        self.request(Method::POST, "/channels/{channel_id}/messages", &[&channel_id]).message(body.into()).json()
     }
 
     /// Bulk delete messages.
@@ -111,9 +111,14 @@ impl Http {
     /// Update message.
     ///
     /// `PATCH /channels/{channel_id}/messages/{message_id}`
-    pub fn update_message(&self, channel_id: ChannelId, message_id: MessageId, body: EditMessage) -> Request<Message> {
+    pub fn update_message(
+        &self,
+        channel_id: ChannelId,
+        message_id: MessageId,
+        body: impl Into<EditMessage>,
+    ) -> Request<Message> {
         self.request(Method::PATCH, "/channels/{channel_id}/messages/{message_id}", &[&channel_id, &message_id])
-            .message(body)
+            .message(body.into())
             .json()
     }
 
