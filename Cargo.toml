@@ -13,7 +13,7 @@ homepage = "https://kido.h4sib.pro"
 authors = ["Hasibur Rahman (https://h4sib.pro)"]
 
 [workspace.dependencies]
-kido = { path = "crates/kido", version = "1.0.0" }
+kido = { path = "crates/kido", version = "1.0.0", default-features = false }
 kido-core = { path = "crates/kido-core", version = "1.0.0", default-features = false }
 kido-macros = { path = "crates/kido-macros", version = "1.0.0" }
 kido-redis = { path = "crates/kido-redis", version = "1.0.0" }
@@ -43,6 +43,7 @@ tracing = { version = "0.1.41", default-features = false, features = ["std"] }
 [workspace.lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
+missing_debug_implementations = "warn"
 
 [workspace.lints.clippy]
 unwrap_used = "warn"
