@@ -1,0 +1,23 @@
+[package]
+name = "examples"
+description = "Runnable bots that show how Kido is used."
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+dotenvy = "0.15"
+gyo = { path = "../crates/gyo" }
+kido = { workspace = true, features = ["redis", "zlib"] }
+serde.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+tracing-subscriber = "0.3"
+
+[dev-dependencies]
+kido-test = { path = "../crates/kido-test" }
+serde_json.workspace = true
+
+[lints.rust]
+unsafe_code = "forbid"
