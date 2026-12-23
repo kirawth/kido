@@ -1,6 +1,6 @@
 //! Events, errors, middleware, observers and shutdown.
 
-#![allow(clippy::panic, reason = "one handler panics on purpose")]
+#![allow(clippy::panic, reason = "some code panics on purpose")]
 
 mod support;
 
@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::time::Duration;
 
+use kido::cache::{Caching, InMemory, Policy, Projection};
 use kido::client::{ClientBuilder, ErrorContext};
 use kido::plugin::Plugin;
 use kido::prelude::*;
@@ -231,5 +232,40 @@ async fn commands_can_be_registered_again() {
     bot.running.client().register_commands(Some(GuildId::new(50))).await.unwrap();
     let guild = format!("/applications/{}/guilds/50/commands", kido_test::APPLICATION_ID);
     assert_eq!(bot.discord.rest.take("PUT", &guild).await.json()[0]["name"], "fail");
+    bot.stop().await;
+}
+
+/// Something that cannot be made from a user.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct Broken;
+
+impl Projection for Broken {
+    type Of = User;
+
+    fn project(_: &User) -> Self {
+        panic!("on purpose")
+    }
+}
+
+#[tokio::test]
+async fn a_panic_outside_of_a_handler_does_not_stop_the_events() {
+    let (log, mut logged) = mpsc::unbounded_channel::<String>();
+    let bot = Client::builder(token())
+        .state::<Log>(log)
+        .cache(Caching::new(InMemory).keep::<Broken>(Policy::new()))
+        .event(|_, message: Arc<MessageCreate>| {
+            // This runs before there is a future.
+            assert_ne!(message.content, "one", "on purpose");
+            async { Ok(()) }
+        })
+        .event(|client: Client<Log>, message: Arc<MessageCreate>| async move {
+            Ok(client.state().send(message.content.clone())?)
+        });
+    let mut bot = start(bot).await;
+    let _collector = bot.running.client().collect_messages(Duration::from_secs(60), |_| panic!("on purpose"));
+    for text in ["one", "two"] {
+        bot.say(text).await;
+        assert_eq!(logged.recv().await.unwrap(), text);
+    }
     bot.stop().await;
 }

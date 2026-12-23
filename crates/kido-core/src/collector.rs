@@ -1,6 +1,7 @@
 //! Waiting inside a handler for what users do next.
 
 use std::fmt;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -60,7 +61,13 @@ impl<T: Clone> Registry<T> {
         // Filters are user code, so they must not run while the lock is held.
         let entries =
             if self.count.load(Ordering::Relaxed) == 0 { Vec::new() } else { self.change(|entries| entries.clone()) };
-        entries.into_iter().filter(|entry| (entry.accept)(item))
+        entries.into_iter().filter(|entry| {
+            // They run in the task that hands out events, which a panic would end.
+            catch_unwind(AssertUnwindSafe(|| (entry.accept)(item))).unwrap_or_else(|_| {
+                tracing::error!("the filter of a collector panicked");
+                false
+            })
+        })
     }
 
     /// Hands an item to the first collector that wants it.

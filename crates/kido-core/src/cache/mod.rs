@@ -40,10 +40,11 @@ mod resource;
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
 use std::fmt;
-use std::future::Future;
+use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures_util::FutureExt;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -273,8 +274,14 @@ impl Caches {
     /// Brings every store up to date with an event.
     pub(crate) async fn update(&self, incoming: &Incoming) {
         for kept in self.kept.values() {
-            if let Some(update) = kept.keeper.update(incoming) {
-                update.await;
+            let update = async {
+                if let Some(update) = kept.keeper.update(incoming) {
+                    update.await;
+                }
+            };
+            // Projections are user code, and a panic would end the task that hands out events.
+            if AssertUnwindSafe(update).catch_unwind().await.is_err() {
+                tracing::error!("a projection of the cache panicked");
             }
         }
     }

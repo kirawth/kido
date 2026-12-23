@@ -67,7 +67,7 @@ pub(super) async fn run<S: State>(client: Client<S>, dispatch: Arc<Dispatch<S>>,
             let (client, handler, event) = (client.clone(), handler.clone(), event.clone());
             let guard = dispatch.clone();
             let task = Box::pin(async move {
-                let result = catch_panic(handler(client.clone(), event)).await;
+                let result = catch_panic(async { handler(client.clone(), event).await }).await;
                 guard.report(client, None, kind.name(), result).await;
             });
             dispatch.spawn(&mut running, task).await;
