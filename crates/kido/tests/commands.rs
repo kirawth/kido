@@ -355,3 +355,44 @@ async fn prefix_commands_check_permissions_and_place() {
     elsewhere.quiet("POST", "/messages").await;
     elsewhere.stop().await;
 }
+
+/// Look at a channel
+#[derive(Command)]
+#[command(prefix)]
+struct Look {
+    /// Which one
+    at: Channel,
+}
+
+impl<S: State> Run<S> for Look {
+    async fn run(self, ctx: Context<S>) -> kido::Result {
+        ctx.reply(self.at.name.unwrap_or_default()).await?;
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn prefix_commands_only_find_channels_the_user_can_see() {
+    let discord = guild_with("0").await;
+    // An ID, a kind, and what the user may do there: see it, or also manage threads.
+    for (id, kind, permissions) in
+        [("60", 0, "0"), ("61", 0, "1024"), ("62", 0, "0"), ("63", 12, "1024"), ("64", 12, "17179870208")]
+    {
+        let channel = json!({ "id": id, "type": kind, "name": format!("name{id}"), "guild_id": GUILD });
+        discord.rest.always("GET", &format!("/channels/{id}"), Reply::json(channel));
+        let route = format!("/channels/{id}/permissions/member/{MIA}");
+        discord.rest.always("GET", &route, Reply::json(json!({ "permissions": permissions })));
+    }
+    let mut bot = start_with(discord, Client::builder(token()).command::<Look>().prefix("!")).await;
+    for (id, answer) in [
+        ("60", "name60"),
+        ("61", "name61"),
+        ("62", "`at` was not found.\nUsage: `look <at>`"),
+        ("63", "`at` was not found.\nUsage: `look <at>`"),
+        ("64", "name64"),
+    ] {
+        bot.say(&format!("!look <#{id}>")).await;
+        assert_eq!(bot.sent_message().await["content"], answer, "{id}");
+    }
+    bot.stop().await;
+}

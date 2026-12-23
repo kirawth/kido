@@ -246,7 +246,19 @@ impl Reader<'_> {
                 && channel.guild_id == self.message.guild_id
                 && (kinds.is_empty() || kinds.contains(&channel.kind))
         };
-        Ok(channel.filter(fits).map(|channel| {
+        let Some(channel) = channel.filter(fits) else { return Ok(None) };
+        // Discord only offers what the user can see. Private threads are also hidden from those who can see
+        // the channel they are in.
+        let needed = match channel.kind {
+            ChannelType::PrivateThread => Permissions::VIEW_CHANNEL | Permissions::MANAGE_THREADS,
+            _ => Permissions::VIEW_CHANNEL,
+        };
+        let visible = channel.id == self.message.channel_id || {
+            let asked = self.http.get_channel_member_permissions(channel.id, self.message.author.id).await;
+            let has = missing_is_none(asked)?.map(|result| result.permissions).unwrap_or_default();
+            has.contains(needed) || has.contains(Permissions::ADMINISTRATOR)
+        };
+        Ok(visible.then(|| {
             self.resolved.channels.insert(channel.id, channel);
             id.to_string()
         }))
