@@ -4,7 +4,7 @@
 //! that thread with the runtime's handle.
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use kido::Result;
@@ -21,6 +21,7 @@ use tokio::sync::oneshot;
 use tokio::time::{Instant, sleep, sleep_until};
 
 use crate::audit::Outcome;
+use crate::lock;
 use crate::mode::{Body, Cancel, Mode, ModeContext, Output};
 use crate::text::duration;
 
@@ -98,10 +99,6 @@ pub(crate) fn modes<S: State>(settings: Settings) -> Vec<Mode<S>> {
             }
         }),
     ]
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn retain<S: State>(ctx: &ModeContext<S>, owners: &Mutex<Owners>) -> Output {

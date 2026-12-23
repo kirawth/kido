@@ -1,7 +1,7 @@
 //! Runs modes and keeps their replies up to date.
 
 use std::panic::AssertUnwindSafe;
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use futures_util::FutureExt;
@@ -15,7 +15,7 @@ use crate::audit::{AuditEntry, Outcome};
 use crate::mode::{Cancel, Editor, ModeContext, Modes, Output, describe};
 use crate::redact::Redactor;
 use crate::session::{Place, Session, Sessions, Shown};
-use crate::{parse, view};
+use crate::{lock, parse, view};
 
 /// Shortest time between two edits of a live message. Discord allows about five edits in five seconds.
 const EDIT_INTERVAL: Duration = Duration::from_millis(1200);
@@ -97,9 +97,8 @@ impl<S: Send + Sync + 'static> Console<S> {
             return true;
         }
         let Some(owners) = &self.application_owners else { return false };
-        let lock = || owners.lock().unwrap_or_else(PoisonError::into_inner);
         {
-            let mut owners = lock();
+            let mut owners = lock(owners);
             if owners.until.is_some_and(|until| until > Instant::now()) {
                 return owners.ids.contains(&user);
             }
@@ -107,7 +106,7 @@ impl<S: Send + Sync + 'static> Console<S> {
             owners.until = Some(Instant::now() + OWNERS_RETRY);
         }
         let asked = http.get_my_application().await;
-        let mut owners = lock();
+        let mut owners = lock(owners);
         match asked {
             Ok(application) => {
                 owners.ids = application.owners();
@@ -191,17 +190,19 @@ impl<S: Send + Sync + 'static> Console<S> {
             editor: editor.clone(),
         };
         let started = Instant::now();
-        let result = async {
-            // The mode belongs to the bot. A panic in it should not leave a reply that runs forever.
-            let result = AssertUnwindSafe((mode.run)(context)).catch_unwind().await;
-            editor.finished.cancel();
-            result.unwrap_or_else(|_| Err("the mode panicked".into()))
+        let run = async {
+            let result = async {
+                let result = (mode.run)(context).await;
+                editor.finished.cancel();
+                result
+            };
+            let follow = self.follow(client.http(), &session, &editor);
+            tokio::join!(result, follow, stop_with_bot(client, &cancel, &editor.finished)).0
         };
-        let (result, ..) = tokio::join!(
-            result,
-            self.follow(client.http(), &session, &editor),
-            stop_with_bot(client, &cancel, &editor.finished)
-        );
+        // The mode and its live text belong to the bot. A panic in them should not leave a reply that runs
+        // forever.
+        let result = AssertUnwindSafe(run).catch_unwind().await;
+        let result = result.unwrap_or_else(|_| Err("the mode panicked".into()));
         let output = result.unwrap_or_else(|error| Output::code(describe(&error)).failed());
         let Some(outcome) = session.finish(&cancel, output, &self.redactor) else { return };
         let mut entry = self.entry(&session, action, outcome);

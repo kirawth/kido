@@ -184,17 +184,11 @@ async fn use_control<S: State>(
         Action::Send => ctx.open(SendForm::form(session.id.clone())).await,
         Action::Rerun | Action::Confirm => {
             let confirmed = action == Action::Confirm;
-            let is_possible = match &session.state().shown {
-                // Only a question that is still open can be confirmed.
-                Shown::Confirm(_) => confirmed,
-                Shown::Live(_) => false,
-                _ => !confirmed,
-            };
-            if !is_possible {
-                return ctx.update(console.rendered(&session)).await;
-            }
             ctx.defer_update().await?;
-            let text = session.state().raw.clone();
+            let Some(text) = session.take_input(confirmed) else {
+                console.show(ctx.http(), &session).await;
+                return Ok(());
+            };
             let action = if confirmed { "confirm" } else { "rerun" };
             console.run(ctx.client(), Request { session, text, action, confirmed }).await;
             Ok(())

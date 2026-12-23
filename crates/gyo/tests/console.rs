@@ -4,6 +4,7 @@
 
 mod support;
 
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -331,13 +332,15 @@ async fn risky_input_waits_for_a_confirmation() {
     // Without a control for it, running it again is not a way around the question.
     let rerun = control(&question, "confirm").replace(":confirm", ":rerun");
     let id = console.use_by(OWNER, &rerun, Value::Null).await;
-    assert!(text(&console.bot.response(&id).await["data"]).starts_with("⚠️"));
+    assert_eq!(console.bot.response(&id).await["type"], 6);
+    assert!(text(&console.edited().await).starts_with("⚠️"));
     console.press(&question, "confirm").await;
     let done = console.edited().await;
     assert!(text(&done).contains("\nodd\n"));
     // An old question cannot be answered a second time.
     let id = console.use_by(OWNER, &control(&question, "confirm"), Value::Null).await;
-    assert_eq!(console.bot.response(&id).await["type"], 7);
+    assert_eq!(console.bot.response(&id).await["type"], 6);
+    assert_eq!(text(&console.edited().await), text(&done));
 
     let question = console.say("!gyo echo odd").await;
     let cancelled = console.press(&question, "cancel").await;
@@ -376,8 +379,20 @@ async fn the_slash_command_opens_a_form() {
 async fn a_panic_does_not_leave_a_reply_that_runs_forever() {
     #[allow(clippy::panic, reason = "it is what this test is about")]
     let broken = Mode::new("broken", "Panic", |_| async { panic!("on purpose") });
-    let mut console = console(Gyo::builder().mode(broken).mode(echo())).await;
+    #[allow(clippy::panic, reason = "it is what this test is about")]
+    let broken_later = Mode::new("later", "Panic while it is shown", |ctx| async move {
+        let calls = AtomicU32::new(0);
+        let render =
+            move || if calls.fetch_add(1, Ordering::Relaxed) == 0 { "fine".into() } else { panic!("on purpose") };
+        let live = ctx.live(render).await;
+        live.update();
+        live.stopped().await;
+        Ok(Output::code("stopped"))
+    });
+    let mut console = console(Gyo::builder().mode(broken).mode(broken_later).mode(echo())).await;
     assert!(text(&console.say("!gyo broken").await).contains("the mode panicked"));
+    console.say("!gyo later").await;
+    console.edited_to("the mode panicked").await;
     assert!(text(&console.say("!gyo echo fine").await).contains("fine"));
     console.bot.stop().await;
 }

@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::path::Path;
 use std::process::Stdio;
-use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use kido::Result;
@@ -15,8 +15,9 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::time::{Instant, sleep};
 
 use crate::audit::Outcome;
+use crate::lock;
 use crate::mode::{Live, Mode, ModeContext, Output};
-use crate::redact::Redactor;
+use crate::redact::{Cut, Redactor};
 use crate::stream::Stream;
 use crate::text::{PAGE, duration, last_page};
 
@@ -134,7 +135,7 @@ async fn run<S: State>(ctx: &ModeContext<S>, settings: &Settings, folder: &Path,
         }
     }
 
-    let output = clean(&lock(&printed).text(&Redactor::default(), false), &ctx.console.redactor);
+    let output = clean(lock(&printed).text(), &ctx.console.redactor);
     let mut output = Output::code(output.trim_end()).language("ansi");
     if let Some(end) = end {
         output.outcome = end;
@@ -241,19 +242,14 @@ fn keep<R>(printed: &Mutex<Stream>, buffer: &[u8], count: usize, from: &mut Opti
     }
 }
 
-fn lock(printed: &Mutex<Stream>) -> MutexGuard<'_, Stream> {
-    printed.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 fn tail(printed: &Mutex<Stream>, redactor: &Redactor) -> String {
-    let tail = lock(printed).tail(redactor, 4 * PAGE);
-    last_page(&clean(&tail, redactor))
+    last_page(&clean(lock(printed).tail(4 * PAGE), redactor))
 }
 
-/// Keeps the colors and takes out everything else that controls a terminal.
-fn clean(text: &str, redactor: &Redactor) -> String {
+/// Keeps the colors and takes out secrets and everything else that controls a terminal.
+fn clean((text, cut): (&str, Cut), redactor: &Redactor) -> String {
     static CONTROLS: LazyLock<Regex> = LazyLock::new(|| {
-        let codes = r"\x1b\[[0-9;?]*[ -/]*[@-ln-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()][0-9A-Za-z]|\x1b[=>78]";
+        let codes = r"\x1b\[[0-9;?]*[ -/]*[@-ln-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()][0-9A-Za-z]|\x1b[=>78]|\x1b\[?[0-9;?]*$";
         Regex::new(codes).expect("the expression is valid")
     });
     static COLORS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\x1b\[[0-9;]*m").expect("the expression is valid"));
@@ -263,7 +259,7 @@ fn clean(text: &str, redactor: &Redactor) -> String {
     let text = text.split('\n').map(line).collect::<Vec<_>>().join("\n");
     let plain = COLORS.replace_all(&text, "");
     // Colors can be in the middle of a secret, for example when `grep` marks what it found.
-    match redactor.redact(&plain) {
+    match redactor.redact_cut(&plain, cut) {
         Cow::Owned(hidden) => hidden,
         Cow::Borrowed(_) => text,
     }
@@ -275,18 +271,19 @@ mod tests {
 
     #[test]
     fn only_colors_are_kept() {
-        let none = Redactor::default();
-        assert_eq!(
-            clean("\x1b[2K\x1b[1;32mok\x1b[0m\x1b]0;title\x07 \x1b(Bdone\r\n", &none),
-            "\x1b[1;32mok\x1b[0m done\n"
-        );
-        assert_eq!(clean("10 %\r50 %\r100 %\r\nnext\r", &none), "100 %\nnext");
+        let clean = |text| clean((text, Cut::default()), &Redactor::default());
+        assert_eq!(clean("\x1b[2K\x1b[1;32mok\x1b[0m\x1b]0;title\x07 \x1b(Bdone\r\n"), "\x1b[1;32mok\x1b[0m done\n");
+        assert_eq!(clean("10 %\r50 %\r100 %\r\nnext\r"), "100 %\nnext");
+        assert_eq!(clean("half a code \x1b[3"), "half a code ");
     }
 
     #[test]
     fn a_secret_with_colors_inside_is_hidden() {
         let hide = Redactor::new(["supersecretvalue".to_owned()]);
-        assert_eq!(clean("a super\x1b[31msecret\x1b[0mvalue b", &hide), "a [redacted] b");
-        assert_eq!(clean("a super\x1b[Ksecretvalue b", &hide), "a [redacted] b");
+        let clean = |text, start, end| clean((text, Cut { start, end }), &hide);
+        assert_eq!(clean("a super\x1b[31msecret\x1b[0mvalue b", false, false), "a [redacted] b");
+        assert_eq!(clean("a super\x1b[Ksecretvalue b", false, false), "a [redacted] b");
+        assert_eq!(clean("sec\x1b[31mret\x1b[0mvalue b", true, false), "[redacted] b");
+        assert_eq!(clean("a super\x1b[31msec\x1b[", false, true), "a [redacted]");
     }
 }

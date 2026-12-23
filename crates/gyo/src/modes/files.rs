@@ -8,7 +8,7 @@ use kido::Result;
 use kido::handler::State;
 
 use crate::mode::{Mode, Output};
-use crate::redact::{Redactor, from_settings};
+use crate::redact::{Cut, Redactor, from_settings};
 use crate::text::{bytes, counted, table};
 
 /// Most of a file that is read.
@@ -20,9 +20,10 @@ pub(crate) fn modes<S: State>(folder: Arc<Path>) -> Vec<Mode<S>> {
     let mode = Mode::new("cat", "Show a file, some of its lines, or a folder", move |ctx| {
         let folder = folder.clone();
         async move {
+            let redactor = ctx.console.redactor.clone();
             let input = if ctx.input().is_empty() { "." } else { ctx.input() }.to_owned();
             // Files can be on a slow disk, so reading them must not hold up the bot.
-            tokio::task::spawn_blocking(move || show(&folder, &input)).await?
+            tokio::task::spawn_blocking(move || show(&folder, &input, &redactor)).await?
         }
     });
     vec![
@@ -45,7 +46,7 @@ fn with_lines(input: &str) -> (&str, Option<(usize, usize)>) {
     read("#L").or_else(|| read(":")).map_or((input, None), |(path, lines)| (path, Some(lines)))
 }
 
-fn show(folder: &Path, input: &str) -> Result<Output> {
+fn show(folder: &Path, input: &str, redactor: &Redactor) -> Result<Output> {
     let (name, lines) = with_lines(input);
     let path = folder.join(name);
     let problem = |error: std::io::Error| format!("{name}: {error}");
@@ -58,9 +59,11 @@ fn show(folder: &Path, input: &str) -> Result<Output> {
     if content.iter().take(8000).any(|&byte| byte == 0) {
         return Ok(Output::code(format!("{name} is not a text file.")).status(bytes(about.len())));
     }
-    let mut text = String::from_utf8_lossy(&content).into_owned();
+    let text = String::from_utf8_lossy(&content);
+    // The first part of a file can end in half a secret.
+    let text = redactor.redact_cut(&text, Cut { start: false, end: about.len() > LIMIT });
     // A file with settings can have secrets that the bot itself does not use.
-    text = Redactor::new(from_settings(&text)).redact(&text).into_owned();
+    let mut text = Redactor::new(from_settings(&text)).redact(&text).into_owned();
     let mut shown = name.to_owned();
     if let Some((first, last)) = lines {
         let count = text.lines().count();
@@ -123,9 +126,10 @@ mod tests {
         std::fs::write(folder.join("a.rs"), "one\ntwo\nthree").unwrap();
         std::fs::write(folder.join(".env"), "PORT=80\nAPI_TOKEN=unknown-to-the-bot").unwrap();
         std::fs::write(folder.join("b.bin"), [0, 1, 2]).unwrap();
-        std::fs::write(folder.join("large.txt"), vec![b'x'; LIMIT as usize + 1]).unwrap();
+        std::fs::write(folder.join("large.txt"), "x".repeat(LIMIT as usize - 8) + "supersecretvalue").unwrap();
+        let hide = Redactor::new(["supersecretvalue".to_owned()]);
         let read = |input: &str| {
-            let output = show(&folder, input).unwrap();
+            let output = show(&folder, input, &hide).unwrap();
             let Body::Code(text) = output.body else { return Default::default() };
             (text, output.language, output.status)
         };
@@ -135,12 +139,12 @@ mod tests {
         assert_eq!(read("a.rs:7").0, "a.rs only has 3 lines.");
         assert_eq!(read(".env").0, "PORT=80\nAPI_TOKEN=[redacted]");
         assert_eq!(read("b.bin").0, "b.bin is not a text file.");
-        assert!(read("large.txt").0.ends_with("… only the first 1.0 MB of 1.0 MB"));
+        assert!(read("large.txt").0.ends_with("x[redacted]\n\n… only the first 1.0 MB of 1.0 MB"));
         let (text, _, status) = read(".");
         assert!(text.starts_with("name       size\n"), "{text}");
         assert_eq!(text.lines().nth(2), Some("sub/       -"));
         assert_eq!(status[1], "5 entries");
-        assert!(show(&folder, "missing").unwrap_err().to_string().starts_with("missing: "));
+        assert!(show(&folder, "missing", &hide).unwrap_err().to_string().starts_with("missing: "));
         std::fs::remove_dir_all(folder).unwrap();
     }
 }

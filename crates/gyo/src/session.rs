@@ -1,7 +1,7 @@
 //! Replies with controls, and what they show.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use kido::model::event::MessageCreate;
@@ -12,6 +12,7 @@ use tokio::time::Instant;
 
 use crate::audit::Outcome;
 use crate::explore::{self, Step};
+use crate::lock;
 use crate::mode::{Body, Cancel, Output};
 use crate::parse::Input;
 use crate::redact::Redactor;
@@ -116,11 +117,6 @@ pub(crate) struct State {
     ended: bool,
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    // Nothing that can panic halfway through a change runs while a lock is held.
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 impl Session {
     pub fn state(&self) -> MutexGuard<'_, State> {
         lock(&self.state)
@@ -217,6 +213,21 @@ impl Session {
         Some(state.outcome)
     }
 
+    /// The input to run again, or for the first time if it had to be confirmed. `None` if that is not
+    /// possible now. The second of two quick clicks finds nothing left to do.
+    pub fn take_input(&self, confirmed: bool) -> Option<String> {
+        let mut state = self.state();
+        let possible = match state.shown {
+            Shown::Confirm(_) => confirmed,
+            Shown::Running | Shown::Live(_) => false,
+            _ => !confirmed,
+        };
+        possible.then(|| {
+            state.shown = Shown::Running;
+            state.raw.clone()
+        })
+    }
+
     /// Stops the run because the owner said so.
     pub fn stop(&self) {
         let mut state = self.state();
@@ -250,7 +261,7 @@ impl State {
     /// Writes the open part of a value as text.
     pub fn show_value(&mut self, redactor: &Redactor) {
         let Some(open) = self.open_value() else { return };
-        let mut text = explore::show(open, self.depth);
+        let mut text = explore::show(open, self.depth, |text| redactor.redact(text).into_owned());
         if let Shown::Value { printed, value } = &self.shown
             && self.path.is_empty()
             && !printed.is_empty()
@@ -404,6 +415,18 @@ mod tests {
         assert_eq!(expired, expected);
         assert!(stopped.is_cancelled() && !run.is_cancelled());
         assert!(sessions.get(&idle.id).is_none() && sessions.get(&used.id).is_some());
+    }
+
+    #[test]
+    fn a_confirmation_counts_once() {
+        let sessions = Sessions::default();
+        let session = session(&sessions);
+        begin(&session, "x");
+        assert_eq!(session.take_input(true), None, "nothing was asked");
+        session.ask("does something");
+        assert_eq!(session.take_input(false), None);
+        assert_eq!(session.take_input(true).as_deref(), Some("x"));
+        assert_eq!(session.take_input(true), None);
     }
 
     #[test]

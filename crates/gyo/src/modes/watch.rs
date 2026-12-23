@@ -1,7 +1,7 @@
 //! `rest`, `events` and `middlewares`, which show what the bot does while it does it.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use kido::Result;
@@ -14,6 +14,7 @@ use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{Notify, broadcast};
 use tokio::time::Instant;
 
+use crate::lock;
 use crate::mode::{Mode, ModeContext, Output};
 use crate::text::{counted, duration, table, table_of};
 
@@ -64,10 +65,6 @@ impl Default for Watch {
             middleware: Mutex::default(),
         }
     }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Watch {

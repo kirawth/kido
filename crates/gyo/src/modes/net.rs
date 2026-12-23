@@ -17,6 +17,7 @@ use serde_json::Value;
 
 use crate::mode::{Mode, ModeContext, Output};
 use crate::parse::first_word;
+use crate::redact::Cut;
 use crate::text::bytes;
 
 const TIMEOUT: Duration = Duration::from_secs(15);
@@ -60,6 +61,8 @@ async fn fetch_mode<S: State>(ctx: &ModeContext<S>) -> Result<Output> {
     }
     let kind = answer.headers.get(CONTENT_TYPE).and_then(|kind| kind.to_str().ok()).unwrap_or_default();
     let (body, language) = readable(kind, &answer.body);
+    // The first part of an answer can end in half a secret.
+    let body = ctx.console.redactor.redact_cut(&body, Cut { start: false, end: answer.cut });
     if !body.is_empty() {
         text.push_str(&format!("\n\n{body}"));
     }

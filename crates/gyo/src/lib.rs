@@ -17,6 +17,7 @@ mod text;
 mod view;
 
 use std::pin::Pin;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 pub use audit::{AuditEntry, Outcome};
 pub use builder::{Gyo, GyoBuilder};
@@ -25,3 +26,8 @@ pub use mode::{Live, Mode, ModeContext, Output, RedisAdapter, SqlAdapter};
 pub use rhai;
 
 type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// Locks, also after a panic. Nothing that can panic halfway through a change runs while a lock is held.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}

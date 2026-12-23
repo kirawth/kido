@@ -24,7 +24,7 @@ pub(crate) enum Step {
 impl Step {
     pub fn label(&self) -> String {
         match self {
-            Self::Key(key) if key.is_empty() => "(empty)".to_owned(),
+            Self::Key(key) if key.trim().is_empty() => "(empty)".to_owned(),
             Self::Key(key) => key.clone(),
             Self::Index(index) => index.to_string(),
         }
@@ -75,17 +75,20 @@ pub(crate) fn breadcrumb(path: &[Step], limit: usize, hide: impl Fn(&str) -> Str
     if count <= limit { text } else { ["…".to_owned(), text.chars().skip(count + 1 - limit).collect()].concat() }
 }
 
-/// A value as text. What is nested deeper than `depth` is only counted. A text is shown as it is.
-pub(crate) fn show(value: &Value, depth: u8) -> String {
+/// A value as text. What is nested deeper than `depth` is only counted. A text is shown as it is. Only
+/// what is cut goes through `hide`, because half a secret is not recognized later.
+pub(crate) fn show(value: &Value, depth: u8, hide: impl Fn(&str) -> String) -> String {
     match value {
         Value::String(text) => text.clone(),
-        _ => nested(value, depth + 1, 0),
+        _ => nested(value, depth + 1, 0, &hide),
     }
 }
 
-fn nested(value: &Value, depth: u8, indent: usize) -> String {
+fn nested(value: &Value, depth: u8, indent: usize, hide: &impl Fn(&str) -> String) -> String {
     let (open, close, count, parts): (_, _, _, Vec<_>) = match value {
-        Value::String(text) => return Value::from(truncate(text, TEXT)).to_string(),
+        Value::String(text) if text.chars().nth(TEXT).is_some() => {
+            return Value::from(truncate(&hide(text), TEXT)).to_string();
+        }
         Value::Array(items) if depth == 0 && !items.is_empty() => {
             return format!("[… {}]", counted(items.len(), "item"));
         }
@@ -93,14 +96,14 @@ fn nested(value: &Value, depth: u8, indent: usize) -> String {
             return format!("{{… {}}}", counted(fields.len(), "key"));
         }
         Value::Array(items) => {
-            let parts = items.iter().take(SHOWN).map(|item| nested(item, depth - 1, indent + 2));
+            let parts = items.iter().take(SHOWN).map(|item| nested(item, depth - 1, indent + 2, hide));
             ("[", "]", items.len(), parts.collect())
         }
         Value::Object(fields) => {
             let field = |(key, value): (&String, &Value)| {
                 let simple = !key.is_empty() && key.chars().all(|char| char.is_ascii_alphanumeric() || char == '_');
                 let key = if simple { key.clone() } else { Value::from(key.as_str()).to_string() };
-                format!("{key}: {}", nested(value, depth - 1, indent + 2))
+                format!("{key}: {}", nested(value, depth - 1, indent + 2, hide))
             };
             ("{", "}", fields.len(), fields.iter().take(SHOWN).map(field).collect())
         }
@@ -132,19 +135,19 @@ mod tests {
     #[test]
     fn shows_values_as_deep_as_asked() {
         let value = json!({ "a": { "b": { "c": [1, 2] } }, "d-e": "x\"y", "f": [], "g": null });
-        assert_eq!(show(&value, 0), r#"{ a: {… 1 key}, "d-e": "x\"y", f: [], g: null }"#);
-        assert_eq!(show(&value, 1), r#"{ a: { b: {… 1 key} }, "d-e": "x\"y", f: [], g: null }"#);
-        assert_eq!(show(&value["a"], DEEPEST), "{ b: { c: [1, 2] } }");
-        assert_eq!(show(&json!("two\nlines"), 1), "two\nlines");
-        assert_eq!(show(&json!(4.5), 0), "4.5");
+        assert_eq!(show(&value, 0, str::to_owned), r#"{ a: {… 1 key}, "d-e": "x\"y", f: [], g: null }"#);
+        assert_eq!(show(&value, 1, str::to_owned), r#"{ a: { b: {… 1 key} }, "d-e": "x\"y", f: [], g: null }"#);
+        assert_eq!(show(&value["a"], DEEPEST, str::to_owned), "{ b: { c: [1, 2] } }");
+        assert_eq!(show(&json!("two\nlines"), 1, str::to_owned), "two\nlines");
+        assert_eq!(show(&json!(4.5), 0, str::to_owned), "4.5");
     }
 
     #[test]
     fn long_values_get_a_line_per_entry() {
         let value = json!({ "names": ["a".repeat(50), "b".repeat(50)] });
         let expected = format!("{{\n  names: [\n    \"{}\",\n    \"{}\",\n  ],\n}}", "a".repeat(50), "b".repeat(50));
-        assert_eq!(show(&value, 1), expected);
-        assert!(show(&json!(vec![0; 105]), 1).ends_with("  … 5 more\n]"));
+        assert_eq!(show(&value, 1, str::to_owned), expected);
+        assert!(show(&json!(vec![0; 105]), 1, str::to_owned).ends_with("  … 5 more\n]"));
     }
 
     #[test]
@@ -168,5 +171,7 @@ mod tests {
         let option = option(3, &Step::Key(long.clone()), &json!(long), hide);
         assert_eq!(option.value, "k3");
         assert!(!option.label.contains("super") && !option.description.unwrap().contains("super"));
+        let text = "x".repeat(TEXT - 5) + secret;
+        assert!(!show(&json!([text]), 1, hide).contains("super"));
     }
 }

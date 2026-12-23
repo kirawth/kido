@@ -276,11 +276,16 @@ fn keys(
     ActionRow::new([menu.placeholder(truncate(&format!("Open a part of {place} ({}{part})", entries.len()), 150))])
 }
 
-/// The form to change the code of a session. It stays empty if the code has a secret in it.
+/// The most characters that a text field takes.
+const LONGEST_FIELD: usize = 4000;
+
+/// The form to change the code of a session. It stays empty if the code has a secret in it or does not
+/// fit, because running half of it could do anything.
 pub(crate) fn edit_form(session: &Session, redactor: &Redactor) -> ModalForm {
     let code = session.state().input.body.clone();
     let form = EditForm::form(session.id.clone());
-    if redactor.redact(&code) == code { form.prefill("code", truncate(&code, 4000)) } else { form }
+    let fits = code.chars().nth(LONGEST_FIELD).is_none();
+    if fits && redactor.redact(&code) == code { form.prefill("code", code) } else { form }
 }
 
 #[cfg(test)]
@@ -350,5 +355,7 @@ mod tests {
         let value = |redactor| serde_json::to_value(edit_form(&session, &redactor)).unwrap().to_string();
         assert!(value(Redactor::default()).contains("supersecret"));
         assert!(!value(Redactor::new(["supersecret".to_owned()])).contains("supersecret"));
+        session.begin("x".into(), "eval", false, crate::parse::input(&"supersecret".repeat(400), |_| None));
+        assert!(!value(Redactor::default()).contains("supersecret"), "half of it would be there");
     }
 }
