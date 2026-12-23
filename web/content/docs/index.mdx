@@ -1,0 +1,37 @@
+---
+title: Introduction
+description: What Kido is, what it needs, and when something else fits better.
+---
+
+Kido is a framework for Discord bots in Rust. You describe a command, a button or a form as a struct, and write one function that runs when somebody uses it.
+
+<include cwd meta='title="src/main.rs"'>samples/src/bin/hello.rs</include>
+
+This is a whole bot. When it starts, it registers `/hello` with Discord, connects, and answers.
+
+## What you need
+
+- Rust 1.89 or newer
+- Some practice with async Rust. Kido runs on [Tokio](https://tokio.rs), and [its tutorial](https://tokio.rs/tokio/tutorial) covers what you need to know.
+- A Discord account and a server in which you can try things
+
+## Where to start
+
+1. [Create the bot](/docs/start/create-the-bot) in Discord's Developer Portal.
+2. Write your [first command](/docs/start/first-command).
+3. Read the guide on [commands](/docs/guides/commands), and the others when you need them.
+
+If you have a bot already, see what changes when you come from [Poise](/docs/migrating/poise), [Serenity](/docs/migrating/serenity) or [Seyfert](/docs/migrating/seyfert).
+
+The guides explain ideas. Every type and method is in the [API reference on docs.rs](https://docs.rs/kido).
+
+## When something else fits better
+
+- **You need voice.** Kido cannot join voice channels yet. Serenity with [Songbird](https://crates.io/crates/songbird) can.
+- **You want to receive interactions over HTTP** instead of holding a connection open. This is [planned](/docs/roadmap), and [Twilight](https://twilight.rs) has the parts for it today.
+- **You want separate parts to build your own framework from.** That is what Twilight is made for.
+- **You want what most people use.** Poise and Serenity have many more users, answers and examples.
+
+## The name
+
+Kidō is the art of casting spells by speaking their incantation in *Bleach*. This is a fan reference with no affiliation.

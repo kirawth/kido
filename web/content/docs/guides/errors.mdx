@@ -1,0 +1,26 @@
+---
+title: Errors
+description: What happens when a handler fails, and how to answer it.
+---
+
+Handlers return `kido::Result`, so `?` works with every error type. If a handler fails or panics, Kido writes it to the log and tells the user "Something went wrong." The bot goes on.
+
+## Your own answer
+
+`on_error` replaces this. Here, one kind of error is meant for users and all others are not:
+
+<include cwd>samples/src/errors.rs#error</include>
+
+<include cwd>samples/src/errors.rs#register</include>
+
+A command can now return `Err(Told("You have no tickets left.").into())`.
+
+The hook is also called for event handlers and autocomplete. Nobody is waiting for an answer there, and `context` is `None`.
+
+## Errors from Discord
+
+`HttpError` says why a request failed. If Discord refused it, `error.discord()` has the code, the message and what was wrong with each field. The numbers are listed in [Discord's documentation](https://docs.discord.com/developers/topics/opcodes-and-status-codes#json).
+
+<include cwd>samples/src/errors.rs#http</include>
+
+You do not need to handle rate limits. Kido waits for them and repeats requests that failed because of a problem on Discord's side, if doing so is safe.

@@ -1,0 +1,27 @@
+---
+title: Plugins
+description: Parts that several bots can use.
+---
+
+A plugin gets the builder and gives it back with more on it. It can do whatever a bot can do.
+
+<include cwd>samples/src/plugins.rs#plugin</include>
+
+<include cwd>samples/src/plugins.rs#install</include>
+
+## What plugins often need
+
+| Method | For what |
+|---|---|
+| `extension` | Data that the plugin's handlers read with `client.extension::<T>()`, whatever the bot's state is |
+| `observe_events` | Every event as Discord sent it, before it is parsed |
+| `observe_requests` | Method, route, status and duration of every request |
+| `observe_middleware` | Which middleware ran and what it decided |
+| `on_start`, `on_stop` | Opening and closing things |
+| `problem` | Refusing to start with an explanation, if settings make no sense |
+
+Observers run while the bot waits for them, so they should be quick. Send what you want to work on through a channel.
+
+`extension` finds data by its type. Use a type that only your plugin has.
+
+[gyo](/docs/gyo/setup) is built with this and has no other access to Kido.

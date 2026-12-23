@@ -1,0 +1,22 @@
+---
+title: Testing
+description: Check commands without Discord, and bots with a server of your own.
+---
+
+## Commands and custom IDs
+
+What Discord sees of a command, component or modal is ordinary data, so a test can look at it.
+
+<include cwd>samples/src/testing.rs#unit</include>
+
+Move the work of a command into a function that takes plain values and returns a result. Test that, and leave the handler with little more than a call and a reply.
+
+## The whole bot
+
+`start` runs a bot like `run`, but gives you a handle to it, and `api_url` sends its requests to another server. That server also tells the bot where the gateway is, so a test can play the part of Discord completely.
+
+Kido's own tests [work this way](https://github.com/kirawth/kido/tree/main/crates/kido-test/src). The fake Discord they use is not published as a crate, but you are free to copy it.
+
+## A server for testing
+
+Before a release, try the bot in a real server, with an application of its own and `dev_guild`. Users are good at finding what tests do not.

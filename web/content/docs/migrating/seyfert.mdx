@@ -1,0 +1,34 @@
+---
+title: From Seyfert
+description: The same ideas, with a compiler that checks them.
+---
+
+Kido is inspired by [Seyfert](https://seyfert.dev), so much will look familiar. The two are independent projects, and Kido does not follow Seyfert's API.
+
+## What is called what
+
+| Seyfert | Kido |
+|---|---|
+| `@Declare` and `class … extends Command` | `#[derive(Command)]` on a struct, with a doc comment as the description |
+| `@Options` and `ctx.options.user` | Fields of the struct, `self.user` |
+| `@Options([Sub])`, `@Group` | An enum whose variants hold commands |
+| `ctx.write` | `ctx.reply` |
+| `ctx.editOrReply` | `reply.edit`, or `ctx.reply` after a `defer` |
+| `ComponentCommand` with `filter` | `#[derive(Component)]`, where the pattern finds the handler |
+| `ModalCommand` | `#[derive(Modal)]` |
+| `createMiddleware`, `next(data)`, `stop(reason)` | `Middleware`, `Flow::Continue(data)`, `Flow::Stop` after a reply |
+| `ctx.metadata.name` | `ctx.middleware()` |
+| `createEvent` | `.event(function)` |
+| `extendContext`, `client.…` | [`.state(…)`](/docs/guides/state) |
+| `definePlugins` | [`.plugin(…)`](/docs/guides/plugins) |
+| `disabledCache`, `client.cache.adapter` | Nothing is cached unless you [say so](/docs/guides/cache) |
+| `client.proxy` | [`client.api()`](/docs/guides/raw-api) |
+| `seyfert.config` and folders with commands | Handlers are added to the builder |
+
+## What is different
+
+- **No files are loaded.** Rust has no counterpart to importing a folder when a program starts. You add each handler, and the compiler tells you if one does not fit.
+- **Types come from structs**, not from declarations that you merge into Seyfert's. There is no `declare module`.
+- **Stopping says why itself.** A middleware that stops answers the user, instead of passing a reason to `onMiddlewaresError`.
+- **Translations** are on the command and its options. Kido does not bring a system for the texts of your bot.
+- **One process.** There is no `WorkerManager`, because threads share one program. Several processes are [planned](/docs/roadmap).

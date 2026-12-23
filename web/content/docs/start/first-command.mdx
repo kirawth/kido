@@ -1,0 +1,58 @@
+---
+title: First command
+description: From an empty folder to a bot that answers.
+---
+
+<Steps>
+<Step>
+
+### Make a project
+
+```sh
+cargo new my-bot
+cd my-bot
+cargo add kido tracing-subscriber
+cargo add tokio --features macros,rt-multi-thread
+```
+
+</Step>
+<Step>
+
+### Write the bot
+
+<include cwd meta='title="src/main.rs"'>samples/src/bin/hello.rs</include>
+
+- The struct is the command. Its name becomes `/hello`, and its doc comment is the description.
+- Each field is an option. An `Option` may be left out by the user.
+- `run` gets the struct with everything filled in, and a context to answer with.
+- `State` is for [data that handlers share](/docs/guides/state). This bot has none, so the command works with any.
+
+</Step>
+<Step>
+
+### Run it
+
+Put the token into an environment variable and start the bot.
+
+```sh tab="Linux and macOS"
+export DISCORD_TOKEN="your token"
+cargo run
+```
+
+```powershell tab="Windows"
+$env:DISCORD_TOKEN = "your token"
+cargo run
+```
+
+Type `/hello` in your server. If Discord does not suggest it, reload Discord with <kbd>Ctrl</kbd> + <kbd>R</kbd>, because it remembers the list of commands.
+
+Stop the bot with <kbd>Ctrl</kbd> + <kbd>C</kbd>.
+
+</Step>
+</Steps>
+
+## If it does not start
+
+Kido checks a bot before it connects and lists everything that is wrong, such as two commands with the same name. A command that Discord would refuse, for example one without a description, does not even compile.
+
+If Discord rejects the token, copy it again. The token is on the page **Bot** and is not the client secret.

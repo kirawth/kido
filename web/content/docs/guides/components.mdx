@@ -1,0 +1,44 @@
+---
+title: Components
+description: Buttons, menus and layouts that carry typed values.
+---
+
+A button or menu is a struct with a pattern for its custom ID. The same struct makes the button and handles the click.
+
+<include cwd>samples/src/components.rs#button</include>
+
+<include cwd>samples/src/components.rs#register</include>
+
+The values are part of the custom ID, which Discord stores with the message. A button therefore still works after a restart, with no database.
+
+## Check who clicked
+
+<Callout type="warn" title="Values from custom IDs are untrusted">
+Everyone who sees a message can use its buttons, and a changed client can send any custom ID it likes. Kido makes sure that the values have the right type. Whether this user may do this is for you to check, as the example above does.
+</Callout>
+
+## What fits in
+
+A custom ID has at most 100 characters. Put IDs and small numbers in it, and keep everything else in your database. Fields need `Display` and `FromStr`, so your own types work too. Text may contain any character, because Kido escapes the ones that separate the parts.
+
+If you change the pattern, buttons on old messages no longer match. Use a new first word for a new meaning.
+
+## Menus
+
+<include cwd>samples/src/components.rs#select</include>
+
+`user_select`, `role_select`, `channel_select` and `mentionable_select` let users pick from the server. Read them with `ctx.values::<User>()` and so on.
+
+## Layouts
+
+Discord's newer components replace the content and embeds of a message with a layout. `Container`, `Section`, `MediaGallery` and the others can be sent like any message, and Kido sets the flag that Discord wants for them.
+
+<include cwd>samples/src/components.rs#layout</include>
+
+## Waiting for a click
+
+Sometimes a command needs an answer before it goes on. A collector waits for it inside the handler, and the component does not have to be registered.
+
+<include cwd>samples/src/components.rs#collector</include>
+
+A collector ends with its time, when it is dropped, or when the bot stops. For buttons that should work longer than a few minutes, register a component.

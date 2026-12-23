@@ -1,0 +1,39 @@
+---
+title: Project layout
+description: One way to keep a growing bot in order.
+---
+
+Kido does not look for files and has no opinion on folders. A bot is ordinary Rust, so split it like any other program. This layout works well:
+
+```text
+src/
+├── main.rs          reads settings, puts the bot together
+├── state.rs         what handlers share, such as a database pool
+├── commands/
+│   ├── mod.rs
+│   ├── profile.rs   one file per command, with its buttons and forms
+│   └── ticket.rs
+└── events.rs
+```
+
+Keep a button in the same file as the command that sends it. The two are changed together more often than apart.
+
+## Adding many commands
+
+Every module can have a function that adds its own handlers to the builder. `main` then stays short.
+
+<include cwd meta='title="src/commands/ticket.rs"'>samples/src/state.rs#install</include>
+
+<include cwd meta='title="src/main.rs"'>samples/src/state.rs#install-use</include>
+
+If other bots should be able to use such a part as well, make it a [plugin](/docs/guides/plugins).
+
+## Larger examples
+
+The repository has [complete bots](https://github.com/kirawth/kido/tree/main/examples/src/bin) for moderation, tickets, a cache in Redis and the developer console. You can run each of them:
+
+```sh
+git clone https://github.com/kirawth/kido
+cd kido
+cargo run -p examples --bin tickets
+```

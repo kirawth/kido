@@ -1,0 +1,63 @@
+---
+title: Deployment
+description: Run the bot on a server and keep it running.
+---
+
+A bot opens a connection to Discord and keeps it. It needs no domain, no open port and no certificate, only a machine that stays on.
+
+## Build
+
+```sh
+cargo build --release
+```
+
+The result is one file, `target/release/my-bot`. The server needs no Rust and no certificates, because Kido brings the ones it trusts.
+
+## In a container
+
+```dockerfile title="Dockerfile"
+FROM rust:1-slim AS build
+WORKDIR /app
+COPY . .
+RUN cargo build --release
+
+FROM debian:stable-slim
+COPY --from=build /app/target/release/my-bot /usr/local/bin/my-bot
+USER nobody
+CMD ["my-bot"]
+```
+
+Give the token to the container when it starts, for example with `docker run --env-file .env`. Do not copy `.env` into the image. A `.dockerignore` with `target` and `.env` takes care of that.
+
+## With systemd
+
+```ini title="/etc/systemd/system/my-bot.service"
+[Unit]
+Description=My Discord bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/my-bot
+EnvironmentFile=/etc/my-bot.env
+DynamicUser=yes
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
+```
+
+## Stopping
+
+`run` stops the bot on <kbd>Ctrl</kbd> + <kbd>C</kbd> and on SIGTERM, which is what Docker and systemd send. The bot closes its connections and runs the functions given to `on_stop`.
+
+## The log
+
+Kido writes to [`tracing`](https://docs.rs/tracing). With `tracing_subscriber::fmt().init()`, it goes to the terminal. Tokens and the content of messages are never in it.
+
+## Large bots
+
+Discord splits large bots into shards. Kido asks Discord how many it recommends and starts them all in one process, in the order that Discord allows. `Client::builder(token).shards(4)` sets the number yourself.
+
+Running the shards of one bot in several processes is [planned for 2.0](/docs/roadmap).

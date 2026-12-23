@@ -1,0 +1,28 @@
+---
+title: Events
+description: React to what happens in a server.
+---
+
+An event handler is a function that takes the client and an event. Its type decides which event it gets.
+
+<include cwd>samples/src/events.rs#event</include>
+
+<include cwd>samples/src/events.rs#register</include>
+
+All events are in [`kido::model::event`](https://docs.rs/kido/latest/kido/model/event/). Kido only parses those that somebody handles, so the rest cost almost nothing.
+
+## Intents
+
+Discord groups events into intents, and only sends those that a bot asks for. Kido asks for what your handlers need, so there is nothing to keep in step.
+
+Three intents have to be switched on in the Developer Portal as well: server members, presences and message content. If one is missing there, the bot stops with an error that names the problem.
+
+The content of messages is the one thing Kido cannot guess. `MessageCreate` arrives without it, but `content` is empty unless you ask:
+
+<include cwd>samples/src/events.rs#intents</include>
+
+## Order
+
+Handlers run at the same time, up to 4096 of them. Two events may therefore finish in another order than they came. If that matters, send them through a channel to one task of your own.
+
+The [cache](/docs/guides/cache) is up to date with an event before its handlers run.

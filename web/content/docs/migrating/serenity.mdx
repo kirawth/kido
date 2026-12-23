@@ -1,0 +1,36 @@
+---
+title: From Serenity
+description: Events, commands and requests without an EventHandler.
+---
+
+Serenity gives you one trait with a method for each event. In Kido, every handler is a function of its own.
+
+<include cwd meta='title="Serenity"'>../benches/compare/src/serenity_events.rs#events</include>
+
+<include cwd meta='title="Kido"'>samples/src/migrating.rs#events</include>
+
+An error can be returned with `?`. It goes to [one place](/docs/guides/errors) for the whole bot.
+
+If you handle interactions by hand, replace the `match` on command names with [commands](/docs/guides/commands), and the one on custom IDs with [components](/docs/guides/components). Kido finds the right handler and reads the options.
+
+## What is called what
+
+| Serenity | Kido |
+|---|---|
+| `EventHandler` | `Client::builder(token).event(function)` |
+| `GatewayIntents` | Taken from the handlers. `.intents(…)` adds more |
+| `ctx.http` | `client.http()`, `ctx.http()` |
+| `ctx.cache`, always on by default | `ctx.cache()`, [empty until you say what to keep](/docs/guides/cache) |
+| `ctx.data` and `TypeMap` | `.state(…)` and [`ctx.state()`](/docs/guides/state) |
+| `channel_id.say(&http, "…")` | `http.create_message(channel_id, "…")` |
+| `user_id.create_dm_channel(&http)` | `http.create_dm(…)` |
+| `CreateMessage`, `CreateEmbed` | `CreateMessage`, `Embed` |
+| `Command::create_global_command` | Happens when the bot starts |
+| `CreateInteractionResponse` | `ctx.reply`, `ctx.update`, `ctx.open`, `ctx.defer` |
+| `ShardManager` | `client.shards()` |
+
+Methods that change something are on `http` and not on the models. They are named after Discord's operations, so its documentation leads you to them.
+
+## What Kido does not have
+
+Voice is [planned](/docs/roadmap) and not there yet. Serenity's `StandardFramework` for commands in messages has no direct counterpart, but the same command can [work in both ways](/docs/guides/commands#prefix-commands).

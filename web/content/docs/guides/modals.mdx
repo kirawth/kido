@@ -1,0 +1,31 @@
+---
+title: Modals
+description: Forms that come back as a struct.
+---
+
+A modal is a form that opens over Discord. Its fields are the inputs, and their doc comments are the labels.
+
+<include cwd>samples/src/modals.rs#modal</include>
+
+Open it from a command or a component. `form` takes the fields that are in the pattern.
+
+<include cwd>samples/src/modals.rs#open</include>
+
+<include cwd>samples/src/modals.rs#register</include>
+
+A form has to be the first answer, so it cannot follow a `defer`.
+
+## Inputs
+
+| Type | What users see |
+|---|---|
+| `String` | One line of text, or several with `#[input(paragraph)]` |
+| `bool` | A checkbox |
+| An enum with `#[derive(Choice)]` | A menu, or radio buttons with `#[input(expanded)]` |
+| `User`, `Role`, `Channel`, `Mentionable` | A menu of these |
+| `Attachment` | A file upload |
+| `Vec` of a choice, a user and so on | The same with several answers |
+
+An `Option` may stay empty. Discord allows five inputs in a form.
+
+Like [components](/docs/guides/components), a modal can carry values in its custom ID, and those need the same check.

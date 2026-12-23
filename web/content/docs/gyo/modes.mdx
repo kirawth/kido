@@ -1,0 +1,52 @@
+---
+title: Modes
+description: What the console can do, and how to add your own.
+---
+
+| Mode | What it does | Example |
+|---|---|---|
+| *(none)* | Shows how the bot is doing | `!g` |
+| `eval` | Runs a script. Code without a mode is one, too | `!g 1 + 1` |
+| `retain`, `reset` | Keeps variables between scripts or not, forgets them | `!g retain off` |
+| `rest` | Shows the newest requests to Discord | `!g rest --errors live` |
+| `events` | Shows events while they arrive | `!g events MESSAGE_CREATE` |
+| `middlewares` | Shows how often middleware ran and what it decided | `!g mw` |
+| `shards` | Shows connections | `!g shards` |
+| `cache` | Shows and clears cached data | `!g cache` |
+| `cmd` | Lists commands and uploads them again | `!g cmd sync` |
+| `cat`, `ls` | Shows files and folders | `!g cat src/main.rs:1-40` |
+| `curl` | Fetches a URL | `!g curl https://example.com` |
+| `sql`, `redis` | Asks your database through an adapter you write | `!g sql select 1` |
+| `sh`, `git` | Runs a command. Needs the feature `shell` | `!g $ cargo --version` |
+| `help` | Lists the modes or explains one | `!g help cat` |
+
+Replies have buttons to turn pages, run again, edit, compare with the run before, save as a file and delete. Lists and objects have a menu that opens what is inside them. If you edit your message, it runs again.
+
+## Scripts
+
+Scripts are written in [Rhai](https://rhai.rs/book/), a small language that looks a little like Rust and JavaScript.
+
+```text
+let me = rest.get("/users/@me");
+rest.post("/channels/" + ctx.channel_id + "/messages", #{ content: `I am ${me.username}` })
+```
+
+| Name | What it has |
+|---|---|
+| `client` | `id`, `user_id`, `shards()`, `commands()`, `stop()` |
+| `rest` | `get`, `post`, `put`, `patch`, `delete` with a path |
+| `cache` | `stats()`, `get(..)`, `list(..)`, `clear()` |
+| `ctx` | `user_id`, `channel_id`, `guild_id`, `message` |
+| `last` | The result of the script before |
+
+`.constant(name, value)` gives scripts something of your own, and `.engine(..)` adds functions and types. A script may run for 30 seconds.
+
+## What gyo leaves out
+
+Consoles for JavaScript bots can also run code in the bot's own language, reload its files, show the source of a command and run code in other processes. Rust is compiled and a Kido bot is one process, so gyo has none of these.
+
+## Your own modes
+
+<include cwd>samples/src/console.rs#mode</include>
+
+`Output::value` takes JSON and gets the menus for opening its parts.

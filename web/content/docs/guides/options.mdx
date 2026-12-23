@@ -1,0 +1,36 @@
+---
+title: Options
+description: Typed input, limits, choices and autocomplete.
+---
+
+Each field of a command is an option. Its type decides what Discord lets users enter, and its doc comment explains it to them.
+
+<include cwd>samples/src/commands.rs#options</include>
+
+| Type | What users pick |
+|---|---|
+| `String` | Text |
+| `i64`, `u32` and other integers | A whole number |
+| `f64` | A number |
+| `bool` | True or false |
+| `User`, `Member` | A user. `Member` only accepts those in the server |
+| `Channel`, `Role` | A channel or a role |
+| `Mentionable` | A user or a role |
+| `Attachment` | A file |
+| An enum with `#[derive(Choice)]` | One of up to 25 fixed values |
+
+`UserId`, `ChannelId` and the other IDs work as well. An `Option` of any of these may be left out.
+
+Discord wants required options before the others. Kido puts them in that order for you.
+
+## Limits
+
+`min` and `max` limit numbers, `min_length` and `max_length` limit text, and `channel_types` limits channels. Discord enforces them before your bot hears about the command.
+
+## Autocomplete
+
+If there are more than 25 values, or they change, suggest them while the user types.
+
+<include cwd>samples/src/commands.rs#autocomplete</include>
+
+These are suggestions. Users can still send any other text, so check it in the command.

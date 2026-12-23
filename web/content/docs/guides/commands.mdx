@@ -1,0 +1,64 @@
+---
+title: Commands
+description: Slash commands, context menus and prefix commands, and how to answer them.
+---
+
+A command is a struct with `#[derive(Command)]` and an implementation of `Run`.
+
+<include cwd>samples/src/commands.rs#command</include>
+
+Register it where you put the bot together:
+
+<include cwd>samples/src/commands.rs#register</include>
+
+When the bot starts, Kido compares its commands with what Discord has and uploads them if something changed.
+
+## While you develop
+
+Register the commands in one server, so that they are not visible everywhere before they are ready:
+
+<include cwd>samples/src/commands.rs#dev-guild</include>
+
+A command that should always exist in one server only is added with `guild_command::<Hello>(guild_id)`.
+
+## Answering
+
+`ctx.reply` takes text, an embed, components or a whole message.
+
+<include cwd>samples/src/commands.rs#replies</include>
+
+Embeds and components are built the same way:
+
+<include cwd>samples/src/landing.rs#command</include>
+
+## Slow commands
+
+Discord waits three seconds for an answer. If a command may take longer, let Kido tell Discord that it is working:
+
+<include cwd>samples/src/commands.rs#defer</include>
+
+Use `defer = "ephemeral"` if only the user should see the answer. To decide inside the command, call `ctx.defer()`.
+
+## Settings
+
+<include cwd>samples/src/commands.rs#settings</include>
+
+`permissions` decides who sees the command by default. Moderators of a server can change that, so do not rely on it for anything dangerous. [Middleware](/docs/guides/middleware) checks for certain.
+
+All settings are listed at the [derive macro](https://docs.rs/kido/latest/kido/derive.Command.html).
+
+## Context menus
+
+A tuple struct with a `User`, `Member` or `Message` is a command that users find with a right click.
+
+<include cwd>samples/src/commands.rs#menu</include>
+
+## Prefix commands
+
+The same command can be used by writing a message, such as `!roll 20`.
+
+<include cwd>samples/src/commands.rs#prefix</include>
+
+<include cwd>samples/src/commands.rs#prefix-register</include>
+
+To read messages, the bot needs the **Message Content Intent** from the Developer Portal. Discord wants large bots to give a reason for it, so prefer slash commands.

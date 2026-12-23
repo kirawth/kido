@@ -1,0 +1,22 @@
+---
+title: Requests to Discord
+description: Typed methods for everything, and a way out when Discord is newer than Kido.
+---
+
+`ctx.http()` and `client.http()` have a method for each REST operation. The names are close to those in Discord's documentation, and [the coverage table](/docs/coverage) lists what is there.
+
+<include cwd>samples/src/raw.rs#typed</include>
+
+Bodies are checked against Discord's limits before they are sent. `reason` ends up in the audit log of the server.
+
+## Routes that Kido does not know
+
+Discord adds routes before a new version of Kido is out. `client.api()` reaches them, with the same rate limits, retries and errors.
+
+<include cwd>samples/src/raw.rs#raw</include>
+
+Always give values to `param` and never put them into the path yourself. `param` escapes them, so that text from a user cannot turn the request into another one.
+
+## Without a bot
+
+`Http` works alone, for example in a script or a web server: `kido::http::Http::new(token)`.

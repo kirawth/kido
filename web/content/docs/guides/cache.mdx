@@ -1,0 +1,34 @@
+---
+title: Cache
+description: Keep what you read often, and nothing else.
+---
+
+Kido caches nothing until you ask for it. A bot that only answers commands does not need a cache, because Discord sends the user, the member and the options with every command.
+
+## Choose what to keep
+
+<include cwd>samples/src/cache.rs#keep</include>
+
+You can keep `Guild`, `Channel`, `Role`, `Emoji`, `Sticker`, `SoundboardSound`, `Member`, `User`, `Presence`, `VoiceState`, `Message`, `StageInstance` and `ScheduledEvent`. Kido asks for the intents that are needed to keep them up to date.
+
+A `Policy` can limit the number of entries, set how long they stay, and keep things that were deleted on Discord.
+
+## Read
+
+<include cwd>samples/src/cache.rs#read</include>
+
+The result is your own copy. No lock is held, so you can wait for something else while you have it.
+
+A cache can miss things: after a start, after a lost connection, or because of a limit. Ask Discord with `ctx.http()` if you need an answer. Large servers do not send all their members at the start, so a cache of members fills over time.
+
+## Keep only some fields
+
+Most bots read two or three fields of a type with thirty. A projection keeps just those.
+
+<include cwd>samples/src/cache.rs#projection</include>
+
+Keep and read it like the others, with `.keep::<ChannelName>(..)` and `.get::<ChannelName>(..)`. You can keep several projections of the same thing.
+
+## Somewhere else
+
+`InMemory` is one place to keep things. [Redis](/docs/guides/redis) is another, and `NoCache` keeps nothing. Implement the trait [`Cache`](https://docs.rs/kido/latest/kido/cache/trait.Cache.html) for a place of your own.

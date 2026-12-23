@@ -1,0 +1,16 @@
+---
+title: Subcommands
+description: Group commands under one name.
+---
+
+An enum with `#[derive(Command)]` is a command with subcommands. Each variant holds another command.
+
+<include cwd>samples/src/commands.rs#subcommands</include>
+
+This makes `/note add` and `/note shared list`. An enum inside the enum becomes a group. Discord allows one level of groups, and more do not compile.
+
+You register the outer enum. It passes the call on, so it needs no `Run` of its own.
+
+<include cwd>samples/src/commands.rs#subcommands-register</include>
+
+Settings such as `permissions` and `contexts` belong on the outer enum, because Discord applies them to the command as a whole. [Middleware](/docs/guides/middleware) can be on every subcommand.

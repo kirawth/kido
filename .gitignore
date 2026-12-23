@@ -6,3 +6,5 @@ web/out/
 web/.next/
 web/.source/
 __pycache__/
+next-env.d.ts
+*.tsbuildinfo

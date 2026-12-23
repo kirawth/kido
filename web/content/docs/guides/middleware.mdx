@@ -1,0 +1,35 @@
+---
+title: Middleware
+description: Checks that run first and pass data on.
+---
+
+Middleware runs before a command, component or modal. It can stop the handler, or let it go on and give it something.
+
+## Built in
+
+<include cwd>samples/src/middleware.rs#built-in</include>
+
+| Middleware | Who gets through |
+|---|---|
+| `GuildOnly` | Anyone in a server |
+| `OwnerOnly` | The owner of the application, or members of its team |
+| `RequirePermissions<{ … }>` | Members with these permissions in the channel |
+| `Cooldown<30>`, `Cooldown<60, 3>` | Once in 30 seconds, or three times in 60, for each user |
+
+Several run in order, and the first one that stops the handler answers the user. Cooldowns are kept in memory and start over with the bot.
+
+## Your own
+
+<include cwd>samples/src/middleware.rs#middleware</include>
+
+`Output` is what the handler gets from `ctx.middleware()`. The name of the middleware is part of the context's type, so a handler cannot forget to declare the check it depends on.
+
+Whoever stops a handler should tell the user why. Otherwise Discord only says that the application did not respond.
+
+With several middlewares, name the tuple: `Context<S, (GuildOnly, Booster)>`. The result is a tuple too.
+
+## For everything
+
+<include cwd>samples/src/middleware.rs#global</include>
+
+What it returns with `Flow::Continue` is not kept here. Handlers that need the value declare the middleware themselves.

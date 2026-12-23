@@ -1,0 +1,33 @@
+---
+title: Stability
+description: What can change, and when.
+---
+
+Kido follows [semantic versioning](https://semver.org). Code that uses the documented API and compiles with one version compiles with later ones that have the same first number.
+
+## Discord changes
+
+Discord adds fields and values all the time, and Kido follows in minor releases. For this to break nothing:
+
+- Discord's objects are `#[non_exhaustive]`. Make them with `new` or `default` and set fields afterwards, and end a `match` with a `_` arm.
+- Values that Kido does not know yet are kept, not refused. An unknown type of channel does not stop the rest of an event from arriving.
+
+If Discord removes something, its counterpart in Kido is marked as deprecated first and leaves with the next major version. The method cannot work in the meantime, whatever Kido does.
+
+## New major versions
+
+They come when a change makes Kido better, never only for the number. Each has a guide for moving to it.
+
+## Rust versions
+
+Kido supports Rust 1.89 and newer. Raising this is a minor release, and never to a version of Rust that is less than six months old.
+
+## What is not covered
+
+- Modules and items that are hidden from the documentation
+- The exact text of errors and log messages
+- The format of what a cache writes to Redis. After an update, entries may count as missing and are written again
+
+## Security
+
+Fixes are released for the newest major version. Please report problems [in private](https://github.com/kirawth/kido/security/advisories/new).

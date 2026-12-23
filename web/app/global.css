@@ -1,0 +1,95 @@
+@import 'tailwindcss';
+@import 'fumadocs-ui/css/neutral.css';
+@import 'fumadocs-ui/css/preset.css';
+
+@theme {
+  --font-sans: var(--font-text), system-ui, sans-serif;
+  --font-mono: var(--font-code), ui-monospace, monospace;
+
+  --color-ink: #15122b;
+  --color-yellow: #ffd23f;
+  --color-violet: #6c5fc0;
+  --color-amber: #f0a800;
+
+  --color-fd-background: #ffffff;
+  --color-fd-foreground: #15122b;
+  --color-fd-muted: #f3f2f8;
+  --color-fd-muted-foreground: #55516f;
+  --color-fd-popover: #ffffff;
+  --color-fd-popover-foreground: #15122b;
+  --color-fd-card: #f7f6fb;
+  --color-fd-card-foreground: #15122b;
+  --color-fd-border: #d8d5e6;
+  --color-fd-primary: #5a4db0;
+  --color-fd-primary-foreground: #ffffff;
+  --color-fd-secondary: #eceaf5;
+  --color-fd-secondary-foreground: #15122b;
+  --color-fd-accent: #eceaf5;
+  --color-fd-accent-foreground: #15122b;
+  --color-fd-ring: #6c5fc0;
+}
+
+/* The shape of a stroke in the logo: blunt at one end, coming to a point at the other. */
+@utility stroke {
+  clip-path: polygon(0 0, calc(100% - 1.4em) 0, 100% 50%, calc(100% - 1.4em) 100%, 0 100%);
+}
+
+.dark {
+  --color-fd-background: #15122b;
+  --color-fd-foreground: #f4f3fa;
+  --color-fd-muted: #1f1b3b;
+  --color-fd-muted-foreground: #bdb8dc;
+  --color-fd-popover: #1b1735;
+  --color-fd-popover-foreground: #f4f3fa;
+  --color-fd-card: #1c1838;
+  --color-fd-card-foreground: #f4f3fa;
+  --color-fd-border: #38325f;
+  --color-fd-primary: #ffd23f;
+  --color-fd-primary-foreground: #15122b;
+  --color-fd-secondary: #262145;
+  --color-fd-secondary-foreground: #f4f3fa;
+  --color-fd-accent: #2a254c;
+  --color-fd-accent-foreground: #ffffff;
+  --color-fd-ring: #a99fe8;
+}
+
+.dark #nd-sidebar {
+  --color-fd-muted: #262145;
+  --color-fd-secondary: #262145;
+  --color-fd-muted-foreground: #bdb8dc;
+}
+
+html {
+  scrollbar-gutter: stable;
+}
+
+:focus-visible {
+  outline: 3px solid var(--color-fd-ring);
+  outline-offset: 2px;
+}
+
+/* `!=` should look like what one has to type. */
+code {
+  font-variant-ligatures: none;
+}
+
+h1,
+h2 {
+  font-stretch: 112%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Long samples are read by scrolling the page, not a box inside it. */
+figure .fd-scroll-container {
+  max-height: none;
+}

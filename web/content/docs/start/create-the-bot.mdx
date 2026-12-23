@@ -1,0 +1,41 @@
+---
+title: Create the bot
+description: Get a token from Discord and invite the bot to a server.
+---
+
+<Steps>
+<Step>
+
+### Make an application
+
+Open the [Developer Portal](https://discord.com/developers/applications), choose **New Application** and give it a name. Users will see this name.
+
+</Step>
+<Step>
+
+### Copy the token
+
+On the page **Bot**, choose **Reset Token** and copy what appears. Discord shows it only once.
+
+The token is the password of your bot. Whoever has it controls the bot, so keep it out of your code and out of Git. If it gets out, reset it on the same page.
+
+</Step>
+<Step>
+
+### Invite the bot
+
+On the page **Installation**, find the default settings for a guild install. Add the scopes `applications.commands` and `bot`, and pick the permissions your bot needs. `Send Messages` is enough for a start. Then open the install link and choose your server.
+
+</Step>
+<Step>
+
+### Decide about privileged intents
+
+Discord sends some data only to bots that ask for it: the members of a server, their presence, and the content of messages. The switches are on the page **Bot**, under **Privileged Gateway Intents**.
+
+Leave them off until you need them. Slash commands, buttons and forms work without them.
+
+</Step>
+</Steps>
+
+Next, write your [first command](/docs/start/first-command).

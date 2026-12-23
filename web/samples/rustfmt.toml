@@ -1,0 +1,3 @@
+# Narrower than elsewhere, because the website shows this code in columns.
+max_width = 76
+use_small_heuristics = "Max"

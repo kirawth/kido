@@ -1,0 +1,74 @@
+//! Caches.
+
+use std::time::Duration;
+
+use kido::cache::{Caching, InMemory, Policy};
+use kido::client::ClientBuilder;
+use kido::prelude::*;
+
+fn bot(token: &str) -> ClientBuilder<()> {
+    // #region keep
+    let caching = Caching::new(InMemory)
+        .keep::<Guild>(Policy::new())
+        .keep::<Channel>(Policy::new())
+        .keep::<Message>(
+            Policy::new().limit(1_000).ttl(Duration::from_secs(60 * 60)),
+        );
+    Client::builder(token).cache(caching)
+    // #endregion
+}
+
+async fn read<S: State>(
+    ctx: Context<S>,
+    guild_id: GuildId,
+    channel_id: ChannelId,
+) -> kido::Result {
+    // #region read
+    let guild = ctx.cache().get::<Guild>(guild_id).await;
+    // Things inside a guild need its ID as well.
+    let channel = ctx.cache().get::<Channel>((guild_id, channel_id)).await;
+    let channels = ctx.cache().list::<Channel>(guild_id).await;
+    // #endregion
+    println!("{guild:?} {channel:?} {}", channels.len());
+    Ok(())
+}
+
+// #region projection
+mod projection {
+    use kido::cache::Projection;
+    use kido::prelude::*;
+    use serde::{Deserialize, Serialize};
+
+    /// All this bot needs to know about a channel.
+    #[derive(Clone, Serialize, Deserialize)]
+    pub struct ChannelName(pub Box<str>);
+
+    impl Projection for ChannelName {
+        type Of = Channel;
+
+        fn project(channel: &Channel) -> Self {
+            Self(channel.name.as_deref().unwrap_or_default().into())
+        }
+    }
+}
+// #endregion
+
+async fn redis(token: &str) -> kido::Result<ClientBuilder<()>> {
+    // #region redis
+    let redis = kido::redis::RedisCache::connect("redis://127.0.0.1")
+        .await?
+        .prefix("my-bot");
+    let week = Policy::new().ttl(Duration::from_secs(7 * 24 * 60 * 60));
+    let bot = Client::builder(token)
+        // Kept across restarts.
+        .cache(
+            Caching::new(redis).keep::<Guild>(week).keep::<Channel>(week),
+        )
+        // Read often, and cheap to lose.
+        .cache(
+            Caching::new(InMemory)
+                .keep::<projection::ChannelName>(Policy::new()),
+        );
+    // #endregion
+    Ok(bot)
+}

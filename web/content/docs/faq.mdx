@@ -1,0 +1,36 @@
+---
+title: Questions
+description: Short answers to what people ask first.
+---
+
+## A command does not show up
+
+Reload Discord with <kbd>Ctrl</kbd> + <kbd>R</kbd>. If it is still missing, check that the bot was invited with the scope `applications.commands`, and that your role may use the command under **Server Settings → Integrations**.
+
+## Discord says that the application did not respond
+
+The command took longer than three seconds, or it ended without an answer. Use [`defer`](/docs/guides/commands#slow-commands) for slow ones, and look at the log for errors.
+
+## The content of messages is empty
+
+The bot needs the [message content intent](/docs/guides/events#intents), in the code and in the Developer Portal.
+
+## Can it play music?
+
+No. Voice is planned for [version 3.0](/docs/roadmap). Use Serenity or Twilight with Songbird until then.
+
+## Can I use it with my web server?
+
+Yes. `start` instead of `run` returns while the bot goes on, and [`running.client()`](https://docs.rs/kido/latest/kido/client/struct.Running.html) can be cloned and given to your routes. Both run in the same Tokio runtime.
+
+## Why no other Discord crate underneath?
+
+So that one design goes through all of it. The models know which fields a limit applies to, the gateway knows which events somebody handles, and the cache knows which fields you read.
+
+## Is it affiliated with Discord or Seyfert?
+
+No. Kido is an independent project. Discord is a trademark of Discord Inc.
+
+## What does it cost?
+
+Nothing. Kido is free under the MIT license or the Apache License 2.0, whichever you prefer.

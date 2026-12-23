@@ -1,0 +1,30 @@
+---
+title: Redis
+description: A cache that survives a restart.
+---
+
+Turn on the feature `redis`. With `redis-tls`, connections to `rediss://` addresses are encrypted.
+
+```sh
+cargo add kido --features redis
+```
+
+<include cwd>samples/src/cache.rs#redis</include>
+
+You can use several caches at once and choose for each type where it goes. Reading works [as before](/docs/guides/cache#read).
+
+## While the bot is away
+
+Events that happen while the bot is offline never reach it. What was deleted in that time would stay in Redis for good, so give everything a `ttl`.
+
+When a server becomes available again, Discord sends its channels, roles and emojis. Kido replaces what was stored with them.
+
+## If Redis is away
+
+The bot goes on without its cache: reads find nothing, and a warning is in the log. Kido connects again on its own and removes what may have become outdated in between.
+
+## Limits
+
+- Bots that share a Redis need different prefixes.
+- Redis Cluster is not supported.
+- Do not let two bots with different versions of a projection use the same prefix. Entries that cannot be read count as missing.

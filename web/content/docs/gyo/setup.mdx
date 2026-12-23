@@ -1,0 +1,44 @@
+---
+title: Setup
+description: Add the developer console to a bot.
+---
+
+gyo is a console for the owner of a bot, inside Discord. It runs scripts, shows what the bot is doing, and opens files, while the bot keeps running.
+
+```sh
+cargo add gyo
+```
+
+<include cwd>samples/src/console.rs#setup</include>
+
+Write `!gyo` or `!g`, followed by a mode or by code:
+
+```text
+!g
+!g client.shards()
+!g rest.get("/users/@me")
+!g help
+```
+
+## Who can use it
+
+Whoever owns the application in the Developer Portal. In a team, that is its owner and its members with the role Admin or Developer. `.owner(user_id)` adds somebody else.
+
+Nobody else gets an answer. Read [security](/docs/gyo/security) before you add gyo to a bot that others use.
+
+## Without a prefix
+
+- Mentioning the bot always works: `@YourBot gyo`.
+- `.slash_command()` adds `/gyo`, which opens a form for the code.
+- `.prefix("?")` adds a prefix for the console alone.
+
+A prefix needs the **Message Content Intent** from the Developer Portal. A mention and `/gyo` do not.
+
+## Features
+
+| Feature | Default | What it adds |
+|---|---|---|
+| `eval` | yes | Scripts |
+| `shell` | no | The modes `sh` and `git`, which run commands on the machine |
+
+The name comes from *Hunter × Hunter*, where gyo is focusing aura in the eyes to see what is hidden. This is a fan reference with no affiliation.

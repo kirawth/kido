@@ -1,0 +1,16 @@
+---
+title: Shared data
+description: Give handlers a database pool, settings or a counter.
+---
+
+Most bots have something that all handlers need. Put it into a type of your own and give it to the builder.
+
+<include cwd>samples/src/state.rs#state</include>
+
+<include cwd>samples/src/state.rs#register</include>
+
+`Run<App>` says that this command needs the state `App`. If a bot has another state, registering the command does not compile. Commands that need nothing are written for every state with `impl<S: State> Run<S>`, as in most examples here.
+
+Kido shares one value between all handlers, so it does not have to be `Clone`. Things that change need a type that allows this from several threads: an atomic, a `Mutex`, or a database pool.
+
+Do not hold a lock from `std::sync::Mutex` while you wait for something with `.await`. The other handlers would wait as well.

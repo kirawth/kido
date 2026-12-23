@@ -1,0 +1,49 @@
+---
+title: From Poise
+description: What the parts of a Poise bot are called in Kido.
+---
+
+In Poise, a command is a function and its parameters are the options. In Kido, a command is a struct and its fields are the options.
+
+<include cwd meta='title="Poise"'>../benches/compare/src/poise_ban.rs#ban</include>
+
+<include cwd meta='title="Kido"'>samples/src/migrating.rs#ban</include>
+
+The struct is more to write for a small command. In return, components and modals work the same way, a test can build a command without Discord, and a middleware can pass typed data to it.
+
+## Starting the bot
+
+<include cwd meta='title="Poise"'>../benches/compare/src/poise_ban.rs#main</include>
+
+<include cwd meta='title="Kido"'>samples/src/migrating.rs#main</include>
+
+There are no intents to list and no commands to register, because Kido takes both from what you add to the builder.
+
+## What is called what
+
+| Poise | Kido |
+|---|---|
+| `#[poise::command(slash_command)]` | `#[derive(Command)]` and `impl Run` |
+| `#[description = "…"]` | A doc comment on the field |
+| `#[min]`, `#[max_length]`, `#[channel_types]` | `#[option(min = …)]` and so on |
+| `#[derive(poise::ChoiceParameter)]` | `#[derive(Choice)]` |
+| `#[autocomplete = "function"]` | `#[option(autocomplete = Type)]` |
+| `subcommands("a", "b")` | An enum whose variants hold commands |
+| `context_menu_command = "…"` | A tuple struct with a `User`, `Member` or `Message` |
+| `Data`, `ctx.data()` | Any type, `ctx.state()` |
+| `check = "function"`, `command_check` | [Middleware](/docs/guides/middleware) |
+| `guild_only`, `owners_only` | `GuildOnly`, `OwnerOnly` |
+| `user_cooldown = 10` | `middleware = Cooldown<10>` |
+| `ctx.say(…)`, `ctx.send(…)` | `ctx.reply(…)` |
+| `ctx.defer()` | `ctx.defer()`, or `defer` on the command |
+| `on_error` in `FrameworkOptions` | `on_error` on the builder |
+| `event_handler` in `FrameworkOptions` | One [function per event](/docs/guides/events) |
+| `#[derive(poise::Modal)]` | `#[derive(Modal)]` |
+| `ComponentInteractionCollector` | A [component](/docs/guides/components), or `collect_components` |
+
+## What Kido does not have
+
+- **Voice.** Stay with Poise and Songbird if your bot plays audio.
+- **Commands from edited messages.** A prefix command runs once.
+- **A built-in help command.** Discord shows slash commands and their descriptions itself. `client.routes()` lists everything if you want to write one.
+- **Cooldowns for a server or a channel.** `Cooldown` counts for each user. Others are a middleware of your own.
