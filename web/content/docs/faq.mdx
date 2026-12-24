@@ -7,6 +7,14 @@ description: Short answers to what people ask first.
 
 Reload Discord with <kbd>Ctrl</kbd> + <kbd>R</kbd>. If it is still missing, check that the bot was invited with the scope `applications.commands`, and that your role may use the command under **Server Settings → Integrations**.
 
+## A command appears twice
+
+Global commands and those of a guild exist side by side. A bot that once ran with [`dev_guild`](/docs/guides/commands#while-you-develop) left its commands in that guild. Remove them once with:
+
+```rust
+client.http().set_guild_application_commands(client.application_id(), guild_id, &[]).await?;
+```
+
 ## Discord says that the application did not respond
 
 The command took longer than three seconds, or it ended without an answer. Use [`defer`](/docs/guides/commands#slow-commands) for slow ones, and look at the log for errors.
