@@ -30,6 +30,8 @@ const MAX_COMMANDS: usize = 110;
 const COMMAND_WINDOW: Duration = Duration::from_secs(60);
 /// A connection that lasted this long was healthy, so the next one may start at once.
 const HEALTHY: Duration = Duration::from_secs(60);
+/// The same for a session that can be resumed, which costs none of the day's session starts.
+const HEALTHY_SESSION: Duration = Duration::from_secs(10);
 const MAX_BACKOFF: Duration = Duration::from_secs(60);
 
 /// Tells Discord to keep the session, unlike 1000 and 1001.
@@ -111,9 +113,10 @@ impl Runner {
                 Err(error) => tracing::warn!(shard = self.id, %error, "could not connect"),
             }
             self.machine.failed();
-            failures = if started.elapsed() >= HEALTHY { 0 } else { failures + 1 };
+            let resume = self.machine.resume_url().is_some();
+            failures = if was_healthy(started.elapsed(), resume) { 0 } else { failures + 1 };
             delay = backoff(failures);
-            tracing::info!(shard = self.id, ?delay, resume = self.machine.resume_url().is_some(), "reconnecting");
+            tracing::info!(shard = self.id, ?delay, resume, "reconnecting");
         }
     }
 
@@ -364,6 +367,10 @@ async fn close(socket: &mut Socket, code: u16) {
     .await;
 }
 
+fn was_healthy(lasted: Duration, can_resume: bool) -> bool {
+    lasted >= if can_resume { HEALTHY_SESSION } else { HEALTHY }
+}
+
 /// Nothing after a healthy connection, then 1, 2, 4 … 60 seconds, each shortened by up to half.
 fn backoff(failures: u32) -> Duration {
     if failures == 0 {
@@ -371,4 +378,21 @@ fn backoff(failures: u32) -> Duration {
     }
     let longest = Duration::from_secs(1 << (failures - 1).min(6)).min(MAX_BACKOFF);
     longest.mul_f64(0.5 + fastrand::f64() / 2.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn waits_longer_only_while_connections_keep_failing() {
+        let seconds = Duration::from_secs;
+        assert!(was_healthy(seconds(20), true), "resuming is free, so a short session is no reason to wait");
+        assert!(!was_healthy(seconds(20), false), "a new session counts against the day's limit");
+        assert!(was_healthy(seconds(60), false));
+        assert!(!was_healthy(seconds(1), true), "a session that dies at once must not be resumed in a tight loop");
+        assert_eq!(backoff(0), Duration::ZERO);
+        assert!((seconds(4)..=seconds(8)).contains(&backoff(4)));
+        assert!((seconds(30)..=seconds(60)).contains(&backoff(u32::MAX)));
+    }
 }
