@@ -150,9 +150,12 @@ impl GuildId {
         RoleId(self.0)
     }
 
-    /// Which shard receives this guild's events.
+    /// Which of `total` shards receives this guild's events.
     pub const fn shard(self, total: u32) -> u32 {
-        ((self.0 >> 22) % total as u64) as u32
+        match (self.0 >> 22).checked_rem(total as u64) {
+            Some(shard) => shard as u32,
+            None => 0,
+        }
     }
 }
 

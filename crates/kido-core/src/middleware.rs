@@ -1,7 +1,6 @@
 //! Checks that run before a handler and can pass data to it.
 
 use std::any::type_name;
-use std::future::Future;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::time::Duration;
 

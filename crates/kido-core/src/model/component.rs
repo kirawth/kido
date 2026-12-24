@@ -40,7 +40,7 @@ macro_rules! component {
             $($(#[$child_meta])* pub $child: $child_ty,)?
         }
 
-                #[allow(clippy::new_without_default, reason = "Default is derived")]
+        #[allow(clippy::new_without_default, reason = "Default is derived")]
         impl $name {
             #[doc = concat!("A `", stringify!($name), "` with its required fields set.")]
             pub fn new($($req: impl Param<$req_ty>),*) -> Self {
@@ -133,7 +133,7 @@ component! {
 
 macro_rules! button_styles {
     ($($(#[$meta:meta])* $name:ident: $style:ident;)*) => {
-                impl Button {
+        impl Button {
             $($(#[$meta])*
             pub fn $name(custom_id: impl Param<String>, label: impl Param<String>) -> Self {
                 Self::new().style(ButtonStyle::$style).custom_id(custom_id).label(label)
@@ -743,7 +743,7 @@ macro_rules! any_component {
 
 macro_rules! children {
     ($($name:ident),*) => {$(
-                impl $name {
+        impl $name {
             /// Adds a component. Plain text becomes a [`TextDisplay`].
             pub fn child(mut self, component: impl Into<AnyComponent>) -> Self {
                 self.components.push(component.into());

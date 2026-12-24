@@ -218,6 +218,8 @@ impl Http {
                     }
                     Box::new(error).into()
                 }
+                // It would be just as invalid the next time.
+                Err(Failure { error: error @ HttpError::InvalidRoute(_), .. }) => return Err(error),
                 Err(Failure { error, sent }) if repeatable || !sent => error,
                 Err(Failure { error, .. }) => return Err(error),
             };

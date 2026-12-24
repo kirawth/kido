@@ -189,6 +189,12 @@ impl State {
     }
 }
 
+/// Reads a number of seconds. `None` if nobody would live to see the end of it, because such a time cannot
+/// be added to a clock.
+fn wait(seconds: f64) -> Option<Duration> {
+    Duration::try_from_secs_f64(seconds).ok().filter(|time| time.as_secs() < 1 << 32)
+}
+
 /// Rate limit headers of an answer.
 #[derive(Default)]
 struct Headers {
@@ -203,7 +209,7 @@ impl Headers {
     fn parse(headers: &HeaderMap) -> Self {
         let text = |name| headers.get(name).and_then(|value| value.to_str().ok());
         let window = || {
-            let reset_after = Duration::try_from_secs_f64(text("x-ratelimit-reset-after")?.parse().ok()?).ok()?;
+            let reset_after = wait(text("x-ratelimit-reset-after")?.parse().ok()?)?;
             Some((text("x-ratelimit-limit")?.parse().ok()?, text("x-ratelimit-remaining")?.parse().ok()?, reset_after))
         };
         let scope = text("x-ratelimit-scope");
@@ -402,7 +408,7 @@ impl Permit<'_> {
         let parsed: Option<Body> = serde_json::from_slice(body).ok();
         let header = || headers.get("retry-after")?.to_str().ok()?.parse::<f64>().ok();
         let seconds = parsed.as_ref().map(|body| body.retry_after).filter(|&after| after > 0.0).or_else(header);
-        let retry_after = Duration::try_from_secs_f64(seconds.unwrap_or(1.0)).unwrap_or(Duration::from_secs(1));
+        let retry_after = seconds.and_then(wait).unwrap_or(Duration::from_secs(1));
 
         // An answer that is not JSON comes from Cloudflare and applies to the whole IP address.
         let global = seen.global || parsed.is_none_or(|body| body.global);
@@ -577,6 +583,20 @@ mod tests {
         assert!(tokio::time::timeout(Duration::from_secs(5), &mut second).await.is_err());
         first.finish(StatusCode::OK, &answer("a", 5, 4, 1.0), b"").ok().unwrap();
         assert!(tokio::time::timeout(Duration::from_millis(1), second).await.is_ok());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn absurd_times_are_ignored() {
+        let limiter = RateLimiter::new();
+        let route = route(MESSAGES, 1);
+        for time in [1e18, f64::INFINITY, f64::NAN, -1.0] {
+            let permit = limiter.acquire(&Method::GET, &route).await.unwrap();
+            permit.finish(StatusCode::OK, &answer("a", 5, 0, time), b"").ok().unwrap();
+        }
+        let permit = limiter.acquire(&Method::GET, &route).await.unwrap();
+        let limited =
+            permit.finish(StatusCode::TOO_MANY_REQUESTS, &answer("a", 5, 0, 1.0), br#"{ "retry_after": 1e18 }"#);
+        assert_eq!(limited.err().unwrap().retry_after, Duration::from_secs(1));
     }
 
     #[tokio::test(start_paused = true)]

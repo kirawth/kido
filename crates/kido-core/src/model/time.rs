@@ -151,8 +151,11 @@ fn parse(text: &str) -> Option<Timestamp> {
     let offset = match zone {
         "Z" => 0,
         _ => {
-            let (hours, minutes) = zone.get(1..)?.split_once(':')?;
-            let offset = hours.parse::<i64>().ok()? * 60 + minutes.parse::<i64>().ok()?;
+            let at = 19 + zone_at;
+            if zone.len() != 6 || bytes.get(at + 3) != Some(&b':') {
+                return None;
+            }
+            let offset = number(at + 1..at + 3)? * 60 + number(at + 4..at + 6)?;
             if zone.starts_with('-') { -offset } else { offset }
         }
     };
@@ -223,6 +226,9 @@ mod tests {
             "2017-07-11T17:27:07.Z",
             "+017-07-11T17:27:07Z",
             "2017-07-11T17:27:07é",
+            "2017-07-11T17:27:07Zx",
+            "2017-07-11T17:27:07+0100",
+            "2017-07-11T17:27:07+999999999999999999:00",
         ] {
             assert!(text.parse::<Timestamp>().is_err(), "{text}");
         }

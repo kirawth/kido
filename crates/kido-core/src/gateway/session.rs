@@ -67,8 +67,9 @@ pub(super) struct Machine {
     failed_resumes: u8,
 }
 
-/// Failed attempts to resume after which the session is given up.
-const MAX_FAILED_RESUMES: u8 = 3;
+/// Failed attempts to resume after which the session is given up. With the waits between them, this lasts
+/// through a short loss of the network.
+const MAX_FAILED_RESUMES: u8 = 6;
 
 impl Machine {
     pub fn new(identity: Identity) -> Self {

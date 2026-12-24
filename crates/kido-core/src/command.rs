@@ -2,8 +2,6 @@
 //!
 //! Use the `Command` and `Choice` derives from the `kido` crate instead of implementing these traits.
 
-use std::future::Future;
-
 use serde_json::Value;
 
 use crate::Result;

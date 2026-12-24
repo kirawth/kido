@@ -1,7 +1,5 @@
 //! What commands, components and modals have in common.
 
-use std::future::Future;
-
 use crate::Result;
 use crate::context::Context;
 use crate::middleware::Middleware;
