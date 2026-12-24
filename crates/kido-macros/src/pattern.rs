@@ -117,7 +117,7 @@ impl<'a> Pattern<'a> {
     pub fn captures(&self) -> TokenStream {
         let reads = self.fields().map(|field| {
             let (name, ty) = (&field.ident, &field.ty);
-            quote_spanned!(ty.span()=> let #name: #ty = captures.read()?;)
+            quote_spanned!(ty.span()=> let #name: #ty = __captures.read()?;)
         });
         quote!(#(#reads)*)
     }

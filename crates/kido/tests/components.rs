@@ -241,3 +241,45 @@ async fn long_custom_ids_are_an_error_before_sending() {
     bot.quiet("POST", "/callback").await;
     bot.stop().await;
 }
+
+#[derive(Component, Debug, PartialEq)]
+#[component("names:{captures}:{inputs}")]
+struct OddNames {
+    captures: u8,
+    inputs: u8,
+}
+
+#[derive(Modal, Debug, PartialEq)]
+#[modal("odd:{captures}:{inputs}", title = "Odd names")]
+struct OddForm {
+    captures: u8,
+    inputs: u8,
+    /// Style
+    style: String,
+}
+
+impl<S: State> Run<S> for OddNames {
+    async fn run(self, ctx: ComponentContext<S>) -> kido::Result {
+        ctx.update(format!("{self:?}")).await
+    }
+}
+
+impl<S: State> Run<S> for OddForm {
+    async fn run(self, ctx: ModalContext<S>) -> kido::Result {
+        ctx.update(format!("{self:?}")).await
+    }
+}
+
+#[tokio::test]
+async fn fields_can_have_the_names_the_derives_use() {
+    let bot = Client::builder(token()).component::<OddNames>().modal::<OddForm>();
+    let mut bot = start(bot).await;
+    let id = bot.click(&OddNames { captures: 1, inputs: 2 }.custom_id()).await;
+    assert_eq!(bot.response(&id).await["data"]["content"], "OddNames { captures: 1, inputs: 2 }");
+    let form = OddForm::form(3, 4);
+    let input = json!({ "type": 18, "component": { "type": 4, "custom_id": "style", "value": "x" } });
+    let data = json!({ "custom_id": form.custom_id, "components": [input] });
+    let id = bot.interaction(5, data, member(MIA)).await;
+    assert_eq!(bot.response(&id).await["data"]["content"], "OddForm { captures: 3, inputs: 4, style: \"x\" }");
+    bot.stop().await;
+}

@@ -28,7 +28,7 @@ pub fn derive(input: DeriveInput) -> TokenStream {
     let custom_id = pattern.custom_id(|field| quote!(self.#field));
     let values = pattern.fields().map(|field| &field.ident);
     // Without fields, nothing is read.
-    let captures = if fields.is_empty() { format_ident!("_captures") } else { format_ident!("captures") };
+    let captures = if fields.is_empty() { format_ident!("_captures") } else { format_ident!("__captures") };
     let errors = errors.into_tokens();
     // With a wrong pattern, fields would be missing here, which would only cause a second error.
     let parsed = if errors.is_empty() {

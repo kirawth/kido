@@ -116,7 +116,7 @@ pub fn derive(tokens: DeriveInput) -> TokenStream {
     let inputs: Vec<_> = asked.iter().map(|(name, field)| input(name, field, &mut errors)).collect();
     let asked_reads = asked.iter().map(|(name, field)| {
         let (ty, custom_id) = (&field.ty, plain(name));
-        quote_spanned!(ty.span()=> #name: inputs.get::<#ty>(#custom_id)?)
+        quote_spanned!(ty.span()=> #name: __inputs.get::<#ty>(#custom_id)?)
     });
 
     let handler = shared.handler(name, &quote!(Modal));
@@ -127,7 +127,7 @@ pub fn derive(tokens: DeriveInput) -> TokenStream {
         quote!(#name: #ty)
     });
     let captured = pattern.fields().map(|field| &field.ident);
-    let unused = pattern.fields().next().is_none().then(|| quote!(let _ = &mut captures;));
+    let unused = pattern.fields().next().is_none().then(|| quote!(let _ = &mut __captures;));
     let errors = errors.into_tokens();
     quote! {
         #errors
@@ -144,8 +144,8 @@ pub fn derive(tokens: DeriveInput) -> TokenStream {
             const PATTERN: &'static str = #text;
 
             fn parse(
-                mut captures: ::kido::__private::Captures<'_>,
-                inputs: ::kido::modal::Inputs<'_>,
+                mut __captures: ::kido::__private::Captures<'_>,
+                __inputs: ::kido::modal::Inputs<'_>,
             ) -> ::core::option::Option<::kido::Result<Self, ::kido::command::OptionError>> {
                 #unused
                 #reads
