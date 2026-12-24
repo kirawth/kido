@@ -11,6 +11,7 @@ publish = false
 dotenvy = "0.15"
 gyo = { path = "../crates/gyo" }
 kido = { workspace = true, features = ["redis", "zlib"] }
+memory-stats = "1.2"
 serde.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 tracing-subscriber = "0.3"
