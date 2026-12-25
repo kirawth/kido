@@ -73,12 +73,12 @@ async fn a_time_cleans_up_without_the_bot() {
     let Some(address) = address() else { return };
     let prefix = prefix();
     let cache = RedisCache::connect(&address).await.unwrap().prefix(prefix.as_str());
-    let store = cache.open::<Note>(Policy::new().ttl(Duration::from_millis(200)).limit(50));
+    let store = cache.open::<Note>(Policy::new().ttl(Duration::from_secs(3)).limit(50));
     store.set((0..100).map(|id| (key(id % 3, id), Note::new(id))).collect()).await;
     assert_eq!(store.count().await, 50);
     drop((store, cache));
     assert!(!keys(&address, &prefix).await.is_empty());
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    tokio::time::sleep(Duration::from_millis(3_200)).await;
     assert_eq!(keys(&address, &prefix).await, [""; 0]);
 }
 
