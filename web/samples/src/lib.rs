@@ -18,3 +18,8 @@ mod raw;
 mod state;
 #[cfg(test)]
 mod testing;
+
+/// Tests the example of the README of the repository.
+#[cfg(doctest)]
+#[doc = include_str!("../../../README.md")]
+struct Readme;

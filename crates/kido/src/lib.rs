@@ -140,3 +140,8 @@ pub mod __private {
         option
     }
 }
+
+/// Tests the example of the README.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct Readme;
