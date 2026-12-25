@@ -1,0 +1,31 @@
+name: Bug
+description: Something does not work as documented.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: code
+    attributes:
+      label: The smallest code that shows it
+      description: Leave out your token.
+      render: rust
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Errors and log
+      description: Run with `RUST_LOG=kido_core=debug` if the log says too little.
+      render: text
+  - type: input
+    id: versions
+    attributes:
+      label: Versions of Kido and Rust, and the operating system
+      placeholder: kido 1.0.0, rustc 1.89.0, Windows 11
+    validations:
+      required: true

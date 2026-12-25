@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Question
+    url: https://github.com/kirawth/kido/discussions
+    about: Ask how to do something.
+  - name: Security problem
+    url: https://github.com/kirawth/kido/security/advisories/new
+    about: Please report these in private.
