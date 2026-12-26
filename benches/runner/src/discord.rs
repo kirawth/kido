@@ -126,7 +126,7 @@ impl Discord {
         let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
         let mut out = Vec::new();
         frames.payload(
-            &json!({ "t": null, "s": null, "op": 10, "d": { "heartbeat_interval": 41_250, "_trace": [] } }),
+            &json!({ "t": null, "s": null, "op": 10, "d": { "heartbeat_interval": 600_000, "_trace": [] } }),
             &mut out,
         );
         socket.get_mut().write_all(&out).await.unwrap();
@@ -144,8 +144,8 @@ impl Discord {
     }
 }
 
-/// Reads what the bot sends, so that its side never blocks. Measurements are over before the first
-/// heartbeat has to be answered.
+/// Reads what the bot sends, so that its side never blocks. Nothing answers heartbeats, so the interval above is
+/// longer than any measurement: a bot leaves a connection that does not answer them.
 pub async fn send(stream: TcpStream, mut bytes: mpsc::Receiver<Vec<u8>>) {
     let (mut read, mut write) = stream.into_split();
     let ignore = async {
