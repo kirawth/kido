@@ -3,6 +3,13 @@ yanked = "deny"
 
 [licenses]
 allow = ["Apache-2.0", "BSD-3-Clause", "CDLA-Permissive-2.0", "ISC", "MIT", "Unicode-3.0", "Zlib"]
+# Fine to depend on, listed one by one so that a new dependency under these licences is noticed.
+exceptions = [
+  { crate = "smartstring", allow = ["MPL-2.0"] },
+  { crate = "tiny-keccak", allow = ["CC0-1.0"] },
+  { crate = "xxhash-rust", allow = ["BSL-1.0"] },
+  { crate = "zstd-sys", allow = ["BSD-2-Clause"] },
+]
 
 [bans]
 multiple-versions = "warn"
