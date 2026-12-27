@@ -78,5 +78,9 @@ tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }
 name = "voice"
 required-features = ["voice"]
 
+[[test]]
+name = "voice_live"
+required-features = ["voice"]
+
 [lints]
 workspace = true

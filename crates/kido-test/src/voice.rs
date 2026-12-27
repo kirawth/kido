@@ -63,7 +63,7 @@ impl VoiceServer {
     pub async fn accept(&self) -> VoiceConnection {
         let (stream, _) = timeout(PATIENCE, self.listener.accept()).await.expect("no client connected").unwrap();
         let mut connection = VoiceConnection(tokio_tungstenite::accept_async(stream).await.unwrap());
-        connection.send(json!({ "op": 8, "d": { "v": 8, "heartbeat_interval": 13_750.0 } })).await;
+        connection.send(json!({ "op": 8, "d": { "v": 8, "heartbeat_interval": 5_000.0 } })).await;
         connection
     }
 
