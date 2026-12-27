@@ -37,6 +37,7 @@
 //! - [`collector`] waits for clicks, forms and messages inside a handler.
 //! - [`endpoint`] receives interactions and webhook events over HTTP instead of the gateway.
 //! - [`oauth2`] lets users log in with Discord.
+//! - `kido::voice` joins voice channels, with the feature `voice`.
 //! - [`http`] has a method for every REST operation, and
 //!   [`Client::api`] reaches routes that this version does not know.
 //!
@@ -48,8 +49,10 @@
 //! |---|---|---|
 //! | `zlib` | yes | Gateway compression in pure Rust |
 //! | `zstd` | no | Gateway compression through the C library, which needs a C compiler |
+//! | `config` | no | Settings in a TOML file, in `kido::config` |
 //! | `redis` | no | A cache in Redis, in `kido::redis` |
 //! | `redis-tls` | no | The same with encrypted connections |
+//! | `voice` | no | Voice channels, in `kido::voice`. Needs Rust 1.94 |
 //!
 //! # Stability
 //!
@@ -68,6 +71,9 @@ pub use kido_core::{
 };
 pub use kido_core::{client::Client, context::Context};
 pub use kido_macros::{Choice, Command, Component, Modal};
+#[cfg(feature = "voice")]
+#[doc(inline)]
+pub use kido_core::voice;
 #[cfg(feature = "redis")]
 #[doc(inline)]
 pub use kido_redis as redis;

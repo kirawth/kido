@@ -7,12 +7,14 @@
 mod gateway;
 mod rest;
 mod sessions;
+mod voice;
 
 use std::time::Duration;
 
 pub use gateway::{Connection, Gateway};
 pub use rest::{Received, Reply};
 pub use sessions::{Record, Sessions};
+pub use voice::{Sound, VoiceConnection, VoiceServer};
 
 use ring::signature::{Ed25519KeyPair, KeyPair};
 use serde_json::json;

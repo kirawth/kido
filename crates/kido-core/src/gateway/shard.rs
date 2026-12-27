@@ -42,7 +42,7 @@ const NORMAL: u16 = 1000;
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
-pub(super) fn tls() -> Connector {
+pub(crate) fn tls() -> Connector {
     #[allow(deprecated, reason = "same choice as for REST requests")]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let config = rustls::ClientConfig::builder_with_provider(provider)

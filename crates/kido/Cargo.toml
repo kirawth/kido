@@ -28,6 +28,8 @@ config = ["kido-core/config"]
 redis = ["dep:kido-redis"]
 ## The same with encrypted connections.
 redis-tls = ["redis", "kido-redis/tls"]
+## Voice channels, in `kido::voice`. Needs Rust 1.94.
+voice = ["kido-core/voice"]
 
 [dependencies]
 kido-core.workspace = true

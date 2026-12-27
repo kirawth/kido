@@ -28,6 +28,8 @@ use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
 
 pub use command::{GatewayCommand, RequestMembers, UpdateVoiceState};
+#[cfg(feature = "voice")]
+pub(crate) use shard::tls;
 
 use crate::cluster::{About, Cluster, Peers, Seal};
 use crate::model::event::{Event, EventKind, MessageCreate};
@@ -46,7 +48,7 @@ const COMMAND_QUEUE: usize = 32;
 const START_SPACING: Duration = Duration::from_secs(5);
 
 /// Why a shard stopped for good.
-#[derive(Debug, thiserror::Error)]
+#[derive(Clone, Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum GatewayError {
     /// Close code 4004.

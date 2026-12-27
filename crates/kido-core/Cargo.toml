@@ -69,5 +69,9 @@ zstd = { version = "0.13", optional = true, default-features = false }
 kido-test = { path = "../kido-test" }
 tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }
 
+[[test]]
+name = "voice"
+required-features = ["voice"]
+
 [lints]
 workspace = true
