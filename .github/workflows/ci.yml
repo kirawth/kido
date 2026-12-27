@@ -111,8 +111,10 @@ jobs:
         with:
           toolchain: "1.89"
       - uses: Swatinem/rust-cache@v2
-      # Everything but `voice`, whose encryption needs a newer Rust.
-      - run: cargo build --workspace --features kido/zstd,kido/redis-tls,kido-core/conformance,gyo/config,gyo/shell
+      # Everything but `voice`, which the examples and samples use too. Its encryption needs a newer Rust.
+      - run: >-
+          cargo build --workspace --exclude samples --exclude kido-examples
+          --features kido/zstd,kido/redis-tls,kido-core/conformance,gyo/config,gyo/shell
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.94"
