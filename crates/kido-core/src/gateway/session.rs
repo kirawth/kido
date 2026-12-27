@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::GatewayError;
@@ -21,10 +21,11 @@ pub(super) struct Identity {
 }
 
 /// A session that outlives its connection.
-struct Session {
-    id: Box<str>,
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) struct Session {
+    pub id: Box<str>,
     url: Box<str>,
-    sequence: u64,
+    pub sequence: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,6 +75,16 @@ const MAX_FAILED_RESUMES: u8 = 6;
 impl Machine {
     pub fn new(identity: Identity) -> Self {
         Self { identity, session: None, phase: Phase::Connecting, unanswered: false, failed_resumes: 0 }
+    }
+
+    /// Continues a session of another process, or forgets the one from before.
+    pub fn continue_from(&mut self, session: Option<Session>) {
+        self.session = session;
+        self.failed_resumes = 0;
+    }
+
+    pub fn session(&self) -> Option<&Session> {
+        self.session.as_ref()
     }
 
     /// Where to connect to continue the session. `None` means the normal address.

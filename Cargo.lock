@@ -695,6 +695,7 @@ dependencies = [
 name = "kido"
 version = "1.0.0"
 dependencies = [
+ "fastrand",
  "http-body-util",
  "hyper",
  "kido-core",
@@ -766,6 +767,7 @@ name = "kido-redis"
 version = "1.0.0"
 dependencies = [
  "fastrand",
+ "futures-util",
  "kido-core",
  "redis",
  "serde",

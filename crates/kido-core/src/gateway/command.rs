@@ -1,11 +1,11 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::model::presence::UpdatePresence;
 use crate::model::{ChannelId, GuildId, Param, UserId};
 
 /// Something a bot tells the gateway.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum GatewayCommand {
     /// Asks for members. Discord answers with `GUILD_MEMBERS_CHUNK` events.
@@ -36,7 +36,7 @@ impl GatewayCommand {
 }
 
 /// Which members to send.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 #[must_use]
 pub struct RequestMembers {
@@ -50,7 +50,7 @@ pub struct RequestMembers {
     /// Whether to include presences. Needs the presence intent.
     pub presences: bool,
     /// Up to 100 users to look for instead of a name.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub user_ids: Vec<UserId>,
     /// Up to 32 bytes that are sent back with the answer.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -91,7 +91,7 @@ impl RequestMembers {
 }
 
 /// The bot's voice state in a guild.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 #[must_use]
 pub struct UpdateVoiceState {

@@ -34,6 +34,7 @@ pub use raw::{Raw, RawRequest};
 pub use request::{Request, Search};
 pub use user::UserHttp;
 
+use crate::cluster::AnyHub;
 use crate::model::Secret;
 use ratelimit::RateLimiter;
 pub(crate) use request::{Builder, encode};
@@ -84,6 +85,7 @@ pub struct HttpBuilder {
     base_url: Box<str>,
     timeout: Duration,
     observer: Option<Observer>,
+    hub: Option<Arc<dyn AnyHub>>,
 }
 
 // The token stays out of this.
@@ -112,6 +114,12 @@ impl HttpBuilder {
     /// Calls a function after every attempt to send a request.
     pub fn observer(mut self, observer: impl Fn(&RequestInfo<'_>) + Send + Sync + 'static) -> Self {
         self.observer = Some(Arc::new(observer));
+        self
+    }
+
+    /// Counts requests together with the other processes of a cluster.
+    pub(crate) fn hub(mut self, hub: Arc<dyn AnyHub>) -> Self {
+        self.hub = Some(hub);
         self
     }
 
@@ -144,7 +152,7 @@ impl HttpBuilder {
             .build(connector);
         Http(Arc::new(Inner {
             client,
-            limiter: RateLimiter::new(),
+            limiter: RateLimiter::new(self.hub),
             token: self.token,
             base_url: self.base_url,
             timeout: self.timeout,
@@ -178,7 +186,7 @@ impl Http {
     /// Starts from a bot token. An empty one is fine for routes with their own token, such as webhooks.
     pub fn builder(token: &str) -> HttpBuilder {
         let token = authorization("Bot", token.trim().trim_start_matches("Bot "));
-        HttpBuilder { token, base_url: BASE_URL.into(), timeout: Duration::from_secs(30), observer: None }
+        HttpBuilder { token, base_url: BASE_URL.into(), timeout: Duration::from_secs(30), observer: None, hub: None }
     }
 
     /// Requests to any route, for what Discord added after this version of Kido.
@@ -232,6 +240,7 @@ impl Http {
             let error = match result {
                 Ok((status, headers, body)) => {
                     let limited = permit.finish(status, &headers, &body).err();
+                    self.0.limiter.share(&parts.route, status, &headers, limited.as_ref()).await;
                     if status.is_success() {
                         return Ok((status, body));
                     }

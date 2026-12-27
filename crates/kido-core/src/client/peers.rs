@@ -1,0 +1,80 @@
+//! The bot's side of a cluster: questions and commands from other processes.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::Value;
+use tokio::sync::{mpsc, watch};
+use tokio::task::JoinSet;
+use tokio::time::interval;
+
+use super::dispatch::catch_panic;
+use super::{Client, ClientError};
+use crate::cluster::{Cluster, HubError, Listener, Peers, Task};
+use crate::handler::State;
+use crate::{BoxFuture, Result, gateway};
+
+pub(super) type Question<S> = Arc<dyn Fn(Client<S>, Value) -> BoxFuture<'static, Result<Value>> + Send + Sync>;
+pub(super) type Questions<S> = HashMap<String, Question<S>>;
+
+/// How long an agreement on the number of shards lasts after the last process started.
+const AGREEMENT: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Discord's recommendation changes as the bot grows, but processes that run together need the same number.
+pub(super) async fn agree_on_shards(cluster: &Cluster, recommended: u32) -> Result<u32, ClientError> {
+    let agreed = cluster.hub.agree("shards".into(), recommended.to_string(), AGREEMENT).await;
+    let agreed = agreed.and_then(|agreed| agreed.parse().map_err(|_| HubError(format!("`{agreed}` is no number"))));
+    agreed.map_err(ClientError::Cluster)
+}
+
+/// Keeps a process without shards on the list.
+pub(super) async fn announce(lease: Duration, peers: Peers, mut stop: watch::Receiver<bool>) {
+    let about = gateway::about(0, 0);
+    let mut beat = interval(lease / 5);
+    loop {
+        tokio::select! {
+            () = async { drop(stop.wait_for(|&stop| stop).await) } => break,
+            _ = beat.tick() => {
+                if let Err(error) = peers.announce(&about, lease).await {
+                    tracing::warn!(%error, "could not reach the cluster");
+                }
+            }
+        }
+    }
+    let _ = peers.announce(&about, Duration::ZERO).await;
+}
+
+/// Handles messages of other processes until the bot stops.
+pub(super) async fn run<S: State>(client: Client<S>, questions: Questions<S>) {
+    let Some(peers) = client.peers().cloned() else { return };
+    let (sender, mut tasks) = mpsc::channel(64);
+    let mut running = JoinSet::new();
+    let listen = Listener::new(peers.clone()).run(sender);
+    tokio::pin!(listen);
+    loop {
+        let task = tokio::select! {
+            () = client.stopping() => break,
+            () = &mut listen => break,
+            Some(_) = running.join_next() => continue,
+            Some(task) = tasks.recv() => task,
+        };
+        match task {
+            Task::Command { shard, command } => {
+                let shards = client.shards().clone();
+                running.spawn(async move {
+                    // Every process gets this, and only one runs the shard.
+                    let _ = shards.send_here(shard, *command).await;
+                });
+            }
+            Task::Ask { topic, data, reply } => {
+                let Some(answer) = questions.get(&topic) else { continue };
+                let (answer, peers) = (answer(client.clone(), data), peers.clone());
+                running.spawn(async move {
+                    let result = catch_panic(answer).await.map_err(|error| error.to_string());
+                    peers.answer(reply, result).await;
+                });
+            }
+        }
+    }
+}

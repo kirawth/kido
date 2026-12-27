@@ -33,6 +33,7 @@
 //! - [`ClientBuilder::event`](client::ClientBuilder::event) handles gateway events from
 //!   [`model::event`].
 //! - [`cache`] keeps what Discord sends, only as much as you choose.
+//! - [`cluster`] spreads a bot over several processes.
 //! - [`collector`] waits for clicks, forms and messages inside a handler.
 //! - [`endpoint`] receives interactions and webhook events over HTTP instead of the gateway.
 //! - [`oauth2`] lets users log in with Discord.
@@ -59,8 +60,8 @@
 
 #[doc(inline)]
 pub use kido_core::{
-    Error, Reply, Result, cache, client, collector, command, component, context, endpoint, gateway, handler, http,
-    middleware, modal, model, oauth2, plugin,
+    Error, Reply, Result, cache, client, cluster, collector, command, component, context, endpoint, gateway, handler,
+    http, middleware, modal, model, oauth2, plugin,
 };
 pub use kido_core::{client::Client, context::Context};
 pub use kido_macros::{Choice, Command, Component, Modal};

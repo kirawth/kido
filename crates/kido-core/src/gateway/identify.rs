@@ -1,10 +1,11 @@
 use std::sync::Mutex as SyncMutex;
-use std::sync::PoisonError;
+use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
 use tokio::sync::Mutex;
-use tokio::time::{Instant, sleep_until};
+use tokio::time::{Instant, sleep, sleep_until};
 
+use crate::cluster::{AnyHub, Window};
 use crate::model::SessionStartLimit;
 
 /// Time between two identifies with the same key, with some room for the network.
@@ -16,6 +17,8 @@ const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 ///
 /// Going over the daily limit makes Discord reset the bot token, so shards wait instead.
 pub(super) struct IdentifyQueue {
+    /// Where the processes of a cluster count together.
+    hub: Option<Arc<dyn AnyHub>>,
     /// When each `shard % max_concurrency` key may identify next.
     keys: Vec<Mutex<Instant>>,
     daily: SyncMutex<Daily>,
@@ -28,9 +31,10 @@ struct Daily {
 }
 
 impl IdentifyQueue {
-    pub fn new(limit: &SessionStartLimit) -> Self {
+    pub fn new(limit: &SessionStartLimit, hub: Option<Arc<dyn AnyHub>>) -> Self {
         let now = Instant::now();
         Self {
+            hub,
             keys: (0..limit.max_concurrency.max(1)).map(|_| Mutex::new(now)).collect(),
             daily: SyncMutex::new(Daily {
                 total: limit.total.max(1),
@@ -49,7 +53,34 @@ impl IdentifyQueue {
             sleep_until(resets_at).await;
         }
         sleep_until(*next).await;
+        if let Some(hub) = &self.hub {
+            self.wait_for_others(&**hub, shard).await;
+        }
         *next = Instant::now() + SPACING;
+    }
+
+    /// Without the hub nobody knows how many sessions the others start, so this waits until it is back.
+    async fn wait_for_others(&self, hub: &dyn AnyHub, shard: u32) {
+        loop {
+            let (starts, resets_in) = {
+                let daily = self.daily.lock().unwrap_or_else(PoisonError::into_inner);
+                // This process has already taken its own.
+                (daily.remaining + 1, daily.resets_at.saturating_duration_since(Instant::now()))
+            };
+            let key = shard as usize % self.keys.len();
+            let windows = vec![
+                Window::new(format!("identify:{key}"), 1, SPACING),
+                Window::new("identify:day", starts, resets_in),
+            ];
+            match hub.take(windows).await {
+                Ok(Duration::ZERO) => return,
+                Ok(wait) => sleep(wait).await,
+                Err(error) => {
+                    tracing::warn!(shard, %error, "cannot start a session now");
+                    sleep(Duration::from_secs(1)).await;
+                }
+            }
+        }
     }
 
     /// Uses one session start. Returns when to try again if there is none left.
@@ -76,7 +107,7 @@ mod tests {
         let mut limit = SessionStartLimit::default();
         (limit.max_concurrency, limit.total, limit.remaining, limit.reset_after) =
             (max_concurrency, 1000, remaining, 60_000);
-        IdentifyQueue::new(&limit)
+        IdentifyQueue::new(&limit, None)
     }
 
     #[tokio::test(start_paused = true)]

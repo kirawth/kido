@@ -6,11 +6,13 @@
 
 mod gateway;
 mod rest;
+mod sessions;
 
 use std::time::Duration;
 
 pub use gateway::{Connection, Gateway};
 pub use rest::{Received, Reply};
+pub use sessions::{Record, Sessions};
 
 use ring::signature::{Ed25519KeyPair, KeyPair};
 use serde_json::json;

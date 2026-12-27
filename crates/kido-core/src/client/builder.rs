@@ -6,10 +6,12 @@ use tokio::sync::{Semaphore, mpsc, watch};
 use tokio::task::JoinSet;
 
 use super::dispatch::{self, Dispatch, ErrorHook, EventHandler, GlobalMiddleware};
+use super::peers::{Question, Questions};
 use super::routes::Routes;
 use super::webhook::Intake;
 use super::{Client, ClientError, ErrorContext, Extensions, Hook, MiddlewareObserver, Running, Shared, register};
 use crate::cache::{Caches, Caching};
+use crate::cluster::{Cluster, Peers, Seal};
 use crate::collector::Collectors;
 use crate::command::Complete;
 use crate::component::Component;
@@ -47,6 +49,8 @@ pub struct ClientBuilder<S> {
     intents: Intents,
     presence: Option<UpdatePresence>,
     gateway: bool,
+    cluster: Option<Cluster>,
+    questions: Questions<S>,
     shards: Option<u32>,
     max_handlers: usize,
     dev_guild: Option<GuildId>,
@@ -89,6 +93,7 @@ impl ClientBuilder<()> {
         builder.intents = self.intents;
         builder.presence = self.presence;
         builder.gateway = self.gateway;
+        builder.cluster = self.cluster;
         builder.shards = self.shards;
         builder.max_handlers = self.max_handlers;
         builder.dev_guild = self.dev_guild;
@@ -114,6 +119,8 @@ impl<S: State> ClientBuilder<S> {
             intents: Intents::empty(),
             presence: None,
             gateway: true,
+            cluster: None,
+            questions: Questions::new(),
             shards: None,
             max_handlers: MAX_HANDLERS,
             dev_guild: None,
@@ -248,6 +255,29 @@ impl<S: State> ClientBuilder<S> {
     /// Sets the status and activity to start with.
     pub fn presence(mut self, presence: UpdatePresence) -> Self {
         self.presence = Some(presence);
+        self
+    }
+
+    /// Runs the bot together with other processes. See [`cluster`](crate::cluster).
+    pub fn cluster(mut self, cluster: Cluster) -> Self {
+        self.cluster = Some(cluster);
+        self
+    }
+
+    /// Answers questions about a topic that a process of the cluster asks with
+    /// [`Peers::ask`](crate::cluster::Peers::ask).
+    ///
+    /// Only processes with the same bot token can ask.
+    pub fn on_ask<F, Fut>(mut self, topic: impl Into<String>, handler: F) -> Self
+    where
+        F: Fn(Client<S>, serde_json::Value) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<serde_json::Value>> + Send + 'static,
+    {
+        let topic = topic.into();
+        let handler: Question<S> = Arc::new(move |client, data| Box::pin(handler(client, data)));
+        if self.questions.insert(topic.clone(), handler).is_some() {
+            self.problems.push(format!("there are two handlers for questions about `{topic}`"));
+        }
         self
     }
 
@@ -425,6 +455,9 @@ impl<S: State> ClientBuilder<S> {
             let observers = self.request_observers;
             http = http.observer(move |info| observers.iter().for_each(|observe| observe(info)));
         }
+        if let Some(cluster) = &self.cluster {
+            http = http.hub(cluster.hub.clone());
+        }
         let http = http.build();
         let failed = |doing| move |source| ClientError::Http { doing, source };
         let application = http.get_my_application().await.map_err(failed("get the application"))?;
@@ -435,12 +468,26 @@ impl<S: State> ClientBuilder<S> {
         let collectors = Collectors::default();
         self.wanted.message_collectors = collectors.messages.count.clone();
         let wanted = Arc::new(self.wanted);
+        let token: Box<str> = self.token.trim().trim_start_matches("Bot ").into();
+        let cluster = self.cluster.map(|cluster| {
+            let seal = Seal::new(&token);
+            (cluster.clone(), Peers::new(cluster.hub, seal.clone()), seal)
+        });
+        let peers = cluster.as_ref().map(|(_, peers, _)| peers.clone());
+        let mut dispatchers = JoinSet::new();
         let Started { shards, mut events, tasks } = if self.gateway {
             let gateway = http.get_gateway_bot().await.map_err(failed("get the gateway address"))?;
-            let token = self.token.trim().trim_start_matches("Bot ").into();
-            let settings = Settings { token, intents: self.intents, presence: self.presence, shards: self.shards };
+            let (intents, presence) = (self.intents, self.presence);
+            let shards = match (&cluster, self.shards) {
+                (Some((cluster, ..)), None) => Some(super::peers::agree_on_shards(cluster, gateway.shards).await?),
+                (_, shards) => shards,
+            };
+            let settings = Settings { token, intents, presence, shards, cluster };
             gateway::start(&gateway, settings, wanted.clone(), &stopped)
         } else {
+            if let Some((cluster, peers, _)) = cluster {
+                dispatchers.spawn(super::peers::announce(cluster.lease, peers, stopped.clone()));
+            }
             Started { shards: Shards::none(), events: Vec::new(), tasks: JoinSet::new() }
         };
         // Requests over HTTP are one more source of events.
@@ -460,6 +507,7 @@ impl<S: State> ClientBuilder<S> {
             collectors,
             caches: self.caches,
             prefixes: self.prefixes,
+            peers,
             dev_guild: self.dev_guild,
             extensions: self.extensions,
             cooldowns: Cooldowns::default(),
@@ -475,7 +523,7 @@ impl<S: State> ClientBuilder<S> {
             on_error: self.on_error,
             slots: Arc::new(Semaphore::new(self.max_handlers)),
         });
-        let mut dispatchers = JoinSet::new();
+        dispatchers.spawn(super::peers::run(client.clone(), self.questions));
         for events in events {
             dispatchers.spawn(dispatch::run(client.clone(), dispatch.clone(), events));
         }

@@ -34,8 +34,10 @@ kido-redis = { workspace = true, optional = true }
 serde_json.workspace = true
 
 [dev-dependencies]
+fastrand.workspace = true
 http-body-util.workspace = true
 hyper.workspace = true
+kido-core = { workspace = true, features = ["conformance"] }
 kido-test = { path = "../kido-test" }
 serde.workspace = true
 serde_json.workspace = true

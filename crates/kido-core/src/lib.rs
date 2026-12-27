@@ -4,12 +4,14 @@
 //! - [`client`] puts a bot together and runs it.
 //! - [`command`], [`component`] and [`modal`] define what users can do, [`context`] answers them.
 //! - [`middleware`], [`collector`], [`cache`] and [`plugin`] build on these.
+//! - [`cluster`] spreads a bot over several processes.
 //! - [`oauth2`] logs users in, [`endpoint`] receives requests from Discord.
 //! - [`http`] and [`gateway`] talk to Discord, [`model`] has its types. None of the three knows about
 //!   the framework above.
 
 pub mod cache;
 pub mod client;
+pub mod cluster;
 pub mod collector;
 pub mod command;
 pub mod component;

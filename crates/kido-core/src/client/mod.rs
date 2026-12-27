@@ -2,6 +2,7 @@
 
 mod builder;
 mod dispatch;
+mod peers;
 mod prefix;
 mod register;
 pub(crate) mod routes;
@@ -24,6 +25,7 @@ pub use routes::run_subcommand;
 pub(crate) use routes::{parse_component, parse_modal};
 
 use crate::cache::Caches;
+use crate::cluster::{HubError, Peers};
 use crate::collector::Collectors;
 use crate::context::BaseContext;
 use crate::endpoint::{Endpoint, PublicKey};
@@ -55,6 +57,7 @@ pub(crate) struct Shared<S> {
     pub collectors: Collectors<S>,
     pub caches: Caches,
     pub prefixes: Vec<String>,
+    peers: Option<Peers>,
     dev_guild: Option<GuildId>,
     extensions: Extensions,
     cooldowns: Cooldowns,
@@ -100,6 +103,11 @@ impl<S> Client<S> {
     /// The gateway connections.
     pub fn shards(&self) -> &Shards {
         &self.0.shards
+    }
+
+    /// The other processes of the bot, if it runs as a [`cluster`](crate::cluster).
+    pub fn peers(&self) -> Option<&Peers> {
+        self.0.peers.as_ref()
     }
 
     /// The bot's state.
@@ -193,6 +201,9 @@ pub enum ClientError {
     /// A shard stopped for good.
     #[error(transparent)]
     Gateway(#[from] GatewayError),
+    /// The hub of the cluster cannot be reached.
+    #[error("could not join the cluster: {0}")]
+    Cluster(#[source] HubError),
     /// A start hook failed.
     #[error("a start hook failed: {0}")]
     Hook(#[source] Error),

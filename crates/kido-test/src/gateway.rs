@@ -48,6 +48,10 @@ impl Gateway {
         tokio::time::timeout(PATIENCE, connections.recv()).await.expect("no client connected").unwrap()
     }
 
+    pub(crate) async fn next_connection(&self) -> Option<Connection> {
+        self.connections.lock().await.recv().await
+    }
+
     /// Accepts a connection and brings it to the point where events can be sent.
     pub async fn accept_ready(&self) -> Connection {
         let mut connection = self.accept().await;

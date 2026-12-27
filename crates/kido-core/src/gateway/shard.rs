@@ -1,8 +1,8 @@
 use std::collections::VecDeque;
 use std::future::pending;
 use std::pin::{Pin, pin};
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
@@ -17,7 +17,7 @@ use tokio_tungstenite::{Connector, MaybeTlsStream, WebSocketStream, connect_asyn
 use super::envelope::Envelope;
 use super::identify::IdentifyQueue;
 use super::inflate::Inflater;
-use super::session::{Machine, Phase, Step};
+use super::session::{Machine, Phase, Session, Step};
 use super::{GatewayCommand, GatewayError, Incoming, RawEvent, ShardStatus, Stats, Wanted};
 use crate::model::event::EventKind;
 
@@ -33,6 +33,8 @@ const HEALTHY: Duration = Duration::from_secs(60);
 /// The same for a session that can be resumed, which costs none of the day's session starts.
 const HEALTHY_SESSION: Duration = Duration::from_secs(10);
 const MAX_BACKOFF: Duration = Duration::from_secs(60);
+/// Longest time to wait for room for the last event.
+const HAND_OVER: Duration = Duration::from_secs(5);
 
 /// Tells Discord to keep the session, unlike 1000 and 1001.
 const KEEP_SESSION: u16 = 4000;
@@ -62,6 +64,9 @@ pub(super) struct Runner {
     pub events: mpsc::Sender<Incoming>,
     pub commands: mpsc::Receiver<GatewayCommand>,
     pub stop: watch::Receiver<bool>,
+    /// In a cluster: where to note how far the session has come. Such a session is kept for others when the
+    /// shard stops.
+    pub progress: Option<Arc<Mutex<Option<Session>>>>,
 }
 
 /// Why a connection ended.
@@ -74,7 +79,7 @@ enum End {
 }
 
 impl Runner {
-    pub async fn run(mut self, delay: Duration) -> Result<(), GatewayError> {
+    pub async fn run(&mut self, delay: Duration) -> Result<(), GatewayError> {
         let result = self.connections(delay).await;
         self.set_status(ShardStatus::Stopped);
         if let Err(error) = &result {
@@ -103,7 +108,8 @@ impl Runner {
                     let end = self.drive(&mut socket).await?;
                     match end {
                         End::Stop => {
-                            close(&mut socket, NORMAL).await;
+                            let code = if self.progress.is_some() { KEEP_SESSION } else { NORMAL };
+                            close(&mut socket, code).await;
                             return Ok(());
                         }
                         End::Leave(code) => close(&mut socket, code).await,
@@ -113,6 +119,7 @@ impl Runner {
                 Err(error) => tracing::warn!(shard = self.id, %error, "could not connect"),
             }
             self.machine.failed();
+            self.note_progress();
             let resume = self.machine.resume_url().is_some();
             failures = if was_healthy(started.elapsed(), resume) { 0 } else { failures + 1 };
             delay = backoff(failures);
@@ -148,7 +155,16 @@ impl Runner {
         loop {
             tokio::select! {
                 biased;
-                () = stopped(&mut stop) => return Ok(End::Stop),
+                () = stopped(&mut stop) => {
+                    // Whoever continues the session gets only what comes after this event.
+                    if let Some(event) = waiting
+                        && self.progress.is_some()
+                        && timeout(HAND_OVER, events.send(event)).await.is_ok()
+                    {
+                        self.note_progress();
+                    }
+                    return Ok(End::Stop);
+                }
                 () = heartbeat.timer.as_mut() => {
                     let Some(interval) = heartbeat.interval else {
                         tracing::warn!(shard = self.id, "Discord did not say hello");
@@ -174,6 +190,7 @@ impl Runner {
                 permit = events.reserve(), if waiting.is_some() => {
                     let (Ok(permit), Some(event)) = (permit, waiting.take()) else { return Ok(End::Stop) };
                     permit.send(event);
+                    self.note_progress();
                 }
                 Some(command) = budget.next(&mut self.commands), if self.machine.phase == Phase::Connected => {
                     if !self.write(socket, command.to_json()).await {
@@ -273,7 +290,20 @@ impl Runner {
             }
             *waiting = self.pass_on(name, payload.data);
         }
+        if waiting.is_none() {
+            self.note_progress();
+        }
         step
+    }
+
+    /// Tells the cluster which events are with the handlers. The others can still be repeated.
+    fn note_progress(&self) {
+        let Some(progress) = &self.progress else { return };
+        let mut progress = super::lock(progress);
+        match (&mut *progress, self.machine.session()) {
+            (Some(noted), Some(now)) if noted.id == now.id => noted.sequence = now.sequence,
+            (noted, now) => *noted = now.cloned(),
+        }
     }
 
     /// Decodes an event if anything wants it. Returns it if the queue is full.
@@ -352,7 +382,7 @@ impl Budget {
 }
 
 /// Resolves when the bot should stop, or when nobody can tell it to anymore.
-async fn stopped(stop: &mut watch::Receiver<bool>) {
+pub(super) async fn stopped(stop: &mut watch::Receiver<bool>) {
     let _ = stop.wait_for(|&stop| stop).await;
 }
 

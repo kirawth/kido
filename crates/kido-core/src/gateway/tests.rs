@@ -24,7 +24,7 @@ impl Bot {
         let info = Http::builder("t").base_url(discord.rest.url()).build().get_gateway_bot().await.unwrap();
         let (stop, stopped) = watch::channel(false);
         let intents = Intents::GUILDS | Intents::GUILD_MESSAGES;
-        let settings = Settings { token: "t".into(), intents, presence: None, shards: None };
+        let settings = Settings { token: "t".into(), intents, presence: None, shards: None, cluster: None };
         let Started { shards, events, tasks } = start(&info, settings, wanted.into(), &stopped);
         Self { shards, events, tasks, stop }
     }

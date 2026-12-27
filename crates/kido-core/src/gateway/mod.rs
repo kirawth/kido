@@ -12,6 +12,7 @@ mod command;
 mod envelope;
 mod identify;
 mod inflate;
+mod keeper;
 mod session;
 mod shard;
 #[cfg(test)]
@@ -19,8 +20,8 @@ mod tests;
 
 use std::any::Any;
 use std::fmt;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use tokio::sync::{mpsc, watch};
@@ -28,10 +29,13 @@ use tokio::task::JoinSet;
 
 pub use command::{GatewayCommand, RequestMembers, UpdateVoiceState};
 
+use crate::cluster::{About, Cluster, Peers, Seal};
 use crate::model::event::{Event, EventKind, MessageCreate};
 use crate::model::presence::UpdatePresence;
-use crate::model::{GatewayBotInfo, GuildId, Intents, parse};
+use crate::model::{GatewayBotInfo, GuildId, Intents, Timestamp, parse};
 use identify::IdentifyQueue;
+use keeper::{Keeper, Slot};
+use serde::{Deserialize, Serialize};
 use session::{Identity, Machine};
 
 /// Events that may wait for handlers, per shard.
@@ -147,7 +151,7 @@ pub(crate) struct Incoming {
 }
 
 /// What a shard is doing.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[repr(u8)]
 #[non_exhaustive]
 pub enum ShardStatus {
@@ -161,10 +165,12 @@ pub enum ShardStatus {
     Connected = 3,
     /// Not running anymore.
     Stopped = 4,
+    /// Run by another process of the [`cluster`](crate::cluster), or by none yet.
+    Elsewhere = 5,
 }
 
 /// A look at one shard.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct ShardInfo {
     /// Number of the shard, starting at 0.
@@ -197,7 +203,11 @@ struct Handle {
 
 /// The bot's shards. Clones refer to the same ones.
 #[derive(Clone)]
-pub struct Shards(Arc<[Handle]>);
+pub struct Shards {
+    handles: Arc<[Handle]>,
+    /// Set in a cluster.
+    peers: Option<Peers>,
+}
 
 impl fmt::Debug for Shards {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -211,6 +221,7 @@ pub(crate) struct Settings {
     pub presence: Option<UpdatePresence>,
     /// How many shards to start. `None` for the number Discord recommends.
     pub shards: Option<u32>,
+    pub cluster: Option<(Cluster, Peers, Seal)>,
 }
 
 /// Shards that were started, with the events of each one.
@@ -228,10 +239,11 @@ pub(crate) fn start(
     stop: &watch::Receiver<bool>,
 ) -> Started {
     let total = settings.shards.unwrap_or(info.shards).max(1);
-    let queue = Arc::new(IdentifyQueue::new(&info.session_start_limit));
+    let hub = settings.cluster.as_ref().map(|(cluster, ..)| cluster.hub.clone());
+    let queue = Arc::new(IdentifyQueue::new(&info.session_start_limit, hub));
     let url: Arc<str> = info.url.trim_end_matches('/').into();
     let tls = shard::tls();
-    let (mut handles, mut events, mut tasks) = (Vec::new(), Vec::new(), JoinSet::new());
+    let (mut handles, mut events, mut runners) = (Vec::new(), Vec::new(), Vec::new());
     for shard in 0..total {
         let (command_sender, commands) = mpsc::channel(COMMAND_QUEUE);
         let (event_sender, event_receiver) = mpsc::channel(EVENT_QUEUE);
@@ -245,7 +257,7 @@ pub(crate) fn start(
             total,
             presence: settings.presence.clone(),
         };
-        let runner = shard::Runner {
+        runners.push(shard::Runner {
             id: shard,
             machine: Machine::new(identity),
             url: url.clone(),
@@ -256,37 +268,92 @@ pub(crate) fn start(
             events: event_sender,
             commands,
             stop: stop.clone(),
-        };
-        let group = shard / info.session_start_limit.max_concurrency.max(1);
-        tasks.spawn(runner.run(START_SPACING * group));
+            progress: None,
+        });
     }
-    Started { shards: Shards(handles.into()), events, tasks }
+    let peers = settings.cluster.as_ref().map(|(_, peers, _)| peers.clone());
+    let shards = Shards { handles: handles.into(), peers };
+    let mut tasks = JoinSet::new();
+    match settings.cluster {
+        None => {
+            for mut runner in runners {
+                let group = runner.id / info.session_start_limit.max_concurrency.max(1);
+                tasks.spawn(async move { runner.run(START_SPACING * group).await });
+            }
+        }
+        Some((cluster, peers, seal)) => {
+            let slot = |mut runner: shard::Runner| {
+                let (stop, stopped) = watch::channel(false);
+                let progress = Arc::new(Mutex::new(None));
+                (runner.stop, runner.progress) = (stopped, Some(progress.clone()));
+                Slot { runner: Some(runner), stop, progress, lost: false }
+            };
+            (0..total as usize).for_each(|shard| shards.set_status(shard, ShardStatus::Elsewhere));
+            let keeper = Keeper {
+                hub: cluster.hub,
+                peers,
+                seal,
+                shards: shards.clone(),
+                slots: runners.into_iter().map(slot).collect(),
+                intents: settings.intents,
+                lease: cluster.lease,
+                about: about(total, cluster.most),
+                alone: false,
+                short: false,
+            };
+            tasks.spawn(keeper.run(stop.clone()));
+        }
+    }
+    Started { shards, events, tasks }
+}
+
+/// What a process says about itself when it starts.
+pub(crate) fn about(total_shards: u32, max_shards: u32) -> About {
+    About {
+        id: String::new(),
+        shards: Vec::new(),
+        started_at: Timestamp::now(),
+        version: env!("CARGO_PKG_VERSION").to_owned(),
+        total_shards,
+        max_shards,
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    // Nothing panics while holding these locks.
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Shards {
     /// For bots without a gateway connection.
     pub(crate) fn none() -> Self {
-        Self(Arc::new([]))
+        Self { handles: Arc::new([]), peers: None }
+    }
+
+    fn set_status(&self, shard: usize, status: ShardStatus) {
+        if let Some(handle) = self.handles.get(shard) {
+            handle.stats.status.store(status as u8, Ordering::Relaxed);
+        }
     }
 
     /// Number of shards.
     pub fn len(&self) -> u32 {
-        self.0.len() as u32
+        self.handles.len() as u32
     }
 
     /// Whether the bot runs without a gateway connection.
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.handles.is_empty()
     }
 
     /// A look at every shard.
     pub fn iter(&self) -> impl Iterator<Item = ShardInfo> + '_ {
-        (0..).zip(self.0.iter()).map(|(id, handle)| handle.info(id))
+        (0..).zip(self.handles.iter()).map(|(id, handle)| handle.info(id))
     }
 
     /// A look at one shard.
     pub fn get(&self, id: u32) -> Option<ShardInfo> {
-        self.0.get(id as usize).map(|handle| handle.info(id))
+        self.handles.get(id as usize).map(|handle| handle.info(id))
     }
 
     /// The shard that receives a guild's events.
@@ -296,8 +363,24 @@ impl Shards {
 
     /// Sends a command through one shard. Commands wait while the shard is connecting or has used up
     /// the 120 payloads per minute that Discord allows.
+    ///
+    /// In a cluster, a command for a shard of another process is passed on to it. Nothing tells whether it
+    /// arrived.
     pub async fn send(&self, shard: u32, command: GatewayCommand) -> Result<(), GatewayError> {
-        let handle = self.0.get(shard as usize).ok_or(GatewayError::NotRunning)?;
+        if let Some(peers) = &self.peers
+            && self.get(shard).is_some_and(|shard| shard.status == ShardStatus::Elsewhere)
+        {
+            return peers.command(shard, command).await.map_err(|_| GatewayError::NotRunning);
+        }
+        self.send_here(shard, command).await
+    }
+
+    /// Sends a command if this process runs the shard.
+    pub(crate) async fn send_here(&self, shard: u32, command: GatewayCommand) -> Result<(), GatewayError> {
+        if self.get(shard).is_none_or(|shard| matches!(shard.status, ShardStatus::Elsewhere | ShardStatus::Stopped)) {
+            return Err(GatewayError::NotRunning);
+        }
+        let handle = self.handles.get(shard as usize).ok_or(GatewayError::NotRunning)?;
         handle.commands.send(command).await.map_err(|_| GatewayError::NotRunning)
     }
 
@@ -338,6 +421,7 @@ impl Handle {
             2 => ShardStatus::Resuming,
             3 => ShardStatus::Connected,
             4 => ShardStatus::Stopped,
+            5 => ShardStatus::Elsewhere,
             _ => ShardStatus::Waiting,
         };
         let latency = stats.latency_micros.load(Ordering::Relaxed);

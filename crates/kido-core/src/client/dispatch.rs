@@ -80,7 +80,7 @@ pub(super) async fn run<S: State>(client: Client<S>, dispatch: Arc<Dispatch<S>>,
 }
 
 /// Turns a panic in a handler into an error, so the user still gets an answer.
-async fn catch_panic(handler: impl Future<Output = Result>) -> Result {
+pub(super) async fn catch_panic<T>(handler: impl Future<Output = Result<T>>) -> Result<T> {
     AssertUnwindSafe(handler).catch_unwind().await.unwrap_or_else(|panic| {
         let text = panic.downcast_ref::<&str>().copied().or_else(|| panic.downcast_ref::<String>().map(String::as_str));
         Err(format!("the handler panicked: {}", text.unwrap_or("no message")).into())
