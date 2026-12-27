@@ -58,6 +58,7 @@ cargo add tokio --features macros,rt-multi-thread
 - **Interactions and webhook events over HTTP**, with checked signatures, for any server built on tower
 - **Logging in with Discord** through OAuth2, and a client that acts for a user
 - **Several processes** that share shards, sessions and rate limits, so that an update or a crash loses no event
+- **Voice**: playing sound with a queue, and listening, with the end-to-end encryption that Discord requires
 - **A settings file**, if you want one
 - **Rate limits and reconnects** that are taken care of
 - **Plugins**, such as [`gyo`](crates/gyo), a developer console inside Discord for the bot's owners
@@ -70,10 +71,10 @@ cargo add tokio --features macros,rt-multi-thread
 | A command is | a struct | a function | up to you | up to you |
 | Buttons and forms | routed to a type | up to you, with a derive for forms | up to you | up to you |
 | Cache | chosen types and fields | Serenity's | chosen kinds | chosen kinds and types |
-| Voice | no, [planned](https://kido.h4sib.pro/docs/roadmap) | with Songbird | with Songbird | with Songbird |
+| Voice | [built in](https://kido.h4sib.pro/docs/guides/voice), new | with Songbird | with Songbird | with Songbird |
 | In use | new | for years | for years | for years |
 
-Take Serenity or Poise if you need voice, or want the largest community and the most answers online. Take Twilight if you want to put together your own framework. Take Kido if you want one design for commands, buttons, forms, checks and the cache.
+Take Serenity or Poise if you want the largest community, the most answers online, and voice that has been in use for years. Take Twilight if you want to put together your own framework. Take Kido if you want one design for commands, buttons, forms, checks and the cache.
 
 [The benchmarks](benches) compare all four, with their code and method.
 
@@ -87,7 +88,7 @@ Take Serenity or Poise if you need voice, or want the largest community and the 
 | [`kido-redis`](crates/kido-redis) | The cache in Redis and several processes, through the feature `redis` of `kido` |
 | [`gyo`](crates/gyo) | The developer console |
 
-Kido needs Rust 1.89 or newer and runs on Tokio.
+Kido needs Rust 1.89 or newer, or 1.94 for voice, and runs on Tokio.
 
 ## Help and contributing
 

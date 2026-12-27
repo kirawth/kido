@@ -2,6 +2,16 @@
 
 All crates in this repository share one version. The format follows [Keep a Changelog](https://keepachangelog.com), and versions follow [semantic versioning](https://semver.org).
 
+## 3.0.0
+
+Voice. Nothing has to be changed when you update from 2.0.
+
+New:
+
+- The feature `voice`: joining voice channels, with the end-to-end encryption (DAVE) that Discord requires
+- A player with a queue, seeking, volume and events. It reads Opus and WAV files, and everything else through FFmpeg
+- Listening, with a stream for each person
+
 ## 2.0.0
 
 Several processes, HTTP and OAuth2. The [guide](https://kido.h4sib.pro/docs/migrating/version-2) shows what to change.

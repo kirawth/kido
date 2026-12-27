@@ -23,6 +23,7 @@ http.create_message(ChannelId::new(123456789012345678), "The build is done.").aw
 | `cluster` | Several processes that run one bot |
 | `endpoint` | Interactions and webhook events over HTTP |
 | `oauth2` | Logging in with Discord |
+| `voice` | Voice channels, with the feature `voice` |
 | `config` | Settings in a file, with the feature `config` |
 | `client`, `command`, `component`, `modal`, `middleware`, … | The framework |
 

@@ -1,0 +1,83 @@
+---
+title: Voice
+description: Join voice channels, play sound and listen.
+---
+
+Voice is a feature of its own, because it brings encryption and an audio codec with it. It needs Rust 1.94 or newer:
+
+```sh
+cargo add kido --features voice
+```
+
+<include cwd meta='title="src/main.rs"'>samples/src/voice.rs#bot</include>
+
+`voice()` on the builder switches it on and adds the intent for voice states. The bot needs the permissions **Connect** and **Speak** in the channel.
+
+`join` returns a `Call` once the bot is connected. You do not have to keep it: `client.voice().call(guild)` finds it again, and it ends when you call `leave` or the bot stops. If the bot is already in a channel of the guild, `join` moves it, and what is playing goes on there.
+
+## What it can play
+
+| Source | Needs |
+|---|---|
+| `Source::file("a.opus")`, `Source::file("a.ogg")` with Opus inside | nothing |
+| `Source::file("a.wav")` with 48 kHz | nothing |
+| `Source::file("a.mp3")` and all other sound and video files | FFmpeg |
+| `Source::url("https://…")`, a file or a radio station | FFmpeg |
+| `Source::reader(reader)`, anything that implements `AsyncRead` | FFmpeg, except for the first two formats |
+| `Source::pcm(reader)`, plain samples that your bot makes | nothing |
+
+[FFmpeg](https://ffmpeg.org/download.html) is a program that you install on the machine, so that `ffmpeg` works in a terminal. Kido starts it when it is needed.
+
+Files with Opus are the best choice, because Discord uses Opus too. They go out as they are, with no loss and hardly any work. This turns a file into one:
+
+```sh
+ffmpeg -i song.mp3 -c:a libopus -b:a 96k song.opus
+```
+
+Kido does not download from YouTube or other sites, and will not.
+
+<Callout type="warn">
+Do not pass an address from a user to `Source::url` without a check. It could lead into the network that your bot runs in. For the same reason, do not build the path of a file from what a user typed. Let them choose from a list.
+</Callout>
+
+## The player
+
+Every call has a queue. `play` adds to it and returns a `Track`:
+
+<include cwd>samples/src/voice.rs#player</include>
+
+The next track is read ahead of time, so there is no gap between two of them. `call.tracks()` lists what plays and what waits.
+
+If the connection is lost, the music waits and goes on where it was. When nobody else is in the channel, it plays on for nobody.
+
+`call.stats()` counts frames that were sent, late or missing. Every call sends from a thread of its own, so a busy bot does not make it stutter.
+
+## Events
+
+<include cwd>samples/src/voice.rs#events</include>
+
+## Listening
+
+<include cwd>samples/src/voice.rs#listen</include>
+
+Each person has a stream of their own. Nothing comes while they are silent, and `at` tells how long the pause was. Packets that arrive in the wrong order are sorted, and short gaps are filled.
+
+Until you call `listen`, the bot is deafened. Everybody can see that in the channel, and Discord does not send it any sound. When you drop the listener, it is deafened again.
+
+<Callout type="warn">
+Ask everybody for their consent before you record them, and tell those who join later. Discord's Developer Policy demands it, and in many countries the law does too.
+</Callout>
+
+## Encryption
+
+Discord requires that calls are encrypted from end to end, with a protocol called [DAVE](https://daveprotocol.com). Kido takes care of it, and there is nothing to set up. The keys change whenever somebody joins or leaves.
+
+`call.verification_code()` returns the same 30 digits that Discord shows in the details of a call. If they match, nobody in between can listen.
+
+## Stage channels
+
+A bot joins a stage as part of the audience. To let it speak, a moderator invites it, or the bot does it itself with `update_self_voice_state` if it has the permission **Mute Members**.
+
+## Several processes
+
+In a [cluster](/docs/guides/scaling), only the process that runs the shard of a guild can join its channels. In the others, `join` returns `VoiceError::WrongProcess`. A call ends when its process does.

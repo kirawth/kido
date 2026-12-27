@@ -45,8 +45,9 @@ cargo add tokio --features macros,rt-multi-thread
 | `config` | no | Settings in a TOML file, in `kido::config` |
 | `redis` | no | A cache in Redis and several processes, in `kido::redis` |
 | `redis-tls` | no | The same with encrypted connections |
+| `voice` | no | Voice channels, in `kido::voice` |
 
-Kido needs Rust 1.89 or newer and runs on Tokio. It cannot join voice channels yet.
+Kido needs Rust 1.89 or newer, or 1.94 for voice, and runs on Tokio.
 
 Inspired by [Seyfert](https://seyfert.dev). Kido is an independent project, not affiliated with Seyfert or Discord. Built by [h4sib.pro](https://h4sib.pro).
 

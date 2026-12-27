@@ -1,1 +1,1 @@
-{ "title": "Guides", "defaultOpen": true, "pages": ["commands", "options", "subcommands", "components", "modals", "state", "middleware", "errors", "events", "cache", "redis", "config", "raw-api", "http", "oauth2", "activities", "scaling", "plugins", "testing"] }
+{ "title": "Guides", "defaultOpen": true, "pages": ["commands", "options", "subcommands", "components", "modals", "state", "middleware", "errors", "events", "cache", "redis", "voice", "config", "raw-api", "http", "oauth2", "activities", "scaling", "plugins", "testing"] }

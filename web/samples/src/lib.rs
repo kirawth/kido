@@ -24,6 +24,7 @@ mod state;
 #[cfg(test)]
 mod testing;
 mod tour;
+mod voice;
 
 /// Tests the example of the README of the repository.
 #[cfg(doctest)]

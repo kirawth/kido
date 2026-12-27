@@ -40,10 +40,10 @@ There are no intents to list and no commands to register, because Kido takes bot
 | `event_handler` in `FrameworkOptions` | One [function per event](/docs/guides/events) |
 | `#[derive(poise::Modal)]` | `#[derive(Modal)]` |
 | `ComponentInteractionCollector` | A [component](/docs/guides/components), or `collect_components` |
+| `songbird::get(ctx)`, `manager.join(…)` | `ctx.client().voice().join(…)`, see [voice](/docs/guides/voice) |
 
 ## What Kido does not have
 
-- **Voice.** Stay with Poise and Songbird if your bot plays audio.
 - **Commands from edited messages.** A prefix command runs once.
 - **A built-in help command.** Discord shows slash commands and their descriptions itself. `client.routes()` lists everything if you want to write one.
 - **Cooldowns for a server or a channel.** `Cooldown` counts for each user. Others are a middleware of your own.

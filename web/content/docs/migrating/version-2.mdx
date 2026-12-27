@@ -1,6 +1,6 @@
 ---
 title: From Kido 1
-description: What to change when you update to 2.0.
+description: What to change when you update from 1.0 to 2.0.
 ---
 
 Most bots only need a new version number:
@@ -30,7 +30,7 @@ Ok(())
 
 ### Tokens in Discord's objects
 
-`Webhook::token` and `VoiceServerUpdate::token` are a `Secret` and no longer a `String`. It prints as `[redacted]`, so it does not end up in a log by accident. `expose` returns the text:
+`Webhook::token` and `VoiceServerUpdate::token` are a `Secret` and no longer a `String`. It prints as `Secret(..)`, so it does not end up in a log by accident. `expose` returns the text:
 
 ```rust
 // 1.0
