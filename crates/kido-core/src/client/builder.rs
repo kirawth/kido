@@ -481,7 +481,12 @@ impl<S: State> ClientBuilder<S> {
             let gateway = http.get_gateway_bot().await.map_err(failed("get the gateway address"))?;
             let (intents, presence) = (self.intents, self.presence);
             let shards = match (&cluster, self.shards) {
-                (Some((cluster, ..)), None) => Some(super::peers::agree_on_shards(cluster, gateway.shards).await?),
+                (Some((cluster, ..)), None) => {
+                    let agreed = super::peers::agree_on_shards(&*cluster.hub, gateway.shards).await;
+                    let agreed = agreed.map_err(ClientError::Cluster)?;
+                    dispatchers.spawn(super::peers::keep_agreement(cluster.hub.clone(), agreed, stopped.clone()));
+                    Some(agreed)
+                }
                 (_, shards) => shards,
             };
             let settings = Settings { token, intents, presence, shards, cluster };

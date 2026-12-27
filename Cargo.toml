@@ -4,7 +4,7 @@ members = ["crates/*", "examples", "web/samples"]
 exclude = ["benches", "web"]
 
 [workspace.package]
-version = "1.0.0"
+version = "2.0.0"
 edition = "2024"
 rust-version = "1.89"
 license = "MIT OR Apache-2.0"
@@ -13,10 +13,10 @@ homepage = "https://kido.h4sib.pro"
 authors = ["Hasibur Rahman (https://h4sib.pro)"]
 
 [workspace.dependencies]
-kido = { path = "crates/kido", version = "1.0.0", default-features = false }
-kido-core = { path = "crates/kido-core", version = "1.0.0", default-features = false }
-kido-macros = { path = "crates/kido-macros", version = "1.0.0" }
-kido-redis = { path = "crates/kido-redis", version = "1.0.0" }
+kido = { path = "crates/kido", version = "2.0.0", default-features = false }
+kido-core = { path = "crates/kido-core", version = "2.0.0", default-features = false }
+kido-macros = { path = "crates/kido-macros", version = "2.0.0" }
+kido-redis = { path = "crates/kido-redis", version = "2.0.0" }
 
 bitflags = "2.9"
 bytes = "1.10"

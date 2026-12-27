@@ -9,23 +9,38 @@ use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
 use tokio::time::interval;
 
+use super::Client;
 use super::dispatch::catch_panic;
-use super::{Client, ClientError};
-use crate::cluster::{Cluster, HubError, Listener, Peers, Task};
+use crate::cluster::{AnyHub, HubError, Listener, Peers, Task};
 use crate::handler::State;
 use crate::{BoxFuture, Result, gateway};
 
 pub(super) type Question<S> = Arc<dyn Fn(Client<S>, Value) -> BoxFuture<'static, Result<Value>> + Send + Sync>;
 pub(super) type Questions<S> = HashMap<String, Question<S>>;
 
-/// How long an agreement on the number of shards lasts after the last process started.
+/// How long an agreement on the number of shards lasts after the last process stopped.
 const AGREEMENT: Duration = Duration::from_secs(24 * 60 * 60);
+/// How often running processes extend it. A process that starts must not get another number than they have.
+const RENEWAL: Duration = Duration::from_secs(60 * 60);
 
 /// Discord's recommendation changes as the bot grows, but processes that run together need the same number.
-pub(super) async fn agree_on_shards(cluster: &Cluster, recommended: u32) -> Result<u32, ClientError> {
-    let agreed = cluster.hub.agree("shards".into(), recommended.to_string(), AGREEMENT).await;
-    let agreed = agreed.and_then(|agreed| agreed.parse().map_err(|_| HubError(format!("`{agreed}` is no number"))));
-    agreed.map_err(ClientError::Cluster)
+pub(super) async fn agree_on_shards(hub: &dyn AnyHub, recommended: u32) -> Result<u32, HubError> {
+    let agreed = hub.agree("shards".into(), recommended.to_string(), AGREEMENT).await;
+    agreed.and_then(|agreed| agreed.parse().map_err(|_| HubError(format!("`{agreed}` is no number"))))
+}
+
+/// Extends the agreement that this process took part in.
+pub(super) async fn keep_agreement(hub: Arc<dyn AnyHub>, shards: u32, mut stop: watch::Receiver<bool>) {
+    let mut renewal = interval(RENEWAL);
+    loop {
+        tokio::select! {
+            () = async { drop(stop.wait_for(|&stop| stop).await) } => return,
+            _ = renewal.tick() => {}
+        }
+        if let Err(error) = agree_on_shards(&*hub, shards).await {
+            tracing::warn!(%error, "could not extend the agreement on the number of shards");
+        }
+    }
 }
 
 /// Keeps a process without shards on the list.

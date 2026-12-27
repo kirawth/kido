@@ -574,7 +574,11 @@ async fn databases_can_be_asked() {
 async fn the_built_in_modes_tell_about_the_bot() {
     let mut console = console(Gyo::builder().slash_command()).await;
     let summary = console.say("!gyo").await;
-    assert!(text(&summary).contains("**Gyo** `1.0.0`") && text(&summary).contains("1 shard"), "{summary}");
+    assert!(
+        text(&summary).contains(concat!("**Gyo** `", env!("CARGO_PKG_VERSION"), "`"))
+            && text(&summary).contains("1 shard"),
+        "{summary}"
+    );
     assert!(text(&console.say("!gyo shards").await).contains("connected"));
     let help = console.say("!gyo help").await;
     for mode in ["shards", "events, tail", "rest", "cache", "cat", "curl", "middlewares, mw"] {
