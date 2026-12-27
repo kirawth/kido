@@ -262,6 +262,16 @@ impl<S> BaseContext<S> {
         Ok(())
     }
 
+    async fn launch(&self) -> Result<LaunchedActivity> {
+        let interaction = self.interaction().ok_or(ResponseError::Prefix("an Activity"))?;
+        let claim = self.0.responder.claim(&[Phase::Open]).await.map_err(|_| ResponseError::Late("an Activity"))?;
+        let launch = InteractionResponse::LaunchActivity;
+        let request = self.http().create_interaction_response_with_result(interaction.id, &interaction.token, launch);
+        let answer = request.await?;
+        claim.answered(Phase::Replied);
+        Ok(answer.resource.and_then(|resource| resource.activity_instance).unwrap_or_default())
+    }
+
     /// Changes the message a component or modal belongs to.
     async fn update_message(&self, message: EditMessage) -> Result {
         let interaction = self.interaction().ok_or(ResponseError::Prefix("an update"))?;
@@ -313,8 +323,10 @@ impl<S, M: Middleware<S>> Context<S, M, kind::Command> {
     }
 
     /// Launches the app's Activity. It has to be the first response.
-    pub async fn launch_activity(&self) -> Result {
-        self.respond_first(InteractionResponse::LaunchActivity, "an Activity").await
+    ///
+    /// The returned ID is the one for [`Http::get_activity_instance`], which tells who takes part.
+    pub async fn launch_activity(&self) -> Result<LaunchedActivity> {
+        self.launch().await
     }
 }
 
@@ -325,8 +337,10 @@ impl<S, M: Middleware<S>> Context<S, M, kind::Component> {
     }
 
     /// Launches the app's Activity. It has to be the first response.
-    pub async fn launch_activity(&self) -> Result {
-        self.respond_first(InteractionResponse::LaunchActivity, "an Activity").await
+    ///
+    /// The returned ID is the one for [`Http::get_activity_instance`], which tells who takes part.
+    pub async fn launch_activity(&self) -> Result<LaunchedActivity> {
+        self.launch().await
     }
 
     /// Changes the message the component sits on.
@@ -356,6 +370,13 @@ impl<S, M: Middleware<S>> Context<S, M, kind::Component> {
 }
 
 impl<S, M: Middleware<S>> Context<S, M, kind::Modal> {
+    /// Launches the app's Activity. It has to be the first response.
+    ///
+    /// The returned ID is the one for [`Http::get_activity_instance`], which tells who takes part.
+    pub async fn launch_activity(&self) -> Result<LaunchedActivity> {
+        self.launch().await
+    }
+
     /// Changes the message with the component that opened the form. Fails if a command opened it.
     pub async fn update(&self, message: impl Into<EditMessage>) -> Result {
         self.update_message(message.into()).await

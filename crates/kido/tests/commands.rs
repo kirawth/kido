@@ -246,7 +246,9 @@ struct Launch;
 
 impl<S: State> Run<S> for Launch {
     async fn run(self, ctx: Context<S>) -> kido::Result {
-        ctx.launch_activity().await
+        let launched = ctx.launch_activity().await?;
+        ctx.reply(launched.id).await?;
+        Ok(())
     }
 }
 
@@ -269,8 +271,12 @@ async fn context_menus_and_the_entry_point_work() {
     let response = bot.response(&id).await;
     assert_eq!((&response["data"]["content"], &response["data"]["flags"]), (&json!("bad words"), &json!(64)));
 
+    let launched = json!({ "resource": { "type": 12, "activity_instance": { "id": "i-1-gc-60" } } });
+    bot.discord.rest.once("POST", "/interactions/1002/token1002/callback", kido_test::Reply::json(launched));
     let id = bot.interaction(2, json!({ "id": "2", "name": "launch", "type": 4 }), member(MIA)).await;
     assert_eq!(bot.response(&id).await, json!({ "type": 12 }));
+    let follow_up = bot.discord.rest.take("POST", &format!("/token{id}")).await;
+    assert_eq!(follow_up.json()["content"], "i-1-gc-60");
     bot.stop().await;
 }
 
