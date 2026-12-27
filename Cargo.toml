@@ -30,6 +30,7 @@ hyper-util = { version = "0.1.11", features = ["client-legacy", "http1", "http2"
 percent-encoding = "2.3"
 proc-macro2 = "1.0"
 quote = "1.0"
+ring = "0.17"
 rustls = { version = "0.23.25", default-features = false, features = ["ring", "std", "tls12"] }
 webpki-roots = "1.0"
 serde = { version = "1.0.219", features = ["derive"] }

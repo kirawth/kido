@@ -4,6 +4,7 @@
 //! - [`client`] puts a bot together and runs it.
 //! - [`command`], [`component`] and [`modal`] define what users can do, [`context`] answers them.
 //! - [`middleware`], [`collector`], [`cache`] and [`plugin`] build on these.
+//! - [`oauth2`] logs users in.
 //! - [`http`] and [`gateway`] talk to Discord, [`model`] has its types. None of the three knows about
 //!   the framework above.
 
@@ -21,6 +22,7 @@ pub mod http;
 pub mod middleware;
 pub mod modal;
 pub mod model;
+pub mod oauth2;
 pub mod plugin;
 mod reply;
 

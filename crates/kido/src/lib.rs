@@ -34,6 +34,7 @@
 //!   [`model::event`].
 //! - [`cache`] keeps what Discord sends, only as much as you choose.
 //! - [`collector`] waits for clicks, forms and messages inside a handler.
+//! - [`oauth2`] lets users log in with Discord.
 //! - [`http`] has a method for every REST operation, and
 //!   [`Client::api`] reaches routes that this version does not know.
 //!
@@ -58,7 +59,7 @@
 #[doc(inline)]
 pub use kido_core::{
     Error, Reply, Result, cache, client, collector, command, component, context, gateway, handler, http, middleware,
-    modal, model, plugin,
+    modal, model, oauth2, plugin,
 };
 pub use kido_core::{client::Client, context::Context};
 pub use kido_macros::{Choice, Command, Component, Modal};

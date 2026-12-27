@@ -721,6 +721,7 @@ dependencies = [
  "hyper-util",
  "kido-test",
  "percent-encoding",
+ "ring",
  "rustls",
  "serde",
  "serde_json",
