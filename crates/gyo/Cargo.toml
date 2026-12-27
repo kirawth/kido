@@ -22,7 +22,7 @@ default = ["eval"]
 eval = ["dep:rhai"]
 ## The `sh` and `git` modes. They run commands on the machine of the bot, so whoever gets into an
 ## owner's Discord account gets into the machine.
-shell = ["dep:rustix", "tokio/io-util", "tokio/process"]
+shell = ["dep:rustix", "dep:win32job", "tokio/io-util", "tokio/process"]
 
 [dependencies]
 bytes.workspace = true
@@ -44,6 +44,9 @@ webpki-roots.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1.1", features = ["process"], optional = true }
+
+[target.'cfg(windows)'.dependencies]
+win32job = { version = "2.1", optional = true }
 
 [dev-dependencies]
 kido = { workspace = true, features = ["zlib"] }

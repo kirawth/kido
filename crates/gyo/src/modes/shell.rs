@@ -10,7 +10,7 @@ use kido::Result;
 use kido::handler::State;
 use regex_lite::Regex;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-use tokio::process::Command;
+use tokio::process::{Child, Command};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::time::{Instant, sleep};
 
@@ -75,7 +75,7 @@ pub(crate) fn modes<S: State>(settings: Settings, folder: Arc<Path>) -> Vec<Mode
 
 async fn run<S: State>(ctx: &ModeContext<S>, settings: &Settings, folder: &Path, text: &str) -> Result<Output> {
     let mut child = command(&settings.program, text).current_dir(folder).spawn()?;
-    let mut tree = Tree(child.id());
+    let mut tree = Tree::of(&child)?;
     let (mut stdin, mut stdout, mut stderr) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
     let (mut out, mut err) = (vec![0; CHUNK], vec![0; CHUNK]);
     let printed = Arc::new(Mutex::new(Stream::default()));
@@ -98,7 +98,7 @@ async fn run<S: State>(ctx: &ModeContext<S>, settings: &Settings, folder: &Path,
             }
             status = child.wait(), if exit.is_none() => {
                 exit = Some(status?);
-                tree.0 = None;
+                tree.release();
                 limit.as_mut().reset(Instant::now() + LAST_OUTPUT);
             }
             () = &mut show, if live.is_none() && exit.is_none() => {
@@ -153,35 +153,64 @@ async fn run<S: State>(ctx: &ModeContext<S>, settings: &Settings, folder: &Path,
     })
 }
 
-/// A process and everything it started. They end when this is dropped, unless the process ended before.
-struct Tree(Option<u32>);
+/// A process and everything it started. They end when this is dropped, unless it was released before.
+#[cfg(unix)]
+struct Tree(Option<rustix::process::Pid>);
 
+#[cfg(unix)]
 impl Tree {
-    #[cfg(unix)]
-    fn end(&self, now: bool) {
-        use rustix::process::{Pid, Signal, kill_process_group};
-        let group = self.0.and_then(|id| Pid::from_raw(i32::try_from(id).ok()?));
-        if let Some(group) = group {
+    /// The process has to lead a process group.
+    fn of(child: &Child) -> Result<Self> {
+        Ok(Self(child.id().and_then(|id| rustix::process::Pid::from_raw(i32::try_from(id).ok()?))))
+    }
+
+    fn end(&mut self, now: bool) {
+        use rustix::process::{Signal, kill_process_group};
+        if let Some(group) = self.0 {
             // It fails if all of them have ended by themselves.
             let _ = kill_process_group(group, if now { Signal::KILL } else { Signal::TERM });
         }
     }
 
-    /// Windows has no way to ask a program without a window to end.
-    #[cfg(not(unix))]
-    fn end(&self, _now: bool) {
-        let Some(id) = self.0 else { return };
-        let mut command = std::process::Command::new("taskkill");
-        command.args(["/PID", &id.to_string(), "/T", "/F"]).stdout(Stdio::null()).stderr(Stdio::null());
-        if let Err(error) = command.spawn() {
-            tracing::warn!(%error, "could not end a command");
-        }
+    fn release(&mut self) {
+        self.0 = None;
     }
 }
 
+#[cfg(unix)]
 impl Drop for Tree {
     fn drop(&mut self) {
         self.end(true);
+    }
+}
+
+/// A process and everything it started. Windows ends them when the job is dropped.
+#[cfg(windows)]
+struct Tree(Option<win32job::Job>);
+
+#[cfg(windows)]
+impl Tree {
+    fn of(child: &Child) -> Result<Self> {
+        let job = win32job::Job::create_with_limit_info(win32job::ExtendedLimitInfo::new().limit_kill_on_job_close())?;
+        if let Some(process) = child.raw_handle() {
+            job.assign_process(process as isize)?;
+        }
+        Ok(Self(Some(job)))
+    }
+
+    /// Windows has no way to ask a program without a window to end.
+    fn end(&mut self, _now: bool) {
+        self.0 = None;
+    }
+
+    /// Lets the processes that are left go on.
+    fn release(&mut self) {
+        if let Some(job) = &self.0
+            && let Err(error) = job.set_extended_limit_info(&win32job::ExtendedLimitInfo::new())
+        {
+            tracing::warn!(%error, "programs that a command left behind end with it");
+        }
+        self.0 = None;
     }
 }
 
