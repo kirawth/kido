@@ -123,23 +123,27 @@ impl Voice {
             call.join(channel).await?;
             return Ok(call);
         }
-        let call = {
+        let (call, is_new) = {
             let mut calls = lock(&self.0.calls);
             match calls.get(&guild).filter(|call| !call.has_ended()) {
                 // Somebody else was faster since the look above.
-                Some(call) => call.clone(),
+                Some(call) => (call.clone(), false),
                 None => {
                     let call = Call::new(guild, channel);
                     let mut drivers = lock(&self.0.drivers);
                     while drivers.try_join_next().is_some() {}
                     drivers.spawn(Driver::new(call.clone(), shards.clone(), *user).run());
                     calls.insert(guild, call.clone());
-                    call
+                    (call, true)
                 }
             }
         };
-        call.join(channel).await?;
-        Ok(call)
+        let joined = call.join(channel).await;
+        if joined.is_err() && is_new {
+            // It must not succeed after all, when nobody expects it anymore.
+            call.0.wants.send_modify(|wants| wants.leave = true);
+        }
+        joined.map(|()| call)
     }
 
     /// The call in a guild, if the bot is in one.

@@ -220,6 +220,8 @@ impl Driver {
 
     /// Leaves on the main gateway, because Discord only starts a new session for somebody who joins.
     async fn rejoin(&mut self) -> Result<(), gateway::GatewayError> {
+        // Discord may have refused the last wish, so this is where the bot was.
+        self.channel = self.signals.borrow().channel.unwrap_or(self.channel);
         self.shards.update_voice_state(UpdateVoiceState::leave(self.shared.guild)).await?;
         let _ = timeout(GRACE, self.signals.wait_for(|signals| signals.channel.is_none())).await;
         Ok(())

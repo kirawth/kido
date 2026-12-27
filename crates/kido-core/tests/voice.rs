@@ -153,6 +153,22 @@ async fn joins_again_when_the_session_is_gone() {
 }
 
 #[tokio::test]
+async fn goes_back_to_where_it_was_after_a_refused_move() {
+    let mut setup = setup().await;
+    let (call, connection) = setup.join().await;
+    let moving = tokio::spawn(async move { call.join(OTHER).await });
+    assert_eq!(setup.gateway.expect(4).await["d"]["channel_id"], "7");
+    // Discord says nothing, and later the connection breaks.
+    connection.close(4006).await;
+    assert_eq!(setup.gateway.expect(4).await["d"]["channel_id"], Value::Null);
+    place(&mut setup.gateway, None).await;
+    assert_eq!(let_in(&mut setup.gateway, &setup.voice).await["channel_id"], "6");
+    let _second = setup.voice.accept_ready().await;
+    assert!(!moving.is_finished());
+    moving.abort();
+}
+
+#[tokio::test]
 async fn ends_when_somebody_disconnects_the_bot() {
     let mut setup = setup().await;
     let (call, connection) = setup.join().await;
