@@ -7,6 +7,7 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use kodecs_opus::{Application, Decoder as OpusDecoder, Encoder};
+use thread_priority::ThreadPriority;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
@@ -418,6 +419,10 @@ impl Sender {
     }
 
     fn run(mut self) {
+        // It works for less than a millisecond at a time. Not every system allows this, and it works without.
+        if let Err(error) = thread_priority::set_current_thread_priority(ThreadPriority::Max) {
+            tracing::debug!("the thread that sends sound has no higher priority: {error}");
+        }
         let player = self.call.player.clone();
         let mut events = Vec::new();
         loop {

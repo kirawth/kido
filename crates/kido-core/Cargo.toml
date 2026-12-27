@@ -32,6 +32,7 @@ voice = [
     "dep:openmls",
     "dep:openmls_basic_credential",
     "dep:openmls_rust_crypto",
+    "dep:thread-priority",
     "tokio/fs",
     "tokio/io-util",
     "tokio/process",
@@ -62,6 +63,7 @@ rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+thread-priority = { version = "3.1", optional = true }
 tokio.workspace = true
 tokio-tungstenite.workspace = true
 toml = { workspace = true, optional = true }
