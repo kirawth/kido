@@ -28,6 +28,9 @@ config = ["dep:toml"]
 voice = [
     "dep:aes-gcm",
     "dep:chacha20poly1305",
+    "dep:openmls",
+    "dep:openmls_basic_credential",
+    "dep:openmls_rust_crypto",
 ]
 ## Tests for your own cache backends and cluster hubs, in `cache::conformance` and `cluster::conformance`.
 conformance = []
@@ -45,6 +48,9 @@ http-body-util.workspace = true
 hyper.workspace = true
 hyper-rustls.workspace = true
 hyper-util.workspace = true
+openmls = { version = "0.10", optional = true }
+openmls_basic_credential = { version = "0.7", optional = true }
+openmls_rust_crypto = { version = "0.7", optional = true }
 percent-encoding.workspace = true
 ring.workspace = true
 rustls.workspace = true
