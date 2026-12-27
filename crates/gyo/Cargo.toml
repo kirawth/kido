@@ -53,6 +53,7 @@ win32job = { version = "2.1", optional = true }
 
 [dev-dependencies]
 kido = { workspace = true, features = ["zlib"] }
+kido-core = { workspace = true, features = ["conformance"] }
 kido-test = { path = "../kido-test" }
 tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }
 

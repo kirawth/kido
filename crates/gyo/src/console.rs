@@ -16,7 +16,7 @@ use crate::audit::{AuditEntry, Outcome};
 use crate::mode::{Cancel, Editor, ModeContext, Modes, Output, describe};
 use crate::redact::Redactor;
 use crate::session::{Place, Session, Sessions, Shown};
-use crate::{lock, parse, view};
+use crate::{lock, parse, remote, view};
 
 /// Shortest time between two edits of a live message. Discord allows about five edits in five seconds.
 const EDIT_INTERVAL: Duration = Duration::from_millis(1200);
@@ -50,6 +50,8 @@ pub(crate) struct Console<S> {
     /// What a message can start with. Known once the bot has started.
     pub triggers: OnceLock<Vec<String>>,
     pub sweeper: OnceLock<Sweeper>,
+    /// What runs here for other processes of the bot, by ID.
+    pub remote_runs: Mutex<HashMap<String, Cancel>>,
 }
 
 #[derive(Default)]
@@ -177,7 +179,7 @@ impl<S: Send + Sync + 'static> Console<S> {
         let mut input = parse::input(&text, |word| Some(self.modes.get(word)?.name.clone()));
         let name = match &input.mode {
             Some(name) => name.clone(),
-            None if text.trim().is_empty() => view::SUMMARY.to_owned(),
+            None if input.body.is_empty() => view::SUMMARY.to_owned(),
             // Without `eval`, the help says that there is no such mode.
             None => if self.modes.get("eval").is_some() { "eval" } else { "help" }.to_owned(),
         };
@@ -210,7 +212,10 @@ impl<S: Send + Sync + 'static> Console<S> {
         let started = Instant::now();
         let run = async {
             let result = async {
-                let result = (mode.run)(context).await;
+                let result = match remote::Target::of(&context.flags) {
+                    Some(target) => remote::ask(context, &mode.name, target).await,
+                    None => (mode.run)(context).await,
+                };
                 editor.finished.cancel();
                 result
             };

@@ -1,11 +1,12 @@
 //! The summary, `shards` and `help`.
 
 use std::sync::OnceLock;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use kido::Result;
 use kido::gateway::ShardInfo;
 use kido::handler::State;
+use kido::model::Timestamp;
 
 use crate::mode::{Mode, ModeContext, Output};
 use crate::text::{bytes, counted, duration, table};
@@ -23,7 +24,12 @@ pub(crate) fn modes<S: State>() -> Vec<Mode<S>> {
     vec![
         Mode::new(SUMMARY, "Show how the bot is doing", summary),
         Mode::new("shards", "Show the connections to Discord", |ctx| async move {
-            let shards: Vec<_> = ctx.client().shards().iter().collect();
+            // In a cluster, only the process that runs a shard knows how it is doing.
+            let mut shards: Vec<_> = match ctx.client().peers() {
+                Some(peers) => peers.list().await?.into_iter().flat_map(|process| process.shards).collect(),
+                None => ctx.client().shards().iter().collect(),
+            };
+            shards.sort_by_key(|shard| shard.id);
             let status = counted(shards.len(), "shard");
             let rows = shards.iter().map(|shard| {
                 let counts = [shard.identifies, shard.resumes, shard.missed_heartbeats].map(|count| count.to_string());
@@ -40,6 +46,7 @@ pub(crate) fn modes<S: State>() -> Vec<Mode<S>> {
             let head = ["shard", "status", "ping", "sessions", "resumes", "missed heartbeats"];
             Ok(Output::code(table(head, rows.collect())).status(status))
         }),
+        Mode::new("processes", "Show the processes the bot runs in", processes).alias("ps"),
         Mode::new("help", "List the modes, or explain one", help).alias("h").usage("help [mode]").once(),
     ]
 }
@@ -72,6 +79,20 @@ async fn summary<S: State>(ctx: ModeContext<S>) -> Result<Output> {
     Ok(Output::markdown(lines.join("\n")))
 }
 
+async fn processes<S: State>(ctx: ModeContext<S>) -> Result<Output> {
+    let Some(peers) = ctx.client().peers() else { return Ok(Output::code("The bot runs in this process alone.")) };
+    let processes = peers.list().await?;
+    let status = counted(processes.len(), "process").replace("processs", "processes");
+    let rows = processes.iter().map(|process| {
+        let here = if process.id == peers.id() { " (this one)" } else { "" };
+        let shards: Vec<_> = process.shards.iter().map(|shard| shard.id.to_string()).collect();
+        let shards = if shards.is_empty() { "-".to_owned() } else { shards.join(" ") };
+        let runs = Timestamp::now().as_millis().abs_diff(process.started_at.as_millis());
+        [format!("{}{here}", process.id), duration(Duration::from_millis(runs)), process.version.clone(), shards]
+    });
+    Ok(Output::code(table(["process", "runs for", "kido", "shards"], rows.collect())).status(status))
+}
+
 async fn help<S: State>(ctx: ModeContext<S>) -> Result<Output> {
     let modes = &ctx.console.modes;
     // Without the eval mode, everything unknown ends up here.
@@ -82,7 +103,8 @@ async fn help<S: State>(ctx: ModeContext<S>) -> Result<Output> {
             [names.join(", "), mode.description.clone()]
         });
         let flags = "Flags go before the code: --yes skips the question before risky input, --depth=3 shows \
-                     more of a value.\n`help <mode>` explains one.";
+                     more of a value. If the bot runs in several processes, --all runs the input in each of \
+                     them, and --on=<process> in one.\n`help <mode>` explains one.";
         return Ok(Output::code(format!("{}\n\n{flags}", table(["mode", "what it does"], rows.collect()))));
     }
     let Some(mode) = modes.get(&name) else {

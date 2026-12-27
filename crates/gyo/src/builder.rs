@@ -16,6 +16,7 @@ use crate::mode::{Mode, Modes, RedisAdapter, SqlAdapter};
 use crate::modes;
 use crate::parse;
 use crate::redact::{self, Redactor};
+use crate::remote;
 use crate::session::Sessions;
 #[cfg(feature = "config")]
 use crate::settings::SlashCommand;
@@ -352,6 +353,7 @@ impl<S: State> Plugin<S> for Gyo<S> {
             audit: settings.audit,
             triggers: OnceLock::new(),
             sweeper: OnceLock::new(),
+            remote_runs: Mutex::default(),
         });
 
         bot = match settings.slash {
@@ -359,8 +361,8 @@ impl<S: State> Plugin<S> for Gyo<S> {
             Some(None) => bot.command::<Open>().modal::<CodeForm>(),
             Some(Some(guild)) => bot.guild_command::<Open>(guild).modal::<CodeForm>(),
         };
-        let (starting, messages, edits, deletions) =
-            (console.clone(), console.clone(), console.clone(), console.clone());
+        let (starting, messages, edits, deletions, asked) =
+            (console.clone(), console.clone(), console.clone(), console.clone(), console.clone());
         let (requests, middleware) = (watch.clone(), watch.clone());
         bot.extension(console)
             .component::<Control>()
@@ -387,6 +389,10 @@ impl<S: State> Plugin<S> for Gyo<S> {
                     console.on_delete(client, message).await;
                     Ok(())
                 }
+            })
+            .on_ask(remote::TOPIC, move |client, question| {
+                let console = asked.clone();
+                async move { remote::answer(console, client, question).await }
             })
             .observe_events(move |event| watch.event(event))
             .observe_requests(move |request| requests.request(request))

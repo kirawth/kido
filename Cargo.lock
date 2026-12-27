@@ -398,6 +398,7 @@ dependencies = [
  "hyper-rustls",
  "hyper-util",
  "kido",
+ "kido-core",
  "kido-test",
  "memory-stats",
  "regex-lite",

@@ -214,11 +214,13 @@ pub(crate) struct Listener {
     peers: Peers,
     /// Numbers of recent messages by process, so that none counts twice.
     seen: HashMap<(String, u64), Instant>,
+    /// Nobody can tell whether a message from before this was handled already.
+    since: i64,
 }
 
 impl Listener {
     pub fn new(peers: Peers) -> Self {
-        Self { peers, seen: HashMap::new() }
+        Self { peers, seen: HashMap::new(), since: Timestamp::now().as_millis() }
     }
 
     /// Hands tasks to the bot until it is dropped.
@@ -247,6 +249,9 @@ impl Listener {
         let age = Timestamp::now().as_millis().abs_diff(letter.at);
         if age > MAX_AGE.as_millis() as u64 {
             tracing::warn!("skipped an old message of another process, or the clocks differ by more than 30 seconds");
+            return None;
+        }
+        if letter.at < self.since {
             return None;
         }
         let now = Instant::now();

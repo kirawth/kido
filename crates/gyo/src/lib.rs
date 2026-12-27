@@ -10,6 +10,7 @@ mod mode;
 mod modes;
 mod parse;
 mod redact;
+mod remote;
 mod session;
 #[cfg(feature = "config")]
 mod settings;

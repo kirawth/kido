@@ -27,7 +27,8 @@ A prefix other than a mention needs the message content intent, which has to be 
 | `rest` | Shows the newest requests to Discord | `!g rest --errors live` |
 | `events` | Shows events while they arrive | `!g events MESSAGE_CREATE` |
 | `middlewares` | Shows how often middleware ran and what it decided | `!g mw` |
-| `shards`, `cache`, `cmd` | Connections, cached data, and commands | `!g cmd sync` |
+| `shards`, `processes` | Connections to Discord, and the processes of a [cluster](https://docs.rs/kido/latest/kido/cluster) | `!g shards` |
+| `cache`, `cmd` | Cached data and commands | `!g cmd sync` |
 | `cat`, `ls` | Shows files and folders | `!g cat src/main.rs:1-40` |
 | `curl` | Fetches a URL | `!g curl https://example.com` |
 | `sql`, `redis` | Asks your database through an adapter you write | `!g sql select 1` |
@@ -55,7 +56,13 @@ Functions in Rhai see only their parameters, so pass `rest` to one that needs it
 
 A script runs on a thread of its own for up to 30 seconds, with limits on operations, nesting and the size of values. A function that you add and that never returns cannot be stopped.
 
-Consoles for JavaScript bots can also run code in the bot's own language, reload its files, show the source of a command and run code in other processes. Rust is compiled and a Kido bot is one process, so gyo has none of these.
+Consoles for JavaScript bots can also run code in the bot's own language, reload its files and show the source of a command. Rust is compiled, so gyo has none of these.
+
+## Several processes
+
+If the bot runs as a [cluster](https://docs.rs/kido/latest/kido/cluster), `--all` runs any input in every process and `--on=<process>` in one, such as `!g cache --all`. `!g processes` lists them. Each process checks the owner again, hides its own secrets and writes to its own audit hook.
+
+Such a run may take up to 55 seconds and shows its output at the end. The input and the output pass through the hub, for example Redis. They are signed with the bot's token but not encrypted.
 
 ## Your own modes
 
@@ -90,6 +97,7 @@ Whoever controls an owner's Discord account controls the console. Use two-factor
 |---|---|---|
 | `eval` | yes | Scripts |
 | `shell` | no | `sh` and `git` |
+| `config` | no | `Gyo::builder().config(..)`, for settings in a file |
 
 The name comes from *Hunter × Hunter*, where gyo is focusing aura in the eyes to see what is hidden. This is a fan reference with no affiliation.
 
