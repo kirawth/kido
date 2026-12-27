@@ -1,14 +1,11 @@
 """Naming and typing decisions for spec/generate.py."""
 
-# Operations that ship in 2.0. Kept in step with api-coverage.toml by a test.
-LATER = {
-    "create_or_join_lobby", "create_lobby", "get_lobby", "delete_lobby", "edit_lobby", "edit_lobby_channel_link",
-    "leave_lobby", "create_linked_lobby_guild_invite_for_self", "bulk_update_lobby_members", "add_lobby_member",
-    "delete_lobby_member", "create_linked_lobby_guild_invite_for_user", "get_lobby_messages", "create_lobby_message",
-    "update_lobby_message_external_moderation_metadata", "get_my_oauth2_authorization", "get_public_keys",
-    "get_openid_connect_userinfo", "update_user_message_external_moderation_metadata",
-    "partner_sdk_unmerge_provisional_account", "bot_partner_sdk_unmerge_provisional_account", "partner_sdk_token",
-    "bot_partner_sdk_token", "get_current_user_application_entitlements", "get_application_user_role_connection",
+# Operations that take the token of a user. The methods go to `UserHttp` instead of `Http`.
+# The spec also allows a bot token for some of them. The docs do not, and a bot has no use for them.
+USER_ONLY = {
+    "create_or_join_lobby", "edit_lobby_channel_link", "leave_lobby", "create_linked_lobby_guild_invite_for_self",
+    "get_lobby_messages", "create_lobby_message", "get_my_oauth2_authorization", "get_openid_connect_userinfo",
+    "get_current_user_application_entitlements", "get_application_user_role_connection",
     "update_application_user_role_connection", "delete_application_user_role_connection", "list_my_connections",
     "get_my_guild_member",
 }
@@ -43,6 +40,24 @@ METHOD_NAMES = {
     "bulk_remove_invite_target_users": "bulk_delete_invite_target_users",
     "remove_invite_target_user": "delete_invite_target_user",
     "get_bot_gateway": "get_gateway_bot",
+    "edit_lobby": "update_lobby",
+    "edit_lobby_channel_link": "update_lobby_channel_link",
+    "create_linked_lobby_guild_invite_for_self": "create_my_lobby_invite",
+    "create_linked_lobby_guild_invite_for_user": "create_lobby_invite",
+    "get_lobby_messages": "list_lobby_messages",
+    "update_lobby_message_external_moderation_metadata": "set_lobby_message_moderation_metadata",
+    "update_user_message_external_moderation_metadata": "set_user_message_moderation_metadata",
+    "get_my_oauth2_authorization": "get_my_authorization",
+    "get_public_keys": "get_oauth2_keys",
+    "get_openid_connect_userinfo": "get_openid_user",
+    "partner_sdk_token": "create_provisional_token",
+    "bot_partner_sdk_token": "create_provisional_token_as_bot",
+    "partner_sdk_unmerge_provisional_account": "unmerge_provisional_account",
+    "bot_partner_sdk_unmerge_provisional_account": "unmerge_provisional_account_as_bot",
+    "get_current_user_application_entitlements": "list_my_entitlements",
+    "get_application_user_role_connection": "get_my_role_connection",
+    "update_application_user_role_connection": "update_my_role_connection",
+    "delete_application_user_role_connection": "delete_my_role_connection",
 }
 
 DEPRECATED = {
@@ -55,7 +70,7 @@ DEPRECATED = {
 GROUPS = {
     "applications": "application", "channels": "channel", "guilds": "guild", "users": "user", "webhooks": "webhook",
     "invites": "invite", "gateway": "misc", "voice": "misc", "oauth2": "application", "skus": "application",
-    "soundboard-default-sounds": "misc", "stage-instances": "channel", "sticker-packs": "misc", "stickers": "misc",
+    "soundboard-default-sounds": "misc", "stage-instances": "channel", "sticker-packs": "misc", "stickers": "misc", "lobbies": "lobby", "partner-sdk": "lobby",
 }
 
 PATH_TYPES = {
@@ -63,6 +78,7 @@ PATH_TYPES = {
     "overwrite_id": "AnyId", "pack_id": "StickerPackId", "answer_id": "u32", "exception_id": "AnyId",
     "guild_scheduled_event_exception_id": "AnyId", "rule_id": "AutoModerationRuleId", "request_id": "JoinRequestId",
     "sound_id": "SoundId",
+    "user_id_1": "UserId", "user_id_2": "UserId",
 }
 
 ID_SUFFIXES = [
@@ -72,7 +88,7 @@ ID_SUFFIXES = [
     ("application_id", "ApplicationId"), ("guild_id", "GuildId"), ("channel_id", "ChannelId"), ("parent_id", "ChannelId"), ("thread_id", "ChannelId"),
     ("channel", "ChannelId"), ("message_id", "MessageId"), ("message", "MessageId"), ("webhook_id", "WebhookId"),
     ("role_id", "RoleId"), ("role", "RoleId"), ("mention_role", "RoleId"), ("emoji_id", "EmojiId"),
-    ("integration_id", "IntegrationId"), ("sku_id", "SkuId"), ("sound_id", "SoundId"), ("sticker_id", "StickerId"),
+    ("integration_id", "IntegrationId"), ("lobby_id", "LobbyId"), ("client_id", "ApplicationId"), ("sku_id", "SkuId"), ("sound_id", "SoundId"), ("sticker_id", "StickerId"),
     ("entitlement_id", "EntitlementId"), ("subscription_id", "SubscriptionId"), ("listing_id", "AnyId"),
     ("command_id", "CommandId"), ("team_id", "TeamId"), ("pack_id", "StickerPackId"), ("tag", "ForumTagId"),
     ("target_id", "AnyId"), ("entity_id", "AnyId"), ("asset_id", "AnyId"), ("project_id", "AnyId"), ("version", "AnyId"),
@@ -93,6 +109,8 @@ STRUCT_IDS = {
     "Subscription": "SubscriptionId", "ApplicationCommand": "CommandId", "CommandPermissions": "AnyId", "CommandPermission": "AnyId",
     "ChannelPosition": "ChannelId", "RolePosition": "RoleId", "SetApplicationCommands": "CommandId",
     "CommandUpsert": "CommandId",
+    "Lobby": "LobbyId", "LobbyMember": "UserId", "NewLobbyMember": "UserId", "LobbyMemberChange": "UserId",
+    "LobbyMessage": "MessageId", "ConnectedAccountGuild": "GuildId",
 }
 
 # Fields that mean the same thing everywhere.
@@ -182,6 +200,15 @@ FIELD_TYPES = {
     "CountGuildScheduledEventUsersQuery.guild_scheduled_event_exception_ids": "Vec<AnyId>",
     "MessageReaction.emoji": "PartialEmoji", "ConnectedAccount.id": "String", "VoiceRegion.id": "String",
     "ListGuildJoinRequestsQuery.before": "JoinRequestId", "ListGuildJoinRequestsQuery.after": "JoinRequestId",
+    "Webhook.token": "Secret", "CreateOrJoinLobby.secret": "Secret", "CreateProvisionalToken.client_secret": "Secret",
+    "CreateProvisionalToken.external_auth_token": "Secret", "UnmergeProvisionalAccount.client_secret": "Secret",
+    "UnmergeProvisionalAccount.external_auth_token": "Secret", "ProvisionalToken.access_token": "Secret",
+    "ProvisionalToken.id_token": "Secret", "ProvisionalToken.refresh_token": "Secret", "ProvisionalToken.expires_at_s": "i64",
+    "Lobby.linked_channel": "Option<Box<Channel>>", "Lobby.flags": "u32", "CreateOrJoinLobby.flags": "u32", "CreateLobby.flags": "u32",
+    "UpdateLobby.flags": "u32", "LobbyMember.flags": "LobbyMemberFlags", "NewLobbyMember.flags": "LobbyMemberFlags",
+    "LobbyMemberChange.flags": "LobbyMemberFlags", "AddLobbyMember.flags": "LobbyMemberFlags", "LobbyMessage.flags": "MessageFlags",
+    "CreateLobby.members": "Vec<NewLobbyMember>", "UpdateLobby.members": "Vec<NewLobbyMember>",
+    "OpenIdUser.sub": "UserId", "ConnectedAccountIntegration.id": "String", "ListMyEntitlementsQuery.sku_ids": "Vec<SkuId>",
 }
 for _query, _id in {
     "ListEntitlementsQuery": "EntitlementId", "ListMessagesQuery": "MessageId", "ListGuildAuditLogEntriesQuery": "AuditLogEntryId",
@@ -208,6 +235,9 @@ BODIES = {
     "update_application_command": "&ApplicationCommand", "update_guild_application_command": "&ApplicationCommand",
     "update_application_role_connections_metadata": "&[RoleConnectionMetadata]",
     "execute_github_compatible_webhook": "&serde_json::Value", "execute_slack_compatible_webhook": "&serde_json::Value",
+    "create_lobby_message": "CreateLobbyMessage",
+    "set_lobby_message_moderation_metadata": "&HashMap<String, String>",
+    "set_user_message_moderation_metadata": "&HashMap<String, String>",
 }
 BODY_NAMES = {
     "create_guild_scheduled_event": "CreateScheduledEvent", "update_guild_scheduled_event": "UpdateScheduledEvent",
@@ -216,7 +246,9 @@ BODY_NAMES = {
 }
 # Bodies that may carry files and are checked before sending.
 MESSAGE_BODIES = {"CreateMessage", "EditMessage", "ExecuteWebhook", "CreateThread"}
-ARRAY_BODIES = {"bulk_update_guild_channels": "ChannelPosition", "bulk_update_guild_roles": "RolePosition"}
+ARRAY_BODIES = {"bulk_update_guild_channels": "ChannelPosition", "bulk_update_guild_roles": "RolePosition", "bulk_update_lobby_members": "LobbyMemberChange"}
+# Objects inside other bodies that need a builder of their own: name -> schema and documentation.
+PART_BODIES = {"NewLobbyMember": ("LobbyMemberRequest", "A user to put into a lobby.")}
 
 RESPONSES = {
     "get_guild_widget_png": ("Bytes", "bytes"), "get_invite_target_users": ("Bytes", "bytes"),
@@ -327,6 +359,9 @@ ENUMS = {
     "EntitlementOwnerKind": _enum("application", "EntitlementOwnerTypes"),
     "FulfillmentStatus": _enum("application", "EntitlementTenantFulfillmentStatusResponse"),
     "SubscriptionStatus": _enum("application", "SubscriptionResponseStatusType"),
+    "ConnectedService": _enum("application", "ConnectedAccountProviders"),
+    "ConnectionVisibility": _enum("application", "ConnectedAccountVisibility"),
+    "ExternalAuthType": _enum("lobby", "ApplicationIdentityProviderAuthType"),
 }
 
 _WEBHOOKS = ["GuildIncomingWebhookResponse", "ApplicationIncomingWebhookResponse", "ChannelFollowerWebhookResponse"]
@@ -369,7 +404,7 @@ STRUCTS = {
             ("Type of the channel. Only set on gateway events.", "channel_type", "Option<ChannelType>")]),
         "MessageSnapshot": _s("MessageSnapshotResponse"),
         "MessageSnapshotContent": _s("MinimalContentMessageResponse"),
-        "LobbyMember": _s("MessageLobbyMemberResponse"),
+        "MessageLobbyMember": _s("MessageLobbyMemberResponse"),
         "Attachment": _s("MessageAttachmentResponse", "AttachmentResponse"),
         "ApplicationAttachment": _s("ActivitiesAttachmentResponse"),
         "MessageReaction": _s("MessageReactionResponse"),
@@ -521,6 +556,23 @@ STRUCTS = {
         "GatewayInfo": _s("GatewayResponse"),
         "GatewayBotInfo": _s("GatewayBotResponse"),
         "SessionStartLimit": _s("GatewayBotSessionStartLimitResponse"),
+        "Authorization": _s("OAuth2GetAuthorizationResponse", doc="What a user token may do. `user` needs the `identify` scope."),
+        "OAuth2Keys": _s("OAuth2GetKeys", doc="Public keys that Discord signs OpenID Connect tokens with."),
+        "OAuth2Key": _s("OAuth2Key"),
+        "OpenIdUser": _s("OAuth2GetOpenIDConnectUserInfoResponse", doc="A user as OpenID Connect describes them."),
+        "RoleConnection": _s("ApplicationUserRoleConnectionResponse", doc="What an application says about a user for linked roles."),
+        "ConnectedAccount": _s("ConnectedAccountResponse", doc="An account on another service that a user linked."),
+        "ConnectedAccountIntegration": _s("ConnectedAccountIntegrationResponse"),
+        "ConnectedAccountGuild": _s("ConnectedAccountGuildResponse"),
+    },
+    "lobby": {
+        "Lobby": _s("LobbyResponse", doc="A lobby of the Discord Social SDK."),
+        "LobbyMember": _s("LobbyMemberResponse"),
+        "LobbyMessage": _s("LobbyMessageResponse", doc="A message in a lobby.", extra=[
+            ("When it was sent. Only set on webhook events.", "timestamp", "Option<Timestamp>"),
+            ("When it was last edited. Only set on webhook events.", "edited_timestamp", "Option<Timestamp>")]),
+        "LobbyInvite": _s("LobbyGuildInviteResponse", doc="An invite to the channel that is linked to a lobby."),
+        "ProvisionalToken": _s("ProvisionalTokenResponse", doc="Tokens of a provisional account."),
     },
 }
 

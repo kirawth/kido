@@ -101,9 +101,9 @@ fn read<T: DeserializeOwned>(body: &[u8]) -> Result<T, serde_json::Error> {
 }
 
 /// A request whose answer type is not chosen yet.
-pub(super) struct Builder {
-    pub http: Http,
-    pub parts: Result<Parts, HttpError>,
+pub(crate) struct Builder {
+    pub(super) http: Http,
+    pub(super) parts: Result<Parts, HttpError>,
 }
 
 impl Builder {
@@ -127,7 +127,16 @@ impl Builder {
         self.change(|content| content.message(body))
     }
 
-    pub fn form(self, form: Form) -> Self {
+    /// An `application/x-www-form-urlencoded` body.
+    pub fn urlencoded(self, body: &impl Serialize) -> Self {
+        self.change(|content| {
+            content.body = encode(body)?.into();
+            content.content_type = Some(HeaderValue::from_static("application/x-www-form-urlencoded"));
+            Ok(())
+        })
+    }
+
+    pub(super) fn form(self, form: Form) -> Self {
         self.change(|content| {
             content.form(form);
             Ok(())
@@ -221,21 +230,33 @@ impl Content {
         self.body = form.finish();
     }
 
-    /// Writes an object as `key=value` pairs. Lists repeat their key.
     pub fn query(&mut self, query: &impl Serialize) -> Result<(), HttpError> {
-        let Value::Object(entries) = serde_json::to_value(query).map_err(HttpError::Serialize)? else { return Ok(()) };
-        for (key, value) in entries {
-            let values = if let Value::Array(values) = value { values } else { vec![value] };
-            for value in values {
-                let text = value.as_str().map_or_else(|| value.to_string(), str::to_owned);
-                self.query.push(if self.query.is_empty() { '?' } else { '&' });
-                self.query.extend(utf8_percent_encode(&key, ESCAPED));
-                self.query.push('=');
-                self.query.extend(utf8_percent_encode(&text, ESCAPED));
-            }
+        let pairs = encode(query)?;
+        if !pairs.is_empty() {
+            self.query.push(if self.query.is_empty() { '?' } else { '&' });
+            self.query.push_str(&pairs);
         }
         Ok(())
     }
+}
+
+/// Writes an object as `key=value` pairs. Lists repeat their key.
+pub(crate) fn encode(object: &impl Serialize) -> Result<String, HttpError> {
+    let mut text = String::new();
+    let Value::Object(entries) = serde_json::to_value(object).map_err(HttpError::Serialize)? else { return Ok(text) };
+    for (key, value) in entries {
+        let values = if let Value::Array(values) = value { values } else { vec![value] };
+        for value in values {
+            let value = value.as_str().map_or_else(|| value.to_string(), str::to_owned);
+            if !text.is_empty() {
+                text.push('&');
+            }
+            text.extend(utf8_percent_encode(&key, ESCAPED));
+            text.push('=');
+            text.extend(utf8_percent_encode(&value, ESCAPED));
+        }
+    }
+    Ok(text)
 }
 
 /// A `multipart/form-data` body.

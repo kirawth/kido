@@ -535,3 +535,14 @@ impl Http {
         self.request(Method::PATCH, "/stage-instances/{channel_id}", &[&channel_id]).body(&body).json()
     }
 }
+
+impl UserHttp {
+    /// List messages.
+    ///
+    /// `GET /channels/{channel_id}/messages`
+    ///
+    /// Optional parameters: [`ListMessagesQuery`], passed with [`Request::query`].
+    pub fn list_messages(&self, channel_id: ChannelId) -> Request<Vec<Message>, ListMessagesQuery> {
+        self.0.list_messages(channel_id)
+    }
+}

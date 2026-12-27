@@ -91,6 +91,8 @@ ids! {
     StickerPackId;
     /// ID of a soundboard sound.
     SoundId;
+    /// ID of a lobby of the Social SDK.
+    LobbyId;
     /// ID of a webhook.
     WebhookId;
     /// ID of an interaction.

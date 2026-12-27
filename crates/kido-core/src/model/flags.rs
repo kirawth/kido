@@ -252,6 +252,13 @@ flags! {
     }
 }
 
+flags! {
+    /// What a member of a lobby may do.
+    pub struct LobbyMemberFlags as number {
+        CAN_LINK_LOBBY = 0;
+    }
+}
+
 patch_param!(Permissions, MemberFlags, ChannelFlags, SystemChannelFlags, MessageFlags, ApplicationFlags);
 
 #[cfg(test)]

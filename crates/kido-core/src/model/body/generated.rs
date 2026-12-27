@@ -3,6 +3,21 @@
 use super::*;
 
 body! {
+/// A user to put into a lobby.
+pub struct NewLobbyMember {
+    required {
+        id: UserId,
+    }
+    optional {
+        metadata: HashMap<String, String>,
+        flags: LobbyMemberFlags,
+        additional_name: String,
+    }
+    nullable {}
+}
+}
+
+body! {
 /// Body of [`Http::update_my_application`](crate::http::Http::update_my_application).
 pub struct UpdateMyApplication {
     required {}
@@ -809,6 +824,143 @@ pub struct BulkDeleteInviteTargetUsers {
 }
 
 body! {
+/// Body of [`UserHttp::create_or_join_lobby`](crate::http::UserHttp::create_or_join_lobby).
+pub struct CreateOrJoinLobby {
+    required {
+        secret: Secret,
+    }
+    optional {
+        idle_timeout_seconds: u32,
+        lobby_metadata: HashMap<String, String>,
+        member_metadata: HashMap<String, String>,
+        flags: u32,
+        name: String,
+    }
+    nullable {}
+}
+}
+
+body! {
+/// Body of [`Http::create_lobby`](crate::http::Http::create_lobby).
+pub struct CreateLobby {
+    required {}
+    optional {
+        idle_timeout_seconds: u32,
+        members: Vec<NewLobbyMember>,
+        metadata: HashMap<String, String>,
+        flags: u32,
+        override_event_webhooks_url: String,
+        name: String,
+    }
+    nullable {}
+}
+}
+
+body! {
+/// Body of [`Http::update_lobby`](crate::http::Http::update_lobby).
+pub struct UpdateLobby {
+    required {}
+    optional {}
+    nullable {
+        idle_timeout_seconds: u32,
+        metadata: HashMap<String, String>,
+        members: Vec<NewLobbyMember>,
+        flags: u32,
+        override_event_webhooks_url: String,
+        name: String,
+    }
+}
+}
+
+body! {
+/// Body of [`UserHttp::update_lobby_channel_link`](crate::http::UserHttp::update_lobby_channel_link).
+pub struct UpdateLobbyChannelLink {
+    required {}
+    optional {}
+    nullable {
+        channel_id: ChannelId,
+    }
+}
+}
+
+body! {
+/// Body of [`Http::bulk_update_lobby_members`](crate::http::Http::bulk_update_lobby_members).
+pub struct BulkUpdateLobbyMembers {
+    required {}
+    optional {}
+    nullable {}
+}
+}
+
+body! {
+/// Body of [`Http::add_lobby_member`](crate::http::Http::add_lobby_member).
+pub struct AddLobbyMember {
+    required {}
+    optional {
+        metadata: HashMap<String, String>,
+        flags: LobbyMemberFlags,
+        additional_name: String,
+    }
+    nullable {}
+}
+}
+
+body! {
+/// Body of [`Http::unmerge_provisional_account`](crate::http::Http::unmerge_provisional_account).
+pub struct UnmergeProvisionalAccount {
+    required {
+        client_id: ApplicationId,
+        external_auth_token: Secret,
+        external_auth_type: ExternalAuthType,
+    }
+    optional {
+        client_secret: Secret,
+    }
+    nullable {}
+}
+}
+
+body! {
+/// Body of [`Http::unmerge_provisional_account_as_bot`](crate::http::Http::unmerge_provisional_account_as_bot).
+pub struct UnmergeProvisionalAccountAsBot {
+    required {
+        external_user_id: String,
+    }
+    optional {}
+    nullable {}
+}
+}
+
+body! {
+/// Body of [`Http::create_provisional_token`](crate::http::Http::create_provisional_token).
+pub struct CreateProvisionalToken {
+    required {
+        client_id: ApplicationId,
+        external_auth_token: Secret,
+        external_auth_type: ExternalAuthType,
+    }
+    optional {
+        client_secret: Secret,
+    }
+    nullable {}
+}
+}
+
+body! {
+/// Body of [`Http::create_provisional_token_as_bot`](crate::http::Http::create_provisional_token_as_bot).
+pub struct CreateProvisionalTokenAsBot {
+    required {
+        external_user_id: String,
+    }
+    optional {
+        provisional_user_id: UserId,
+        preferred_global_name: String,
+    }
+    nullable {}
+}
+}
+
+body! {
 /// Body of [`Http::create_stage_instance`](crate::http::Http::create_stage_instance).
 pub struct CreateStageInstance {
     required {
@@ -847,6 +999,19 @@ pub struct UpdateMyUser {
         avatar: ImageData,
         banner: ImageData,
     }
+}
+}
+
+body! {
+/// Body of [`UserHttp::update_my_role_connection`](crate::http::UserHttp::update_my_role_connection).
+pub struct UpdateMyRoleConnection {
+    required {}
+    optional {
+        platform_name: String,
+        platform_username: String,
+        metadata: HashMap<String, String>,
+    }
+    nullable {}
 }
 }
 

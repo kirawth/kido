@@ -18,7 +18,7 @@ SPEC = json.loads((ROOT / "spec/openapi.json").read_text(encoding="utf8"))
 SCHEMAS = SPEC["components"]["schemas"]
 CORE = ROOT / "crates/kido-core/src"
 NOTE = "// Written by spec/generate.py. Edit spec/config.py instead of this file.\n\n"
-KEYWORDS = {"type": "kind", "match": "matches", "default": "is_default"}
+KEYWORDS = {"type": "kind", "match": "matches", "default": "is_default", "use": "usage"}
 problems = []
 
 
@@ -208,7 +208,7 @@ def body(name, schemas, patch, doc, query=False):
 def operations():
     for path, item in SPEC["paths"].items():
         for method, op in item.items():
-            if method in ("get", "post", "put", "patch", "delete") and op["operationId"] not in cfg.LATER:
+            if method in ("get", "post", "put", "patch", "delete"):
                 yield method, path, op
 
 
@@ -239,13 +239,27 @@ def method_name(op):
     return cfg.METHOD_NAMES.get(op["operationId"], op["operationId"])
 
 
+def takes_user_token(op):
+    return any("OAuth2" in option for option in op.get("security", []))
+
+
+def scope(op):
+    """The scope a user token needs, if the spec names exactly one."""
+    scopes = next((option["OAuth2"] for option in op.get("security", []) if "OAuth2" in option), [])
+    return scopes[0] if len(scopes) == 1 else None
+
+
 def api():
-    files, bodies, queries = {}, [], []
+    files, bodies, queries, for_users = {}, [], [], {}
+    for name, (schema, doc) in cfg.PART_BODIES.items():
+        bodies.append(body(name, [SCHEMAS[schema]], False, doc))
     for method, path, op in operations():
         name = method_name(op)
         group = cfg.GROUPS.get(path.split("/")[1], path.split("/")[1])
         if name in cfg.BY_HAND:
             continue
+        user_only = op["operationId"] in cfg.USER_ONLY
+        client = "UserHttp" if user_only else "Http"
         params = re.findall(r"\{(\w+)\}", path)
         args, values = [], []
         for param in params:
@@ -260,11 +274,11 @@ def api():
             elif schemas[0].get("type") == "array":
                 item = schemas[0]["items"]
                 rust = cfg.ARRAY_BODIES[name]
-                bodies.append(body(rust, [item], method == "patch", f"One entry in the body of [`Http::{name}`](crate::http::Http::{name})."))
+                bodies.append(body(rust, [item], method == "patch", f"One entry in the body of [`{client}::{name}`](crate::http::{client}::{name})."))
                 rust = f"&[{rust}]"
             else:
                 rust = cfg.BODY_NAMES.get(name) or camel(name)
-                bodies.append(body(rust, schemas, method == "patch", f"Body of [`Http::{name}`](crate::http::Http::{name})."))
+                bodies.append(body(rust, schemas, method == "patch", f"Body of [`{client}::{name}`](crate::http::{client}::{name})."))
             # A plain text or a layout is a whole message.
             is_message = rust in ("CreateMessage", "EditMessage")
             args.append(f"body: impl Into<{rust}>" if is_message else f"body: {rust}")
@@ -277,7 +291,7 @@ def api():
         if query:
             rust = camel(name) + "Query"
             schema = {"properties": {p["name"]: p["schema"] for p in query}, "required": [p["name"] for p in query if p.get("required")]}
-            queries.append(body(rust, [schema], False, f"Query of [`Http::{name}`](crate::http::Http::{name}).", query=True))
+            queries.append(body(rust, [schema], False, f"Query of [`{client}::{name}`](crate::http::{client}::{name}).", query=True))
             query_type = f", {rust}"
             if schema["required"]:
                 args.append(f"query: {rust}")
@@ -289,11 +303,18 @@ def api():
             doc += ["///", f"/// Optional parameters: [`{camel(name)}Query`], passed with [`Request::query`]."]
         if name in cfg.DEPRECATED:
             doc.append(f'#[deprecated(note = "{cfg.DEPRECATED[name]}")]')
-        files.setdefault(group, []).append(
-            "\n".join(doc)
-            + f"\npub fn {name}(&self{''.join(', ' + a for a in args)}) -> Request<{rust}{query_type}> {{\n{call}\n}}\n"
-        )
-    return files, bodies, queries
+        signature = f"pub fn {name}(&self{''.join(', ' + a for a in args)}) -> Request<{rust}{query_type}>"
+        if not user_only:
+            files.setdefault(group, []).append("\n".join(doc) + f"\n{signature} {{\n{call}\n}}\n")
+        if takes_user_token(op):
+            if needed := scope(op):
+                doc += ["///", f"/// Needs the `{needed}` scope."]
+            if user_only:
+                call = call.replace("self.request", "self.0.request", 1)
+            else:
+                call = f"self.0.{name}({', '.join(a.split(':')[0] for a in args)})"
+            for_users.setdefault(group, []).append("\n".join(doc) + f"\n{signature} {{\n{call}\n}}\n")
+    return files, bodies, queries, for_users
 
 
 def write(path, text):
@@ -321,15 +342,17 @@ def main():
 
     modules = sorted(cfg.STRUCTS)
     write("model/types/mod.rs", "use super::*;\n\n" + "\n".join(f"mod {m};" for m in modules) + "\n\n" + "\n".join(f"pub use {m}::*;" for m in modules) + "\n")
-    files, bodies, queries = api()
-    for group, methods in files.items():
-        write(f"http/api/{group}.rs", "use super::*;\n\nimpl Http {\n" + "\n".join(methods) + "}\n")
-    write("http/api/mod.rs", "use hyper::Method;\n\nuse super::request::Builder;\nuse super::{Http, Request, Search};\nuse crate::model::{*, body::*, query::*};\nuse bytes::Bytes;\nuse std::collections::HashMap;\n\n" + "\n".join(f"mod {g};" for g in sorted([*files, "by_hand"])) + "\n")
+    files, bodies, queries, for_users = api()
+    for group in sorted({*files, *for_users}):
+        impls = [(client, found[group]) for client, found in (("Http", files), ("UserHttp", for_users)) if group in found]
+        text = "\n".join(f"impl {client} {{\n" + "\n".join(methods) + "}\n" for client, methods in impls)
+        write(f"http/api/{group}.rs", "use super::*;\n\n" + text)
+    write("http/api/mod.rs", "use hyper::Method;\n\nuse super::request::Builder;\nuse super::{Http, Request, Search, UserHttp};\nuse crate::model::{*, body::*, query::*};\nuse bytes::Bytes;\nuse std::collections::HashMap;\n\n" + "\n".join(f"mod {g};" for g in sorted({*files, *for_users, "by_hand"})) + "\n")
     write("model/body/generated.rs", "use super::*;\n\n" + "\n".join(bodies))
     write("model/query.rs", "//! Query parameters for REST requests.\n\nuse super::body::CommaList;\nuse super::*;\n\n" + "\n".join(queries))
     for problem in problems:
         print(problem)
-    print(sum(len(m) for m in files.values()), "methods")
+    print(sum(len(m) for m in files.values()), "methods,", sum(len(m) for m in for_users.values()), "with a user token")
 
 
 main()

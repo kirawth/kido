@@ -412,6 +412,17 @@ pub struct GetInviteQuery {
 }
 
 body! {
+/// Query of [`UserHttp::list_lobby_messages`](crate::http::UserHttp::list_lobby_messages).
+pub struct ListLobbyMessagesQuery {
+    required {}
+    optional {
+        limit: u32,
+    }
+    nullable {}
+}
+}
+
+body! {
 /// Query of [`Http::list_sku_subscriptions`](crate::http::Http::list_sku_subscriptions).
 pub struct ListSkuSubscriptionsQuery {
     required {}
@@ -431,6 +442,18 @@ pub struct GetSkuSubscriptionQuery {
     required {}
     optional {
         user_id: UserId,
+    }
+    nullable {}
+}
+}
+
+body! {
+/// Query of [`UserHttp::list_my_entitlements`](crate::http::UserHttp::list_my_entitlements).
+pub struct ListMyEntitlementsQuery {
+    required {}
+    optional {
+        sku_ids: CommaList<SkuId>,
+        exclude_consumed: bool,
     }
     nullable {}
 }

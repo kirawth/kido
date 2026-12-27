@@ -3,6 +3,8 @@
 //! [`Http`] has a typed method for every operation a bot can use. Each one returns a [`Request`]
 //! that is sent when awaited. [`Http::raw`] reaches routes that are newer than this version of Kido.
 //! Rate limits, retries and errors work the same for both.
+//!
+//! [`UserHttp`] does the same with the token of a user.
 
 mod api;
 mod error;
@@ -10,6 +12,7 @@ mod ratelimit;
 mod raw;
 mod request;
 mod route;
+mod user;
 
 use std::fmt::Display;
 use std::sync::Arc;
@@ -29,9 +32,12 @@ pub use hyper::{Method, StatusCode};
 pub use error::{DiscordError, FieldError, HttpError};
 pub use raw::{Raw, RawRequest};
 pub use request::{Request, Search};
+pub use user::UserHttp;
 
+use crate::model::Secret;
 use ratelimit::RateLimiter;
-use request::{Builder, Content, Parts};
+pub(crate) use request::{Builder, encode};
+use request::{Content, Parts};
 use route::Route;
 
 const BASE_URL: &str = "https://discord.com/api/v10";
@@ -55,7 +61,7 @@ struct Inner {
     observer: Option<Observer>,
 }
 
-type Observer = Box<dyn Fn(&RequestInfo<'_>) + Send + Sync>;
+type Observer = Arc<dyn Fn(&RequestInfo<'_>) + Send + Sync>;
 
 /// What a request observer sees. Holds no tokens and no content.
 #[derive(Debug)]
@@ -105,7 +111,7 @@ impl HttpBuilder {
 
     /// Calls a function after every attempt to send a request.
     pub fn observer(mut self, observer: impl Fn(&RequestInfo<'_>) + Send + Sync + 'static) -> Self {
-        self.observer = Some(Box::new(observer));
+        self.observer = Some(Arc::new(observer));
         self
     }
 
@@ -153,6 +159,13 @@ impl std::fmt::Debug for Http {
     }
 }
 
+/// A header with credentials. `None` if there are none, or if they hold characters no token has.
+fn authorization(scheme: &str, credentials: &str) -> Option<HeaderValue> {
+    let mut value = HeaderValue::from_str(&format!("{scheme} {credentials}")).ok()?;
+    value.set_sensitive(true);
+    Some(value).filter(|_| !credentials.is_empty())
+}
+
 impl Http {
     /// A client with default settings.
     pub fn new(token: &str) -> Self {
@@ -161,12 +174,7 @@ impl Http {
 
     /// Starts from a bot token. An empty one is fine for routes with their own token, such as webhooks.
     pub fn builder(token: &str) -> HttpBuilder {
-        let token = token.trim().trim_start_matches("Bot ");
-        let token =
-            HeaderValue::from_str(&format!("Bot {token}")).ok().filter(|_| !token.is_empty()).map(|mut value| {
-                value.set_sensitive(true);
-                value
-            });
+        let token = authorization("Bot", token.trim().trim_start_matches("Bot "));
         HttpBuilder { token, base_url: BASE_URL.into(), timeout: Duration::from_secs(30), observer: None }
     }
 
@@ -175,7 +183,28 @@ impl Http {
         Raw(self)
     }
 
-    fn request(&self, method: Method, template: &'static str, params: &[&dyn Display]) -> Builder {
+    /// A client for the account of a user, with an access token from [`oauth2`](crate::oauth2).
+    ///
+    /// It shares the connections of this one. Keep it for as long as you use the token, because it
+    /// remembers the user's rate limits.
+    pub fn user(&self, access_token: &Secret) -> UserHttp {
+        UserHttp(self.authorized_with("Bearer", access_token.expose()))
+    }
+
+    /// The same settings and connections with other credentials and their own rate limits.
+    pub(crate) fn authorized_with(&self, scheme: &str, credentials: &str) -> Self {
+        let inner = &self.0;
+        Self(Arc::new(Inner {
+            client: inner.client.clone(),
+            limiter: inner.limiter.for_another_token(),
+            token: authorization(scheme, credentials),
+            base_url: inner.base_url.clone(),
+            timeout: inner.timeout,
+            observer: inner.observer.clone(),
+        }))
+    }
+
+    pub(crate) fn request(&self, method: Method, template: &'static str, params: &[&dyn Display]) -> Builder {
         let parts =
             Route::new(template.into(), params).map(|route| Parts { method, route, content: Content::default() });
         Builder { http: self.clone(), parts }

@@ -237,6 +237,45 @@ pub enum SubscriptionStatus {
 }
 }
 
+string_enum! {
+/// Discord connected service.
+pub enum ConnectedService {
+    Battlenet = "battlenet",
+    Bluesky = "bluesky",
+    Bungie = "bungie",
+    Ebay = "ebay",
+    EpicGames = "epicgames",
+    Facebook = "facebook",
+    Github = "github",
+    Instagram = "instagram",
+    Letterboxd = "letterboxd",
+    Mastodon = "mastodon",
+    LeagueOfLegends = "leagueoflegends",
+    Paypal = "paypal",
+    Playstation = "playstation",
+    Reddit = "reddit",
+    RiotGames = "riotgames",
+    Roblox = "roblox",
+    Skype = "skype",
+    Spotify = "spotify",
+    Steam = "steam",
+    Tiktok = "tiktok",
+    Twitch = "twitch",
+    Twitter = "twitter",
+    Xbox = "xbox",
+    Youtube = "youtube",
+    Domain = "domain",
+}
+}
+
+int_enum! {
+/// Discord connection visibility.
+pub enum ConnectionVisibility {
+    None = 0,
+    Everyone = 1,
+}
+}
+
 object! {
 /// An application. Most fields are only set for the bot's own application.
 pub struct Application {
@@ -416,5 +455,94 @@ pub struct SessionStartLimit {
     pub remaining: u32,
     pub reset_after: u32,
     pub total: u32,
+}
+}
+
+object! {
+/// What a user token may do. `user` needs the `identify` scope.
+pub struct Authorization {
+    pub application: Application,
+    pub expires: Timestamp,
+    pub scopes: Vec<OAuth2Scope>,
+    pub user: Option<User>,
+}
+}
+
+object! {
+/// Public keys that Discord signs OpenID Connect tokens with.
+pub struct OAuth2Keys {
+    pub keys: Vec<OAuth2Key>,
+}
+}
+
+object! {
+/// Discord oauth2 key object.
+pub struct OAuth2Key {
+    pub kty: String,
+    #[serde(rename = "use")]
+    pub usage: String,
+    pub kid: String,
+    pub n: String,
+    pub e: String,
+    pub alg: String,
+}
+}
+
+object! {
+/// A user as OpenID Connect describes them.
+pub struct OpenIdUser {
+    pub sub: UserId,
+    pub email: Option<String>,
+    pub email_verified: bool,
+    pub preferred_username: Option<String>,
+    pub nickname: Option<String>,
+    pub picture: Option<String>,
+    pub locale: Option<String>,
+}
+}
+
+object! {
+/// What an application says about a user for linked roles.
+pub struct RoleConnection {
+    pub platform_name: Option<String>,
+    pub platform_username: Option<String>,
+    pub metadata: HashMap<String, String>,
+}
+}
+
+object! {
+/// An account on another service that a user linked.
+pub struct ConnectedAccount {
+    pub id: String,
+    pub name: Option<String>,
+    #[serde(rename = "type")]
+    pub kind: ConnectedService,
+    pub friend_sync: bool,
+    pub integrations: Vec<ConnectedAccountIntegration>,
+    pub show_activity: bool,
+    pub two_way_link: bool,
+    pub verified: bool,
+    pub visibility: ConnectionVisibility,
+    pub revoked: bool,
+}
+}
+
+object! {
+/// Discord connected account integration object.
+pub struct ConnectedAccountIntegration {
+    pub id: String,
+    #[serde(rename = "type")]
+    pub kind: IntegrationType,
+    pub account: IntegrationAccount,
+    pub guild: ConnectedAccountGuild,
+}
+}
+
+object! {
+/// Discord connected account guild object.
+pub struct ConnectedAccountGuild {
+    pub id: GuildId,
+    pub name: String,
+    pub icon: Option<ImageHash>,
 }
 }

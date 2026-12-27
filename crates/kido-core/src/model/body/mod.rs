@@ -25,3 +25,17 @@ body! {
         nullable {}
     }
 }
+
+body! {
+    /// Body of [`UserHttp::create_lobby_message`](crate::http::UserHttp::create_lobby_message).
+    pub struct CreateLobbyMessage {
+        required {
+            content: String,
+        }
+        optional {
+            metadata: HashMap<String, String>,
+            flags: MessageFlags,
+        }
+        nullable {}
+    }
+}

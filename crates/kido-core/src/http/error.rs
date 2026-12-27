@@ -35,8 +35,8 @@ pub enum HttpError {
     /// Too many requests are waiting for the same rate limit.
     #[error("too many requests are waiting for this rate limit")]
     QueueFull,
-    /// Discord refused the bot token several times, so nothing more is sent with it.
-    #[error("Discord rejects the bot token. Check it, or reset it in the Developer Portal")]
+    /// Discord refused the token several times, so nothing more is sent with it.
+    #[error("Discord rejects the token. Check it, reset a bot token in the Developer Portal, or refresh a user's")]
     InvalidToken,
     /// So many requests were refused that Discord is close to blocking this IP address.
     #[error("paused after too many refused requests, because Discord blocks IP addresses that keep sending them")]
@@ -112,14 +112,22 @@ impl DiscordError {
         Self {
             status: status.as_u16(),
             code: body.get("code").and_then(Value::as_u64).and_then(|code| code.try_into().ok()).unwrap_or(0),
-            message: match body.get("message").and_then(Value::as_str) {
-                Some(message) => message.to_owned(),
-                None => status.canonical_reason().unwrap_or("no message").to_owned(),
+            message: match (body.get("message").and_then(Value::as_str), oauth2_error(&body)) {
+                (Some(message), _) => message.to_owned(),
+                (None, Some(message)) => message,
+                (None, None) => status.canonical_reason().unwrap_or("no message").to_owned(),
             },
             fields,
             route,
         }
     }
+}
+
+/// OAuth2 has an error format of its own.
+fn oauth2_error(body: &Value) -> Option<String> {
+    let error = body.get("error")?.as_str()?;
+    let description = body.get("error_description").and_then(Value::as_str);
+    Some(description.map_or_else(|| error.to_owned(), |description| format!("{error}: {description}")))
 }
 
 /// Discord nests field errors like the body and puts the messages in `_errors`.
@@ -159,6 +167,13 @@ mod tests {
             "POST /x failed with 400: Invalid Form Body (code 50035); content: This field is required; embeds.0.title: Too long"
         );
         assert_eq!(error.fields[1].code, "BASE_TYPE_MAX_LENGTH");
+    }
+
+    #[test]
+    fn reads_the_errors_of_oauth2() {
+        let body = br#"{"error":"invalid_grant","error_description":"Invalid \"code\" in request."}"#;
+        let error = DiscordError::parse("POST /oauth2/token".into(), hyper::StatusCode::BAD_REQUEST, body);
+        assert_eq!(error.message, r#"invalid_grant: Invalid "code" in request."#);
     }
 
     #[test]

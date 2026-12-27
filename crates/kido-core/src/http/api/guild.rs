@@ -845,3 +845,21 @@ impl Http {
         self.request(Method::GET, "/guilds/{guild_id}/widget.png", &[&guild_id]).bytes()
     }
 }
+
+impl UserHttp {
+    /// List guild channels.
+    ///
+    /// `GET /guilds/{guild_id}/channels`
+    pub fn list_guild_channels(&self, guild_id: GuildId) -> Request<Vec<Channel>> {
+        self.0.list_guild_channels(guild_id)
+    }
+
+    /// Search guild messages.
+    ///
+    /// `GET /guilds/{guild_id}/messages/search`
+    ///
+    /// Optional parameters: [`SearchGuildMessagesQuery`], passed with [`Request::query`].
+    pub fn search_guild_messages(&self, guild_id: GuildId) -> Request<Search<GuildSearch>, SearchGuildMessagesQuery> {
+        self.0.search_guild_messages(guild_id)
+    }
+}

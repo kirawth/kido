@@ -55,11 +55,16 @@ pub(super) struct RateLimiter {
     shards: [Mutex<Shard>; SHARDS],
     hasher: RandomState,
     global: Global,
+    refused: Arc<Refused>,
+    unauthorized: AtomicU8,
+}
+
+/// Refused requests. Discord counts them for the whole IP address, so clients with other tokens share this.
+struct Refused {
     /// Start of the current window and refused requests in it.
-    invalid: Mutex<(Instant, u32)>,
+    window: Mutex<(Instant, u32)>,
     /// Whether there were too many. Keeps the lock out of the normal path.
     blocked: AtomicBool,
-    unauthorized: AtomicU8,
 }
 
 struct Bucket {
@@ -249,12 +254,20 @@ impl Drop for Waiting<'_> {
 
 impl RateLimiter {
     pub fn new() -> Self {
+        Self::with(Arc::new(Refused { window: Mutex::new((Instant::now(), 0)), blocked: AtomicBool::new(false) }))
+    }
+
+    /// Discord limits each token on its own.
+    pub fn for_another_token(&self) -> Self {
+        Self::with(self.refused.clone())
+    }
+
+    fn with(refused: Arc<Refused>) -> Self {
         Self {
             shards: std::array::from_fn(|_| Mutex::new(Shard { buckets: HashMap::new(), sweep_at: 64 })),
             hasher: RandomState::new(),
             global: Global::new(),
-            invalid: Mutex::new((Instant::now(), 0)),
-            blocked: AtomicBool::new(false),
+            refused,
             unauthorized: AtomicU8::new(0),
         }
     }
@@ -323,8 +336,14 @@ impl RateLimiter {
         if !route.own_token && self.unauthorized.load(Ordering::Relaxed) >= MAX_UNAUTHORIZED {
             return Err(HttpError::InvalidToken);
         }
+        self.refused.check()
+    }
+}
+
+impl Refused {
+    fn check(&self) -> Result<(), HttpError> {
         if self.blocked.load(Ordering::Relaxed) {
-            if lock(&self.invalid).0.elapsed() < INVALID_WINDOW {
+            if lock(&self.window).0.elapsed() < INVALID_WINDOW {
                 return Err(HttpError::TooManyInvalidRequests);
             }
             self.blocked.store(false, Ordering::Relaxed);
@@ -332,13 +351,13 @@ impl RateLimiter {
         Ok(())
     }
 
-    fn count_invalid(&self) {
-        let mut invalid = lock(&self.invalid);
-        if invalid.0.elapsed() >= INVALID_WINDOW {
-            *invalid = (Instant::now(), 0);
+    fn count(&self) {
+        let mut window = lock(&self.window);
+        if window.0.elapsed() >= INVALID_WINDOW {
+            *window = (Instant::now(), 0);
         }
-        invalid.1 += 1;
-        if invalid.1 == MAX_INVALID {
+        window.1 += 1;
+        if window.1 == MAX_INVALID {
             self.blocked.store(true, Ordering::Relaxed);
             tracing::error!(
                 "{MAX_INVALID} requests were refused within 10 minutes, pausing REST requests before Discord blocks this IP address"
@@ -358,12 +377,12 @@ impl Permit<'_> {
 
         match status {
             StatusCode::UNAUTHORIZED => {
-                self.limiter.count_invalid();
+                self.limiter.refused.count();
                 if !self.route.own_token {
                     self.limiter.unauthorized.fetch_add(1, Ordering::Relaxed);
                 }
             }
-            StatusCode::FORBIDDEN => self.limiter.count_invalid(),
+            StatusCode::FORBIDDEN => self.limiter.refused.count(),
             StatusCode::TOO_MANY_REQUESTS => return Err(self.limited(&headers_seen, headers, body, &bucket, now)),
             _ if !self.route.own_token && self.limiter.unauthorized.load(Ordering::Relaxed) != 0 => {
                 self.limiter.unauthorized.store(0, Ordering::Relaxed);
@@ -413,7 +432,7 @@ impl Permit<'_> {
         // An answer that is not JSON comes from Cloudflare and applies to the whole IP address.
         let global = seen.global || parsed.is_none_or(|body| body.global);
         if !seen.shared {
-            self.limiter.count_invalid();
+            self.limiter.refused.count();
         }
         if global {
             self.limiter.global.pause(now + retry_after);
@@ -639,7 +658,7 @@ mod tests {
             assert!(started.elapsed() >= Duration::from_secs(4));
         }
         // Shared limits are not the bot's fault and do not count towards the block.
-        assert_eq!(lock(&limiter.invalid).1, 1);
+        assert_eq!(lock(&limiter.refused.window).1, 1);
     }
 
     #[tokio::test(start_paused = true)]
@@ -696,7 +715,7 @@ mod tests {
     async fn pauses_before_discord_blocks_the_address() {
         let limiter = RateLimiter::new();
         for _ in 0..MAX_INVALID {
-            limiter.count_invalid();
+            limiter.refused.count();
         }
         let any = route(MESSAGES, 1);
         assert!(matches!(limiter.acquire(&Method::GET, &any).await, Err(HttpError::TooManyInvalidRequests)));

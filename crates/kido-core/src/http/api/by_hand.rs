@@ -79,6 +79,19 @@ impl Http {
     }
 }
 
+impl UserHttp {
+    /// Uploads a file that Activities can use for a while.
+    ///
+    /// `POST /applications/{application_id}/attachment`
+    pub fn upload_application_attachment(
+        &self,
+        application_id: ApplicationId,
+        file: &File,
+    ) -> Request<ApplicationAttachment> {
+        self.0.upload_application_attachment(application_id, file)
+    }
+}
+
 /// Methods that the docs describe and the spec leaves out.
 impl Http {
     /// Lists what the application sells.

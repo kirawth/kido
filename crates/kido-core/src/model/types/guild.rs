@@ -932,7 +932,7 @@ pub struct Webhook {
     #[serde(rename = "type")]
     pub kind: WebhookType,
     pub user: Option<User>,
-    pub token: Option<String>,
+    pub token: Option<Secret>,
     pub url: Option<String>,
     pub source_guild: Option<WebhookSourceGuild>,
     pub source_channel: Option<WebhookSourceChannel>,

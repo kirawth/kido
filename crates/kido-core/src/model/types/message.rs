@@ -220,7 +220,7 @@ pub struct Message {
     pub shared_client_theme: Option<Box<ClientTheme>>,
     pub interaction_metadata: Option<Box<InteractionMetadata>>,
     pub message_snapshots: Vec<MessageSnapshot>,
-    pub lobby_member: Option<LobbyMember>,
+    pub lobby_member: Option<MessageLobbyMember>,
     pub actor: Option<Box<User>>,
     pub reactions: Vec<MessageReaction>,
     pub referenced_message: Option<Box<Message>>,
@@ -265,8 +265,8 @@ pub struct MessageSnapshotContent {
 }
 
 object! {
-/// Discord lobby member object.
-pub struct LobbyMember {
+/// Discord message lobby member object.
+pub struct MessageLobbyMember {
     pub additional_name: String,
 }
 }
