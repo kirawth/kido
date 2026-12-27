@@ -30,6 +30,29 @@ export function Channel({ label, children }: { label: string; children: ReactNod
   );
 }
 
+/** A Discord window that is open on one channel. */
+export function Window({ channel, children, input }: { channel: string; children: ReactNode; input: ReactNode }) {
+  return (
+    <div className="flex h-full flex-col overflow-hidden rounded-lg border border-[#1e1f22] bg-[#313338] text-[#dbdee1]">
+      <p className="border-b border-[#1e1f22] px-4 py-3 text-sm font-semibold text-white">
+        <span aria-hidden className="mr-2 text-[#949ba4]">#</span>
+        {channel}
+      </p>
+      <div className="relative flex flex-1 flex-col justify-end overflow-hidden">{children}</div>
+      <div className="mx-4 mb-4 min-h-11 rounded-md bg-[#383a40] px-4 py-2.5 text-[0.95rem]">{input}</div>
+    </div>
+  );
+}
+
+/** Content with a coloured edge: an embed, or a container. */
+export function Card({ accent = '#ffd23f', children }: { accent?: string; children: ReactNode }) {
+  return (
+    <div className="mt-1.5 max-w-88 rounded border-l-4 bg-[#2b2d31] p-3" style={{ borderColor: accent }}>
+      {children}
+    </div>
+  );
+}
+
 export function BotAvatar() {
   return <img src="/brand/kido-icon.svg" alt="" width={40} height={40} />;
 }

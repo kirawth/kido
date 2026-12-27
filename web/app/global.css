@@ -34,6 +34,44 @@
   clip-path: polygon(0 0, calc(100% - 1.4em) 0, 100% 50%, calc(100% - 1.4em) 100%, 0 100%);
 }
 
+/* A band whose edges lean like the strokes of the logo. */
+@utility slant {
+  clip-path: polygon(0 4rem, 100% 0, 100% calc(100% - 4rem), 0 100%);
+}
+
+/* A stroke that shoots in from the outside. */
+@utility converge {
+  animation: converge 0.7s cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+
+/* A message that has just been sent. */
+@utility arrive {
+  animation: arrive 0.25s ease-out backwards;
+}
+
+@utility caret {
+  animation: caret 1s steps(2) infinite;
+}
+
+@keyframes converge {
+  from {
+    transform: translateX(620px);
+  }
+}
+
+@keyframes arrive {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+
+@keyframes caret {
+  to {
+    opacity: 0;
+  }
+}
+
 .dark {
   --color-fd-background: #15122b;
   --color-fd-foreground: #f4f3fa;
@@ -83,6 +121,7 @@ h2 {
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;

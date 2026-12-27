@@ -3,120 +3,259 @@ import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { BotAvatar, Channel, Message, UserAvatar } from '@/components/discord';
 import { Install } from '@/components/install';
+import { SpokenCommand } from '@/components/spoken-command';
+import { type Step, TicketTour } from '@/components/ticket-tour';
+import { benchmark } from '@/lib/benchmarks';
+import { mistake } from '@/lib/mistakes';
 import { sample } from '@/lib/repository';
 import { site } from '@/lib/site';
 
 const LANDING = 'web/samples/src/landing.rs';
+const TOUR = 'web/samples/src/tour.rs';
 
 function Code({ code, title }: { code: string; title?: string }) {
   return (
-    <ServerCodeBlock code={code} lang="rust" codeblock={{ title, className: 'my-0 rounded-none shadow-none' }} />
+    <ServerCodeBlock code={code} lang="rust" codeblock={{ title, className: 'my-0 rounded-lg shadow-none' }} />
+  );
+}
+
+function Intro({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <>
+      <h2 className="max-w-4xl text-[clamp(2rem,5vw,3.5rem)] leading-[1.02] font-extrabold tracking-tight text-balance">
+        {title}
+      </h2>
+      <div className="mt-5 max-w-2xl text-lg leading-relaxed text-fd-muted-foreground">{children}</div>
+    </>
   );
 }
 
 function Section({ title, text, children }: { title: string; text: ReactNode; children: ReactNode }) {
   return (
-    <section className="mx-auto w-full max-w-6xl px-5 py-14 sm:py-20">
-      <h2 className="max-w-3xl text-3xl font-extrabold text-balance sm:text-5xl">{title}</h2>
-      <div className="mt-5 max-w-2xl text-lg leading-relaxed text-fd-muted-foreground">{text}</div>
-      <div className="mt-9">{children}</div>
+    <section className="mx-auto w-full max-w-7xl px-5 lg:px-10 py-16 sm:py-24">
+      <Intro title={title}>{text}</Intro>
+      <div className="mt-10">{children}</div>
     </section>
+  );
+}
+
+/** Strokes like those of the logo that come from all sides and meet where the command is spoken. */
+const STROKES = [
+  [8, 'fill-yellow'],
+  [52, 'fill-[#262145]'],
+  [97, 'fill-[#2e2856]'],
+  [141, 'fill-violet'],
+  [188, 'fill-[#262145]'],
+  [229, 'fill-[#262145]'],
+  [274, 'fill-[#2e2856] lg:fill-yellow'],
+  [318, 'fill-[#262145]'],
+] as const;
+
+function Strokes() {
+  return (
+    <svg
+      aria-hidden
+      viewBox="-500 -500 1000 1000"
+      className="pointer-events-none absolute top-1/2 left-1/2 w-[max(130vw,1500px)] max-w-none -translate-x-1/2 -translate-y-1/2 lg:w-[1700px]"
+    >
+      {STROKES.map(([angle, color], index) => (
+        <g key={angle} transform={`rotate(${angle})`}>
+          <polygon
+            points="70,0 150,-46 620,-46 620,46 150,46"
+            className={`converge ${color}`}
+            style={{ animationDelay: `${index * 45}ms` }}
+          />
+        </g>
+      ))}
+    </svg>
   );
 }
 
 function Hero() {
   return (
-    <section className="mx-auto grid w-full max-w-6xl grid-cols-1 items-center gap-10 px-5 py-14 sm:py-24 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-      <div>
-        <h1 className="text-[clamp(3.1rem,14vw,6.75rem)] leading-[0.92] font-black tracking-tight">
-          Speak the command.
-        </h1>
-        <p className="mt-8 max-w-xl text-xl leading-relaxed text-fd-muted-foreground">
-          Kido is a Rust framework for Discord bots in which commands, buttons and forms are plain structs, so the
-          compiler checks how they fit together.
-        </p>
-        <div className="mt-9 flex flex-wrap items-center gap-4">
-          <Install />
-          <Link
-            href="/docs/start/first-command"
-            className="stroke flex h-13 items-center bg-fd-primary pr-12 pl-6 font-semibold text-fd-primary-foreground"
-          >
-            Write your first command
-          </Link>
+    <section className="dark relative overflow-hidden bg-ink text-fd-foreground">
+      <div className="mx-auto grid w-full max-w-7xl grid-cols-1 items-center gap-14 px-5 lg:px-10 pt-16 pb-24 sm:pt-24 lg:min-h-[min(46rem,calc(100svh-3.5rem))] lg:grid-cols-[minmax(0,6fr)_minmax(0,5fr)] lg:py-20">
+        <div className="relative z-10">
+          <h1 className="text-[clamp(3.1rem,13vw,6.5rem)] lg:text-[clamp(4rem,7.2vw,6.5rem)] leading-[0.9] font-black tracking-tight">
+            Speak the command.
+          </h1>
+          <p className="mt-7 max-w-lg text-xl leading-relaxed text-[#d6d2ec]">
+            Kido is a Rust framework for Discord bots. Commands, buttons and forms are plain structs, and the compiler
+            checks how they fit together.
+          </p>
+          <div className="mt-9 flex flex-wrap items-center gap-4">
+            <Link
+              href="/docs/start/first-command"
+              className="stroke flex h-13 items-center bg-yellow pr-12 pl-6 font-semibold text-ink hover:bg-white"
+            >
+              Write your first command
+            </Link>
+            <Install />
+          </div>
         </div>
-      </div>
-      <div className="hidden lg:block">
-        <img src="/brand/kido-mark-light.svg" alt="" width={440} height={440} className="dark:hidden" />
-        <img src="/brand/kido-mark-dark.svg" alt="" width={440} height={440} className="hidden dark:block" />
+        <div className="relative">
+          <Strokes />
+          <div className="relative h-88">
+            <SpokenCommand />
+          </div>
+        </div>
       </div>
     </section>
   );
 }
 
 function OneCommand() {
+  const parts = [
+    ['The struct', 'is the command. Its name in Discord follows from its name in Rust.'],
+    ['The comments', 'are the descriptions that people see while they type.'],
+    ['The fields', 'are the options. A User arrives as a User, with nothing left to look up.'],
+  ] as const;
   return (
     <Section
-      title="A command is a struct"
-      text="Its fields are the options and its comments are the descriptions users see. Kido registers it with Discord, reads what the user picked, and hands you the values."
+      title="That was the whole command"
+      text="Kido registers it with Discord, reads what somebody picked, and hands you the values."
     >
-      <div className="grid grid-cols-1 gap-px border bg-fd-border lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-        <Code code={sample(LANDING, 'command')} />
-        <Channel label="The answer in Discord">
-          <Message user="Whoami" avatar={<BotAvatar />} bot above={<>rin used <b>/whois</b></>}>
-            <div className="mt-1 max-w-80 rounded border-l-4 border-[#ffd23f] bg-[#2b2d31] p-3">
-              <p className="font-semibold text-white">rin</p>
-              <dl className="mt-2 flex flex-wrap gap-x-6 gap-y-2 text-sm">
-                <div>
-                  <dt className="font-semibold text-white">ID</dt>
-                  <dd>700000000000000000</dd>
-                </div>
-                <div>
-                  <dt className="font-semibold text-white">Joined Discord</dt>
-                  <dd>
-                    <span className="rounded-sm bg-[#3f4147] px-0.5">6 years ago</span>
-                  </dd>
-                </div>
-              </dl>
+      <div className="grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,7fr)_minmax(0,4fr)] lg:gap-14">
+        <Code title="src/main.rs" code={sample(LANDING, 'command')} />
+        <dl className="flex flex-col justify-between gap-8 lg:py-4">
+          {parts.map(([part, does]) => (
+            <div key={part} className="border-t-4 border-fd-foreground pt-4">
+              <dt className="text-2xl font-bold">{part}</dt>
+              <dd className="mt-1.5 leading-relaxed text-fd-muted-foreground">{does}</dd>
             </div>
-          </Message>
-        </Channel>
+          ))}
+        </dl>
       </div>
     </Section>
   );
 }
 
-function TypedComponents() {
-  const id = [
-    ['ticket', 'text-fd-foreground'],
-    ['close', 'text-fd-foreground'],
-    ['700000000000000000', 'bg-yellow text-ink px-1'],
-  ] as const;
+function Tour() {
+  const step = (name: string, region: string, text: string): Step => ({
+    name,
+    text,
+    code: <Code code={sample(TOUR, region)} />,
+  });
   return (
-    <Section
-      title="Buttons that remember"
-      text="A button’s values travel in its custom ID. Kido writes the ID and reads it back into the same struct, so there is no string to take apart, and old buttons still work after a restart."
-    >
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-        <div className="flex flex-col gap-6">
-          <Code title="Make the button" code={sample(LANDING, 'button')} />
-          <div className="border-l-8 border-amber py-1 pl-5 dark:border-violet">
-            <p className="text-sm text-fd-muted-foreground">The custom ID that Discord keeps</p>
-            <p className="mt-2 font-mono text-sm break-all">
-              {id.map(([part, color], index) => (
-                <span key={part}>
-                  {index > 0 && ':'}
-                  <span className={color}>{part}</span>
-                </span>
-              ))}
-            </p>
-          </div>
-          <p className="leading-relaxed text-fd-muted-foreground">
-            Users can send any ID they like, so the handler checks who clicked. Kido cannot know who may close a
-            ticket, and says so in its <Link href="/docs/guides/components" className="underline">guide</Link>.
+    <div className="border-y bg-fd-card">
+      <Section
+        title="Click through a ticket bot"
+        text="Buttons and forms work the same way as commands do. Use the bot, and see the code that runs."
+      >
+        <TicketTour
+          steps={[
+            step('Panel', 'panel', 'The command posts a message with a button. The button comes from the struct that handles it, so the two cannot drift apart.'),
+            step('Form', 'form', 'Pressing the button opens a form. Its fields are the fields of a struct as well.'),
+            step('Ticket', 'thread', 'What was typed arrives as values. The new button remembers who opened the ticket.'),
+            step('Close', 'close', 'The owner travels in the button’s custom ID, so this still works after a restart. Anybody can send any ID, so the code checks who pressed.'),
+          ]}
+        />
+      </Section>
+    </div>
+  );
+}
+
+function Compiler() {
+  const errors = [
+    mistake('missing_description', 'describe this option'),
+    mistake('component_pattern', '`id` is not in the pattern'),
+    mistake('limits', 'this has to be from 1 to 6000'),
+  ];
+  return (
+    <section className="slant my-10 bg-violet text-white">
+      <div className="mx-auto grid w-full max-w-7xl grid-cols-1 items-center gap-10 px-5 lg:px-10 py-28 sm:py-36 lg:grid-cols-[minmax(0,4fr)_minmax(0,6fr)] lg:gap-16">
+        <div>
+          <h2 className="text-[clamp(2rem,5vw,3.5rem)] leading-[1.02] font-extrabold tracking-tight text-balance">
+            Mistakes show up before Discord sees them
+          </h2>
+          <p className="mt-5 text-lg leading-relaxed">
+            A missing description, a value that a button would lose, a limit that Discord does not allow: the build
+            stops, points at the spot, and says what to write.
           </p>
         </div>
-        <Code title="Handle the click" code={sample(LANDING, 'component')} />
+        <figure className="overflow-hidden rounded-lg bg-ink">
+          <figcaption className="px-5 pt-4 font-mono text-sm text-[#a99fe8]">cargo build</figcaption>
+          <pre className="overflow-x-auto p-5 font-mono text-[0.82rem] leading-relaxed">
+            {errors.map((error) => (
+              <code key={error} className="mb-5 block last:mb-0">
+                {error.split('\n').map((line, index) => (
+                  <span key={line} className="block">
+                    {index === 0 ? <CompilerMessage text={line} /> : <CompilerLine text={line} />}
+                  </span>
+                ))}
+              </code>
+            ))}
+          </pre>
+        </figure>
       </div>
+    </section>
+  );
+}
+
+function CompilerMessage({ text }: { text: string }) {
+  return (
+    <b>
+      <span className="text-[#ff9d8f]">error</span>
+      {text.slice('error'.length)}
+    </b>
+  );
+}
+
+function CompilerLine({ text }: { text: string }) {
+  const [, gutter = '', rest = ''] = /^(\s*(?:\d+ )?\s*(?:\||-->)?)(.*)$/.exec(text) ?? [];
+  return (
+    <>
+      <span className="text-[#a99fe8]">{gutter}</span>
+      <span className={/^[\s^]*$/.test(rest) ? 'text-[#ff9d8f]' : undefined}>{rest}</span>
+    </>
+  );
+}
+
+const MEASURES = [
+  { title: 'Events per second', hint: 'More is better', bars: benchmark('**Every event has a handler**') },
+  { title: 'Time to answer /ping', hint: 'Less is better', bars: benchmark('## From an interaction to its answer') },
+  { title: 'Memory for 1,000 servers', hint: 'Less is better', bars: benchmark('## Memory of the cache') },
+];
+
+function Benchmarks() {
+  return (
+    <Section
+      title="Measured, including where it loses"
+      text={
+        <>
+          The same small bots, the same work, one laptop. The{' '}
+          <a href={`${site.repository}/tree/main/benches`} className="underline">code, method and raw numbers</a> are in
+          the repository, so you can run them yourself.
+        </>
+      }
+    >
+      <div className="grid grid-cols-1 gap-x-12 gap-y-14 lg:grid-cols-3">
+        {MEASURES.map(({ title, hint, bars }) => (
+          <div key={title}>
+            <h3 className="text-xl font-bold">{title}</h3>
+            <p className="text-sm text-fd-muted-foreground">{hint}</p>
+            <dl className="mt-5 space-y-4">
+              {bars.map(({ name, value, share }) => (
+                <div key={name}>
+                  <div className="flex items-baseline justify-between gap-4 text-sm">
+                    <dt className={name.startsWith('Kido') ? 'font-bold' : undefined}>{name}</dt>
+                    <dd className="shrink-0 font-semibold tabular-nums">{value}</dd>
+                  </div>
+                  <div
+                    aria-hidden
+                    className={`mt-1.5 h-4 [clip-path:polygon(0_0,calc(100%-0.5rem)_0,100%_50%,calc(100%-0.5rem)_100%,0_100%)] ${name.startsWith('Kido') ? 'bg-amber dark:bg-yellow' : 'bg-fd-border'}`}
+                    style={{ width: `${share * 100}%` }}
+                  />
+                </div>
+              ))}
+            </dl>
+          </div>
+        ))}
+      </div>
+      <p className="mt-10 max-w-3xl border-l-4 border-violet pl-5 leading-relaxed text-fd-muted-foreground">
+        Twilight without tasks needs less processor time for each event. Kido uses the least memory only if you choose
+        which fields to keep: with whole members, it uses the most.
+      </p>
     </Section>
   );
 }
@@ -183,7 +322,7 @@ function Console() {
         </>
       }
     >
-      <div className="grid grid-cols-1 gap-px border bg-fd-border lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-px overflow-hidden rounded-lg border bg-fd-border lg:grid-cols-2">
         <div className="flex flex-col justify-center gap-5 bg-fd-background p-5 sm:p-8">
           <Code code={sample(LANDING, 'gyo')} />
           <p>
@@ -208,11 +347,43 @@ function Console() {
   );
 }
 
+const GUIDES = [
+  ['commands', 'Commands', 'Slash commands, context menus and prefixes from one struct'],
+  ['subcommands', 'Subcommands', 'Groups of commands as enums'],
+  ['components', 'Components', 'Buttons, menus and layouts, all 24 kinds'],
+  ['modals', 'Forms', 'Inputs that arrive as typed values'],
+  ['middleware', 'Middleware', 'Checks and cooldowns that pass data to your code'],
+  ['errors', 'Errors', 'One place that decides what people see'],
+  ['events', 'Events', 'Only what you handle is read, and shards start by themselves'],
+  ['cache', 'Cache', 'You choose what is kept, and for how long'],
+  ['redis', 'Redis', 'The same cache, kept across restarts'],
+  ['raw-api', 'Raw API', 'New endpoints before Kido has a method for them'],
+  ['plugins', 'Plugins', 'Everything that gyo does, yours can do'],
+  ['testing', 'Testing', 'Handlers tested without Discord'],
+] as const;
+
+function Guides() {
+  return (
+    <Section title="What else is in it" text="Every guide has code that is compiled on each change.">
+      <ul className="grid grid-cols-1 border-t sm:grid-cols-2 sm:gap-x-12 lg:grid-cols-3">
+        {GUIDES.map(([page, name, text]) => (
+          <li key={page} className="border-b">
+            <Link href={`/docs/guides/${page}`} className="group block h-full py-5">
+              <span className="text-lg font-bold group-hover:underline">{name}</span>
+              <span className="mt-1 block leading-relaxed text-fd-muted-foreground">{text}</span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </Section>
+  );
+}
+
 function Closing() {
   return (
-    <section className="mt-10 bg-yellow pt-24 pb-16 text-ink [clip-path:polygon(0_3.5rem,100%_0,100%_100%,0_100%)]">
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-8 px-5 lg:flex-row lg:items-center lg:justify-between">
-        <h2 className="text-4xl font-black sm:text-5xl">Say something back.</h2>
+    <section className="mt-10 bg-yellow pt-28 pb-20 text-ink [clip-path:polygon(0_4rem,100%_0,100%_100%,0_100%)]">
+      <div className="mx-auto flex w-full max-w-7xl flex-col gap-8 px-5 lg:px-10 lg:flex-row lg:items-center lg:justify-between">
+        <h2 className="text-[clamp(2.5rem,7vw,5rem)] leading-[0.95] font-black tracking-tight">Say something back.</h2>
         <div className="flex flex-wrap items-center gap-6">
           <Install />
           <a href={site.repository} className="font-semibold underline">
@@ -229,10 +400,13 @@ export default function Home() {
     <main className="flex-1">
       <Hero />
       <OneCommand />
-      <TypedComponents />
+      <Tour />
+      <Compiler />
+      <Benchmarks />
       <Comparison />
       <CacheControl />
       <Console />
+      <Guides />
       <Closing />
     </main>
   );
