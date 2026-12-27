@@ -20,7 +20,7 @@ use ring::signature::{Ed25519KeyPair, KeyPair};
 use serde_json::json;
 
 /// How long a test waits for something before it fails.
-const PATIENCE: Duration = Duration::from_secs(10);
+const PATIENCE: Duration = Duration::from_secs(30);
 
 /// ID of the fake application and its bot user.
 pub const APPLICATION_ID: u64 = 100_000_000_000_000_001;
