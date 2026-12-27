@@ -254,7 +254,7 @@ function Benchmarks() {
         ))}
       </div>
       <p className="mt-10 max-w-3xl border-l-4 border-violet pl-5 leading-relaxed text-fd-muted-foreground">
-        Twilight without tasks needs less processor time for each event. Kido uses the least memory only if you choose
+        Twilight without tasks is the fastest with events. Kido uses the least memory only if you choose
         which fields to keep: with whole members, it uses the most.
       </p>
     </Section>
