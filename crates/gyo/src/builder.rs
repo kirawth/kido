@@ -324,6 +324,8 @@ impl<S: State> Plugin<S> for Gyo<S> {
         modes.extend(modes::eval::modes(settings.eval));
         #[cfg(feature = "shell")]
         modes.extend(modes::shell::modes(settings.shell, folder));
+        #[cfg(feature = "voice")]
+        modes.push(modes::voice::mode());
         for mode in &settings.modes {
             if !mode.has_valid_names() {
                 bot = bot.problem(format!(

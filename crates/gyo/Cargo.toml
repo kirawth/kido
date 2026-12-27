@@ -25,6 +25,8 @@ config = ["dep:serde", "kido/config"]
 ## The `sh` and `git` modes. They run commands on the machine of the bot, so whoever gets into an
 ## owner's Discord account gets into the machine.
 shell = ["dep:rustix", "dep:win32job", "tokio/io-util", "tokio/process"]
+## The `voice` mode, for bots in voice channels. Needs Rust 1.94.
+voice = ["kido/voice"]
 
 [dependencies]
 bytes.workspace = true
@@ -55,7 +57,11 @@ win32job = { version = "2.1", optional = true }
 kido = { workspace = true, features = ["zlib"] }
 kido-core = { workspace = true, features = ["conformance"] }
 kido-test = { path = "../kido-test" }
-tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }
+tokio = { workspace = true, features = ["io-util", "rt-multi-thread", "test-util"] }
+
+[[test]]
+name = "voice"
+required-features = ["voice"]
 
 [lints]
 workspace = true

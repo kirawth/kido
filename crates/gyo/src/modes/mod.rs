@@ -8,4 +8,6 @@ pub(crate) mod net;
 #[cfg(feature = "shell")]
 pub(crate) mod shell;
 pub(crate) mod system;
+#[cfg(feature = "voice")]
+pub(crate) mod voice;
 pub(crate) mod watch;

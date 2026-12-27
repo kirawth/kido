@@ -28,6 +28,7 @@ A prefix other than a mention needs the message content intent, which has to be 
 | `events` | Shows events while they arrive | `!g events MESSAGE_CREATE` |
 | `middlewares` | Shows how often middleware ran and what it decided | `!g mw` |
 | `shards`, `processes` | Connections to Discord, and the processes of a [cluster](https://docs.rs/kido/latest/kido/cluster) | `!g shards` |
+| `voice` | Voice channels the bot is in, and how sound goes out. Needs the feature `voice` | `!g vc` |
 | `cache`, `cmd` | Cached data and commands | `!g cmd sync` |
 | `cat`, `ls` | Shows files and folders | `!g cat src/main.rs:1-40` |
 | `curl` | Fetches a URL | `!g curl https://example.com` |
@@ -98,6 +99,7 @@ Whoever controls an owner's Discord account controls the console. Use two-factor
 | `eval` | yes | Scripts |
 | `shell` | no | `sh` and `git` |
 | `config` | no | `Gyo::builder().config(..)`, for settings in a file |
+| `voice` | no | `voice`. Needs Rust 1.94 |
 
 The name comes from *Hunter × Hunter*, where gyo is focusing aura in the eyes to see what is hidden. This is a fan reference with no affiliation.
 

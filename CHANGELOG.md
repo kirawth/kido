@@ -11,6 +11,7 @@ New:
 - The feature `voice`: joining voice channels, with the end-to-end encryption (DAVE) that Discord requires
 - A player with a queue, seeking, volume and events. It reads Opus and WAV files, and everything else through FFmpeg
 - Listening, with a stream for each person
+- `gyo`: the mode `voice`, with a feature of the same name
 
 ## 2.0.0
 
