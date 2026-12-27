@@ -30,6 +30,8 @@ pub mod model;
 pub mod oauth2;
 pub mod plugin;
 mod reply;
+#[cfg(feature = "voice")]
+pub mod voice;
 
 use std::pin::Pin;
 

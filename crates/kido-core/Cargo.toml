@@ -24,14 +24,21 @@ zlib = ["dep:flate2"]
 zstd = ["dep:zstd"]
 ## Settings in a TOML file, in `config`.
 config = ["dep:toml"]
+## Voice channels, in `voice`. Needs Rust 1.94.
+voice = [
+    "dep:aes-gcm",
+    "dep:chacha20poly1305",
+]
 ## Tests for your own cache backends and cluster hubs, in `cache::conformance` and `cluster::conformance`.
 conformance = []
 
 [dependencies]
+aes-gcm = { version = "0.11", optional = true, default-features = false, features = ["aes", "hazmat"] }
 base64 = "0.22"
 bitflags.workspace = true
 bytes.workspace = true
 fastrand.workspace = true
+chacha20poly1305 = { version = "0.11", optional = true, default-features = false }
 flate2 = { workspace = true, optional = true }
 futures-util.workspace = true
 http-body-util.workspace = true
