@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use kido::cache::{Caching, Policy, Projection};
 use kido::prelude::*;
-use kido::redis::RedisCache;
+use kido::redis::Redis;
 use serde::{Deserialize, Serialize};
 
 /// The only fields of a channel that this bot needs. Nothing else is stored.
@@ -50,7 +50,7 @@ impl<S: State> Run<S> for Server {
 async fn main() -> kido::Result {
     let token = kido_examples::setup()?;
     let url = std::env::var("REDIS_URL").unwrap_or("redis://127.0.0.1".to_owned());
-    let redis = RedisCache::connect(&url).await?.prefix("example");
+    let redis = Redis::connect(&url).await?.prefix("example");
     let day = Policy::new().ttl(Duration::from_secs(24 * 60 * 60));
     let caching = Caching::new(redis).keep::<Guild>(day).keep::<ChannelName>(day.limit(10_000));
     Client::builder(token).cache(caching).command::<Server>().run().await

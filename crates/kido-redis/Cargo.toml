@@ -1,6 +1,6 @@
 [package]
 name = "kido-redis"
-description = "Redis cache for bots made with kido."
+description = "Redis cache and scaling over several processes for bots made with kido."
 keywords = ["discord", "bot", "redis", "cache", "async"]
 categories = ["api-bindings", "asynchronous", "caching"]
 readme = "README.md"
@@ -22,6 +22,7 @@ tls = ["redis/tokio-rustls-comp", "redis/tls-rustls-webpki-roots"]
 
 [dependencies]
 fastrand.workspace = true
+futures-util.workspace = true
 kido-core.workspace = true
 redis = { version = "1.8", default-features = false, features = ["tokio-comp"] }
 serde_json.workspace = true

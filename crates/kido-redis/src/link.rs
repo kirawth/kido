@@ -1,15 +1,16 @@
 //! The connection to Redis. One task owns it and sends everything that waits as one pipeline, so
-//! commands take effect in the order they were given.
+//! commands take effect in the order they were given. Messages come over connections of their own.
 
 use std::collections::HashSet;
 use std::fmt;
 use std::pin::Pin;
 use std::time::Duration;
 
+use futures_util::StreamExt;
 use redis::aio::{ConnectionLike, MultiplexedConnection};
 use redis::{AsyncConnectionConfig, Client, Cmd, Pipeline, RedisError, RedisResult, Value};
 use tokio::sync::{mpsc, oneshot};
-use tokio::time::sleep;
+use tokio::time::{interval, sleep, timeout};
 
 use crate::store::Scope;
 
@@ -21,6 +22,8 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// Redis answers in much less than a millisecond, so after this it is as good as gone.
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_BACKOFF: Duration = Duration::from_secs(10);
+/// How often to check a connection that only listens.
+const PING: Duration = Duration::from_secs(5);
 
 /// Commands that belong together.
 pub(crate) struct Request {
@@ -36,7 +39,10 @@ enum Then {
 }
 
 #[derive(Clone)]
-pub(crate) struct Link(mpsc::Sender<Request>);
+pub(crate) struct Link {
+    client: Client,
+    requests: mpsc::Sender<Request>,
+}
 
 impl fmt::Debug for Link {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -56,21 +62,72 @@ impl Link {
             }
         };
         let (sender, requests) = mpsc::channel(QUEUE);
-        tokio::spawn(Worker { client, repairs: HashSet::new(), refusing: false }.run(connection, requests));
-        Ok(Self(sender))
+        tokio::spawn(
+            Worker { client: client.clone(), repairs: HashSet::new(), refusing: false }.run(connection, requests),
+        );
+        Ok(Self { client, requests: sender })
     }
 
     /// Runs commands and returns their results. `None` if Redis is not there.
     pub async fn ask(&self, commands: Vec<Cmd>) -> Option<Vec<Value>> {
         let (sender, answer) = oneshot::channel();
-        self.0.send(Request { commands, then: Then::Answer(sender) }).await.ok()?;
+        self.requests.send(Request { commands, then: Then::Answer(sender) }).await.ok()?;
         answer.await.ok()
     }
 
     /// Hands over commands that change something, without waiting until they ran.
     pub async fn tell(&self, commands: Vec<Cmd>, changed: Vec<Scope>) {
         // The task only ends after all links are gone.
-        let _ = self.0.send(Request { commands, then: Then::Repair(changed) }).await;
+        let _ = self.requests.send(Request { commands, then: Then::Repair(changed) }).await;
+    }
+
+    /// Passes on what is published in a channel until nobody wants it anymore. Messages that come while the
+    /// connection is down are lost.
+    pub async fn listen(&self, channel: &str, messages: mpsc::Sender<String>) {
+        let mut attempts = 0;
+        loop {
+            let (error, listened) = self.listen_once(channel, &messages).await;
+            if messages.is_closed() {
+                return;
+            }
+            attempts = if listened { 0 } else { attempts + 1 };
+            tracing::debug!(%error, attempts, "lost the messages of other processes");
+            sleep(backoff(attempts)).await;
+        }
+    }
+
+    /// Returns why it ended, and whether it was connected.
+    async fn listen_once(&self, channel: &str, messages: &mpsc::Sender<String>) -> (RedisError, bool) {
+        let late = || RedisError::from(std::io::Error::from(std::io::ErrorKind::TimedOut));
+        let open = async {
+            let mut connection = self.client.get_async_pubsub().await?;
+            connection.subscribe(channel).await?;
+            Ok(connection)
+        };
+        let connection = match timeout(CONNECT_TIMEOUT, open).await.unwrap_or_else(|_| Err(late())) {
+            Ok(connection) => connection,
+            Err(error) => return (error, false),
+        };
+        let gone = || RedisError::from(std::io::Error::from(std::io::ErrorKind::ConnectionReset));
+        let (mut sink, mut incoming) = connection.split();
+        let mut ping = interval(PING);
+        loop {
+            tokio::select! {
+                message = incoming.next() => {
+                    let Some(message) = message else { return (gone(), true) };
+                    let Ok(message) = message.get_payload() else { continue };
+                    if messages.send(message).await.is_err() {
+                        return (gone(), true);
+                    }
+                }
+                () = messages.closed() => return (gone(), true),
+                _ = ping.tick() => match timeout(RESPONSE_TIMEOUT, sink.ping::<Value>()).await {
+                    Ok(Ok(_)) => {}
+                    Ok(Err(error)) => return (error, true),
+                    Err(_) => return (late(), true),
+                }
+            }
+        }
     }
 }
 
@@ -172,8 +229,7 @@ impl Worker {
     }
 
     fn reconnect(&self, attempts: u32) -> Connecting {
-        let longest = Duration::from_millis(250).saturating_mul(1 << attempts.min(10)).min(MAX_BACKOFF);
-        let (client, delay) = (self.client.clone(), longest.mul_f64(0.5 + fastrand::f64() / 2.0));
+        let (client, delay) = (self.client.clone(), backoff(attempts));
         Box::pin(async move { connect(&client, delay).await })
     }
 
@@ -185,6 +241,11 @@ impl Worker {
             }
         }
     }
+}
+
+fn backoff(attempts: u32) -> Duration {
+    let longest = Duration::from_millis(250).saturating_mul(1 << attempts.min(10)).min(MAX_BACKOFF);
+    longest.mul_f64(0.5 + fastrand::f64() / 2.0)
 }
 
 fn refused(result: Value) -> Option<RedisError> {

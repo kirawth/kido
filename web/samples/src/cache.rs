@@ -55,7 +55,7 @@ mod projection {
 
 async fn redis(token: &str) -> kido::Result<ClientBuilder<()>> {
     // #region redis
-    let redis = kido::redis::RedisCache::connect("redis://127.0.0.1")
+    let redis = kido::redis::Redis::connect("redis://127.0.0.1")
         .await?
         .prefix("my-bot");
     let week = Policy::new().ttl(Duration::from_secs(7 * 24 * 60 * 60));

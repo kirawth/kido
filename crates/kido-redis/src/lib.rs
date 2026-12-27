@@ -1,18 +1,32 @@
-//! Keeps the cache of a [kido](https://docs.rs/kido) bot in Redis, so that it survives restarts and
-//! several processes can read it.
+//! Keeps the cache of a [kido](https://docs.rs/kido) bot in Redis, so that it survives restarts, and lets
+//! several processes run one bot together.
 //!
 //! ```no_run
 //! use std::time::Duration;
 //!
 //! use kido_core::cache::{Caching, Policy};
 //! use kido_core::model::{Channel, Guild};
-//! use kido_redis::RedisCache;
+//! use kido_redis::Redis;
 //!
 //! # async fn example() -> Result<(), Box<dyn std::error::Error>> {
-//! let redis = RedisCache::connect("redis://127.0.0.1").await?.prefix("mybot");
+//! let redis = Redis::connect("redis://127.0.0.1").await?.prefix("mybot");
 //! let day = Policy::new().ttl(Duration::from_secs(24 * 60 * 60));
 //! let caching = Caching::new(redis).keep::<Guild>(day).keep::<Channel>(day);
 //! # Ok(()) }
+//! ```
+//!
+//! [`Redis`] is also a [`Hub`](kido_core::cluster::Hub), the place where the processes of a bot meet. See
+//! [`kido_core::cluster`] for what they do together:
+//!
+//! ```no_run
+//! use kido_core::client::Client;
+//! use kido_core::cluster::Cluster;
+//! use kido_redis::Redis;
+//!
+//! # async fn example() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+//! let redis = Redis::connect("redis://127.0.0.1").await?.prefix("mybot");
+//! Client::builder("token").cluster(Cluster::new(redis)).run().await
+//! # }
 //! ```
 //!
 //! # When Redis is gone
@@ -31,6 +45,7 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+mod hub;
 mod link;
 mod store;
 
@@ -41,14 +56,15 @@ use link::Link;
 pub use redis::RedisError;
 pub use store::RedisStore;
 
-/// A connection to Redis that stores can be opened on.
+/// A connection to Redis, for [`Caching`](kido_core::cache::Caching) and
+/// [`Cluster`](kido_core::cluster::Cluster). Clones share it.
 #[derive(Clone, Debug)]
-pub struct RedisCache {
+pub struct Redis {
     link: Link,
     prefix: Arc<str>,
 }
 
-impl RedisCache {
+impl Redis {
     /// Connects to an address like `redis://user:password@host:6379/0`. With the feature `tls`,
     /// `rediss://` encrypts the connection.
     ///
@@ -66,7 +82,11 @@ impl RedisCache {
     }
 }
 
-impl Cache for RedisCache {
+/// The name of [`Redis`] before version 2.
+#[deprecated(since = "2.0.0", note = "it is called `Redis` now")]
+pub type RedisCache = Redis;
+
+impl Cache for Redis {
     type Store<P: Projection> = RedisStore<P>;
 
     fn open<P: Projection>(&self, policy: Policy) -> RedisStore<P> {

@@ -8,7 +8,8 @@ use std::time::{Duration, Instant, SystemTime};
 
 use kido_core::cache::conformance::{self, Note};
 use kido_core::cache::{Cache, Key, Policy, Projection, Store};
-use kido_redis::{RedisCache, RedisStore};
+use kido_core::cluster;
+use kido_redis::{Redis, RedisStore};
 use redis::AsyncCommands;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
@@ -34,7 +35,7 @@ const fn key(scope: u64, id: u64) -> Key {
 }
 
 /// Opens every store with a prefix of its own.
-struct Fresh(RedisCache);
+struct Fresh(Redis);
 
 impl Cache for Fresh {
     type Store<P: Projection> = RedisStore<P>;
@@ -47,18 +48,27 @@ impl Cache for Fresh {
 #[tokio::test]
 async fn passes_the_shared_tests() {
     let Some(address) = address() else { return };
-    conformance::check(&Fresh(RedisCache::connect(&address).await.unwrap())).await;
+    conformance::check(&Fresh(Redis::connect(&address).await.unwrap())).await;
+}
+
+#[tokio::test]
+async fn is_a_hub() {
+    let Some(address) = address() else { return };
+    let prefix = prefix();
+    cluster::conformance::check(&Redis::connect(&address).await.unwrap().prefix(prefix.as_str())).await;
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    assert_eq!(keys(&address, &prefix).await, [""; 0], "everything runs out");
 }
 
 #[tokio::test]
 async fn entries_outlive_the_bot() {
     let Some(address) = address() else { return };
     let prefix = prefix();
-    let store = RedisCache::connect(&address).await.unwrap().prefix(prefix.as_str()).open(Policy::new());
+    let store = Redis::connect(&address).await.unwrap().prefix(prefix.as_str()).open(Policy::new());
     store.set((0..2_000).map(|id| (key(id % 3, id), Note::new(id))).collect()).await;
     store.flush().await;
     drop(store);
-    let cache = RedisCache::connect(&address).await.unwrap().prefix(prefix.as_str());
+    let cache = Redis::connect(&address).await.unwrap().prefix(prefix.as_str());
     let store = cache.open::<Note>(Policy::new());
     assert_eq!((store.count().await, store.get(key(1, 1999)).await), (2_000, Some(Note::new(1999))));
     for scope in 0..3 {
@@ -72,7 +82,7 @@ async fn entries_outlive_the_bot() {
 async fn a_time_cleans_up_without_the_bot() {
     let Some(address) = address() else { return };
     let prefix = prefix();
-    let cache = RedisCache::connect(&address).await.unwrap().prefix(prefix.as_str());
+    let cache = Redis::connect(&address).await.unwrap().prefix(prefix.as_str());
     let store = cache.open::<Note>(Policy::new().ttl(Duration::from_secs(3)).limit(50));
     store.set((0..100).map(|id| (key(id % 3, id), Note::new(id))).collect()).await;
     assert_eq!(store.count().await, 50);
@@ -111,7 +121,7 @@ async fn an_outage_is_a_miss_and_leaves_nothing_old() {
     let Some(address) = address() else { return };
     let host = address.trim_start_matches("redis://").split('/').next().unwrap().to_owned();
     let (address, switch) = proxy(host).await;
-    let cache = RedisCache::connect(&address).await.unwrap().prefix(prefix());
+    let cache = Redis::connect(&address).await.unwrap().prefix(prefix());
     for policy in [Policy::new(), Policy::new().limit(1000)] {
         let store = cache.open::<Note>(policy);
         store.set(vec![(key(1, 1), Note::new(1)), (key(1, 2), Note::new(2)), (key(2, 1), Note::new(3))]).await;
@@ -138,18 +148,18 @@ async fn an_outage_is_a_miss_and_leaves_nothing_old() {
 
 #[tokio::test]
 async fn starts_without_redis() {
-    let cache = RedisCache::connect("redis://127.0.0.1:1").await.unwrap();
+    let cache = Redis::connect("redis://127.0.0.1:1").await.unwrap();
     let store = cache.open::<Note>(Policy::new());
     store.set(vec![(key(1, 1), Note::new(1))]).await;
     assert_eq!(store.get(key(1, 1)).await, None);
-    assert!(RedisCache::connect("not an address").await.is_err());
+    assert!(Redis::connect("not an address").await.is_err());
 }
 
 #[tokio::test]
 async fn errors_from_redis_are_misses() {
     let Some(address) = address() else { return };
     let prefix = prefix();
-    let store = RedisCache::connect(&address).await.unwrap().prefix(prefix.as_str()).open::<Note>(Policy::new());
+    let store = Redis::connect(&address).await.unwrap().prefix(prefix.as_str()).open::<Note>(Policy::new());
     store.set(vec![(key(1, 1), Note::new(1)), (key(2, 1), Note::new(1))]).await;
     store.flush().await;
     // Something else overwrites the guild with a value of another type.

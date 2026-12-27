@@ -6,9 +6,9 @@ Turn on the feature `redis` of `kido`, or `redis-tls` for encrypted connections,
 
 ```rust,ignore
 use kido::cache::{Caching, Policy};
-use kido::redis::RedisCache;
+use kido::redis::Redis;
 
-let redis = RedisCache::connect("redis://127.0.0.1").await?.prefix("mybot");
+let redis = Redis::connect("redis://127.0.0.1").await?.prefix("mybot");
 let caching = Caching::new(redis).keep::<Guild>(Policy::new());
 Client::builder(token).cache(caching).run().await
 ```
