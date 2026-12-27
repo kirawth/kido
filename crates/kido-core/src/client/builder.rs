@@ -77,10 +77,12 @@ impl ClientBuilder<()> {
     /// Sets the data that handlers share, such as a database pool. Call it before adding handlers.
     pub fn state<S: State>(self, state: S) -> ClientBuilder<S> {
         let mut builder = ClientBuilder::with_state(self.token, state);
+        builder.problems = self.problems;
         if !self.routes.is_empty()
             || !self.events.is_empty()
             || !self.middleware.is_empty()
             || !self.start_hooks.is_empty()
+            || !self.questions.is_empty()
         {
             builder
                 .problems

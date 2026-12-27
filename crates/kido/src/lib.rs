@@ -58,6 +58,9 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(feature = "config")]
+#[doc(inline)]
+pub use kido_core::config;
 #[doc(inline)]
 pub use kido_core::{
     Error, Reply, Result, cache, client, cluster, collector, command, component, context, endpoint, gateway, handler,

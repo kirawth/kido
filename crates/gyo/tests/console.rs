@@ -150,6 +150,27 @@ async fn a_bot_with_unreadable_owners_does_not_start() {
     assert!(error.contains("`CARGO_PKG_NAME` needs the IDs"), "{error}");
 }
 
+#[cfg(feature = "config")]
+#[tokio::test]
+async fn settings_come_from_a_file() {
+    let load = |text: &str| {
+        let path = std::env::temp_dir().join(format!("gyo-{}.toml", std::process::id()));
+        std::fs::write(&path, text).unwrap();
+        kido::config::Config::load(path).unwrap()
+    };
+    let file = load("[gyo]\nowners = [\"30\"]\napplication_owners = false\nwarn_others = false\nprefixes = [\"?\"]");
+    let mut console = console(Gyo::builder().mode(echo()).config(&file)).await;
+    console.write("30", "?gyo echo in").await;
+    assert!(text(&console.reply().await).contains("\nin\n"));
+    console.write(OWNER, "?gyo echo in").await;
+    console.nothing_was_sent().await;
+    console.bot.stop().await;
+
+    let (bot, _) = bot(Gyo::builder().config(&load("[gyo]\nowner = \"30\"")));
+    let error = bot.run().await.expect_err("it is called `owners`").to_string();
+    assert!(error.contains("[gyo]: unknown field `owner`"), "{error}");
+}
+
 #[tokio::test]
 async fn application_owners_can_be_left_out() {
     let mut console =

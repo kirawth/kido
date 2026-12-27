@@ -15,6 +15,8 @@ pub mod cluster;
 pub mod collector;
 pub mod command;
 pub mod component;
+#[cfg(feature = "config")]
+pub mod config;
 pub mod context;
 #[doc(hidden)]
 pub mod custom_id;

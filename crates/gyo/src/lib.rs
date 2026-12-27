@@ -11,6 +11,8 @@ mod modes;
 mod parse;
 mod redact;
 mod session;
+#[cfg(feature = "config")]
+mod settings;
 #[cfg(feature = "shell")]
 mod stream;
 mod text;

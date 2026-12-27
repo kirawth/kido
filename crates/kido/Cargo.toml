@@ -22,7 +22,9 @@ default = ["zlib"]
 zlib = ["kido-core/zlib"]
 ## Gateway compression through the C library. Faster than zlib, needs a C compiler.
 zstd = ["kido-core/zstd"]
-## A cache in Redis, in `kido::redis`.
+## Settings in a TOML file, in `kido::config`.
+config = ["kido-core/config"]
+## A cache in Redis and several processes, in `kido::redis`.
 redis = ["dep:kido-redis"]
 ## The same with encrypted connections.
 redis-tls = ["redis", "kido-redis/tls"]

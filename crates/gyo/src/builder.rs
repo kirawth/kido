@@ -17,6 +17,8 @@ use crate::modes;
 use crate::parse;
 use crate::redact::{self, Redactor};
 use crate::session::Sessions;
+#[cfg(feature = "config")]
+use crate::settings::SlashCommand;
 use crate::view::{CodeForm, Control, EditForm, PageForm, SendForm};
 
 /// The console, ready to be added to a bot with [`ClientBuilder::plugin`].
@@ -27,8 +29,8 @@ pub struct Gyo<S = ()>(GyoBuilder<S>);
 #[must_use = "call `build` and add the result to a bot"]
 pub struct GyoBuilder<S = ()> {
     owners: Vec<UserId>,
-    /// Environment variables with IDs of owners that cannot be read.
-    unreadable: Vec<String>,
+    /// Settings that cannot be read.
+    problems: Vec<String>,
     application_owners: bool,
     team_members: bool,
     warn_others: bool,
@@ -65,7 +67,7 @@ impl<S: State> Gyo<S> {
     pub fn builder() -> GyoBuilder<S> {
         GyoBuilder {
             owners: Vec::new(),
-            unreadable: Vec::new(),
+            problems: Vec::new(),
             application_owners: true,
             team_members: true,
             warn_others: true,
@@ -104,7 +106,46 @@ impl<S: State> GyoBuilder<S> {
         let Some(ids) = std::env::var_os(variable) else { return self };
         match ids.to_str().and_then(parse::ids) {
             Some(ids) => self.owners.extend(ids),
-            None => self.unreadable.push(variable.to_owned()),
+            // What is in it stays out of the message, because it could be a secret in the wrong place.
+            None => self.problems.push(format!("`{variable}` needs the IDs of gyo's owners, separated by commas")),
+        }
+        self
+    }
+
+    /// Takes settings from the table `[gyo]` of a file. The bot does not start if one is wrong.
+    ///
+    /// ```toml
+    /// [gyo]
+    /// owners = ["80351110224678912"]
+    /// application_owners = true
+    /// team_members = false
+    /// warn_others = false
+    /// prefixes = ["?"]
+    /// slash_command = true           # or the ID of a guild
+    /// folder = "/srv/bot"
+    /// ```
+    ///
+    /// Each key does the same as the method of `GyoBuilder` with that name, and may be left out. Owners and
+    /// prefixes are added to the others. Whoever can change the file can make themselves an owner.
+    #[cfg(feature = "config")]
+    pub fn config(mut self, config: &kido::config::Config) -> Self {
+        let file: crate::settings::File = match config.section("gyo") {
+            Ok(file) => file,
+            Err(error) => {
+                self.problems.push(error.to_string());
+                return self;
+            }
+        };
+        self.owners.extend(file.owners);
+        self.prefixes.extend(file.prefixes);
+        self.application_owners = file.application_owners.unwrap_or(self.application_owners);
+        self.team_members = file.team_members.unwrap_or(self.team_members);
+        self.warn_others = file.warn_others.unwrap_or(self.warn_others);
+        self.folder = file.folder.unwrap_or(self.folder);
+        match file.slash_command {
+            None => {}
+            Some(SlashCommand::Everywhere(on)) => self.slash = on.then_some(None),
+            Some(SlashCommand::Guild(guild)) => self.slash = Some(Some(guild)),
         }
         self
     }
@@ -291,10 +332,7 @@ impl<S: State> Plugin<S> for Gyo<S> {
             }
         }
         modes.extend(settings.modes);
-        for variable in &settings.unreadable {
-            // What is in it stays out of the message, because it could be a secret in the wrong place.
-            bot = bot.problem(format!("`{variable}` needs the IDs of gyo's owners, separated by commas"));
-        }
+        bot = settings.problems.into_iter().fold(bot, ClientBuilder::problem);
 
         if !settings.prefixes.is_empty() {
             bot = bot.intents(Intents::MESSAGE_CONTENT);
