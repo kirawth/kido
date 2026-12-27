@@ -16,7 +16,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       TITLE: Discord's API spec has changed
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Compare the pinned spec with the latest one
         run: |
           curl --fail --silent --show-error --location --output latest.json \
