@@ -1100,7 +1100,7 @@ dependencies = [
 
 [[package]]
 name = "kido"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "kido-core",
  "kido-macros",
@@ -1109,7 +1109,7 @@ dependencies = [
 
 [[package]]
 name = "kido-core"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "base64 0.22.1",
  "bitflags",
@@ -1122,19 +1122,21 @@ dependencies = [
  "hyper-rustls",
  "hyper-util",
  "percent-encoding",
+ "ring",
  "rustls 0.23.49",
  "serde",
  "serde_json",
  "thiserror 2.0.24",
  "tokio",
  "tokio-tungstenite 0.30.0",
+ "tower-service",
  "tracing",
  "webpki-roots 1.0.12",
 ]
 
 [[package]]
 name = "kido-macros"
-version = "1.0.0"
+version = "2.0.0"
 dependencies = [
  "proc-macro2",
  "quote",
