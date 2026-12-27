@@ -25,8 +25,11 @@ async fn main() -> kido::Result {
         let names: Vec<_> = guilds.iter().map(|(_, guild)| guild.name.as_str()).collect();
         Ok(Output::code(names.join("\n")).status(format!("{} servers", names.len())))
     });
-    // Whoever owns the application is let in without being named here.
+    // Whoever owns the application is let in without being named here, and so are the members of its team.
     let gyo = Gyo::builder()
+        .owners_from_env("OWNER_IDS")
+        .team_members(true)
+        .warn_others(true)
         .slash_command()
         .mode(guilds)
         .audit(|entry| println!("{} by {}: {:?}", entry.action, entry.user, entry.outcome))

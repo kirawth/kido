@@ -14,6 +14,7 @@ use crate::console::{AuditHook, Console, Rule};
 use crate::handlers::Open;
 use crate::mode::{Mode, Modes, RedisAdapter, SqlAdapter};
 use crate::modes;
+use crate::parse;
 use crate::redact::{self, Redactor};
 use crate::session::Sessions;
 use crate::view::{CodeForm, Control, EditForm, PageForm, SendForm};
@@ -26,7 +27,11 @@ pub struct Gyo<S = ()>(GyoBuilder<S>);
 #[must_use = "call `build` and add the result to a bot"]
 pub struct GyoBuilder<S = ()> {
     owners: Vec<UserId>,
+    /// Environment variables with IDs of owners that cannot be read.
+    unreadable: Vec<String>,
     application_owners: bool,
+    team_members: bool,
+    warn_others: bool,
     prefixes: Vec<String>,
     secrets: Vec<String>,
     modes: Vec<Mode<S>>,
@@ -60,7 +65,10 @@ impl<S: State> Gyo<S> {
     pub fn builder() -> GyoBuilder<S> {
         GyoBuilder {
             owners: Vec::new(),
+            unreadable: Vec::new(),
             application_owners: true,
+            team_members: true,
+            warn_others: true,
             prefixes: Vec::new(),
             secrets: Vec::new(),
             modes: Vec::new(),
@@ -84,10 +92,45 @@ impl<S: State> GyoBuilder<S> {
         self
     }
 
-    /// Whether the owner of the application, or the members of its team who may change it, are let in.
-    /// They are by default.
+    /// Lets in the users whose IDs are in an environment variable, such as `OWNER_IDS=123,456`. Brackets
+    /// and quotes around the IDs are fine. Without the variable, or if it is empty, nobody is added.
+    ///
+    /// The bot does not start if there is anything but IDs in the variable.
+    ///
+    /// ```
+    /// let gyo: gyo::Gyo = gyo::Gyo::builder().owners_from_env("OWNER_IDS").build();
+    /// ```
+    pub fn owners_from_env(mut self, variable: &str) -> Self {
+        let Some(ids) = std::env::var_os(variable) else { return self };
+        match ids.to_str().and_then(parse::ids) {
+            Some(ids) => self.owners.extend(ids),
+            None => self.unreadable.push(variable.to_owned()),
+        }
+        self
+    }
+
+    /// Whether the owner of the application, or of its team, is let in. They are by default.
+    ///
+    /// Without them, the members of the team stay out as well.
     pub fn application_owners(mut self, allowed: bool) -> Self {
         self.application_owners = allowed;
+        self
+    }
+
+    /// Whether the members of the application's team with the role Admin or Developer are let in, besides
+    /// its owner. They are by default.
+    pub fn team_members(mut self, allowed: bool) -> Self {
+        self.team_members = allowed;
+        self
+    }
+
+    /// Whether those who are not let in are told so. They are by default. With `false` they get no answer,
+    /// and cannot tell from a message that the bot has a console.
+    ///
+    /// A message is answered at most once in 30 seconds for each user, so that nobody can make the bot
+    /// flood a channel. Only the user sees the answer to a button, a form or `/gyo`.
+    pub fn warn_others(mut self, warn: bool) -> Self {
+        self.warn_others = warn;
         self
     }
 
@@ -248,6 +291,10 @@ impl<S: State> Plugin<S> for Gyo<S> {
             }
         }
         modes.extend(settings.modes);
+        for variable in &settings.unreadable {
+            // What is in it stays out of the message, because it could be a secret in the wrong place.
+            bot = bot.problem(format!("`{variable}` needs the IDs of gyo's owners, separated by commas"));
+        }
 
         if !settings.prefixes.is_empty() {
             bot = bot.intents(Intents::MESSAGE_CONTENT);
@@ -260,6 +307,8 @@ impl<S: State> Plugin<S> for Gyo<S> {
             sessions: Sessions::default(),
             owners: settings.owners,
             application_owners: settings.application_owners.then(Mutex::default),
+            team_members: settings.team_members,
+            warnings: settings.warn_others.then(Mutex::default),
             prefixes: settings.prefixes,
             rules: settings.rules,
             audit: settings.audit,

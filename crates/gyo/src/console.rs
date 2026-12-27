@@ -1,5 +1,6 @@
 //! Runs modes and keeps their replies up to date.
 
+use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -23,6 +24,8 @@ const EDIT_INTERVAL: Duration = Duration::from_millis(1200);
 const OWNERS_LIFETIME: Duration = Duration::from_secs(10 * 60);
 /// Time until the next question after one that failed.
 const OWNERS_RETRY: Duration = Duration::from_secs(60);
+/// Shortest time between two answers to messages of a user who is not let in.
+const WARNING_INTERVAL: Duration = Duration::from_secs(30);
 const SWEEP_INTERVAL: Duration = Duration::from_secs(30);
 
 pub(crate) type AuditHook = Box<dyn Fn(&AuditEntry) + Send + Sync>;
@@ -37,6 +40,10 @@ pub(crate) struct Console<S> {
     pub owners: Vec<UserId>,
     /// Those who own the application. `None` if they are not wanted.
     pub application_owners: Option<Mutex<ApplicationOwners>>,
+    /// Whether that includes the members of a team, and not only its owner.
+    pub team_members: bool,
+    /// When users who are not let in were last told so in a channel. `None` if they are not told.
+    pub warnings: Option<Mutex<HashMap<UserId, Instant>>>,
     pub prefixes: Vec<String>,
     pub rules: Vec<Rule>,
     pub audit: Option<AuditHook>,
@@ -109,7 +116,10 @@ impl<S: Send + Sync + 'static> Console<S> {
         let mut owners = lock(owners);
         match asked {
             Ok(application) => {
-                owners.ids = application.owners();
+                owners.ids = match &application.team {
+                    Some(team) if !self.team_members => vec![team.owner_user_id],
+                    _ => application.owners(),
+                };
                 owners.until = Some(Instant::now() + OWNERS_LIFETIME);
             }
             Err(error) => {
@@ -118,6 +128,14 @@ impl<S: Send + Sync + 'static> Console<S> {
             }
         }
         owners.ids.contains(&user)
+    }
+
+    /// Whether to answer a message of a user who is not let in. Remembers that it was answered.
+    pub fn may_warn(&self, user: UserId) -> bool {
+        let Some(warnings) = &self.warnings else { return false };
+        let mut warnings = lock(warnings);
+        warnings.retain(|_, warned| warned.elapsed() < WARNING_INTERVAL);
+        warnings.insert(user, Instant::now()).is_none()
     }
 
     pub fn audit(&self, entry: AuditEntry) {

@@ -28,6 +28,12 @@ pub(crate) fn after_trigger<'a>(content: &'a str, triggers: &[String]) -> Option
     })
 }
 
+/// The IDs in a list such as `1, 2` or `["1", "2"]`. `None` if anything else is in it.
+pub(crate) fn ids(list: &str) -> Option<Vec<UserId>> {
+    let words = list.split(|c: char| c.is_whitespace() || "[],\"'".contains(c));
+    words.filter(|word| !word.is_empty()).map(|word| word.parse().ok()).collect()
+}
+
 /// Flags such as `--yes` or `--depth=2`, by lower-case name.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Flags(HashMap<String, Option<String>>);
@@ -197,6 +203,17 @@ mod tests {
 
     fn all_triggers() -> Vec<String> {
         triggers(["!", "?"], UserId::new(111_111_111_111_111_111))
+    }
+
+    #[test]
+    fn reads_lists_of_ids() {
+        for list in ["1,2", " 1, 2 ,", "1 2", "[1, 2]", r#"["1","2"]"#, "'1,2'"] {
+            assert_eq!(ids(list), Some(vec![UserId::new(1), UserId::new(2)]), "{list}");
+        }
+        assert_eq!(ids(" "), Some(Vec::new()));
+        for list in ["1,mia", "<@1>", "-1", "1;2", "99999999999999999999999"] {
+            assert_eq!(ids(list), None, "{list}");
+        }
     }
 
     #[test]

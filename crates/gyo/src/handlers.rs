@@ -23,6 +23,7 @@ const EDIT_WINDOW: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 /// Largest file that `/gyo` runs.
 const LARGEST_FILE: usize = 1024 * 1024;
 
+const NOT_AN_OWNER: &str = "⚠️ Only the owners of this bot can use this.";
 const ENDED: &str = "This session has ended. Run it again.";
 
 impl<S: State> Console<S> {
@@ -32,8 +33,13 @@ impl<S: State> Console<S> {
         }
         let Some(text) = self.triggered(&message.content) else { return };
         if !self.is_owner(client.http(), message.author.id).await {
-            // No reply, so that nobody learns that there is a console.
             self.denied(message.author.id, Some(message.channel_id), message.guild_id);
+            if self.may_warn(message.author.id) {
+                let warning = plain(NOT_AN_OWNER).reply_to(message.id);
+                if let Err(error) = client.http().create_message(message.channel_id, warning).await {
+                    tracing::debug!(%error, "could not warn someone who is not an owner");
+                }
+            }
             return;
         }
         let session = self.sessions.create(
@@ -76,13 +82,16 @@ impl<S: State> Console<S> {
         self.audit(entry);
     }
 
-    /// Whether the user of an interaction may use the console. Others get no answer.
-    async fn admits(&self, ctx: &BaseContext<S>) -> bool {
+    /// Whether the user of an interaction may use the console. Others are told, unless the bot does not want that.
+    async fn admits(&self, ctx: &BaseContext<S>) -> Result<bool> {
         let owner = self.is_owner(ctx.http(), ctx.user().id).await;
         if !owner {
             self.denied(ctx.user().id, Some(ctx.channel_id()), ctx.guild_id());
+            if self.warnings.is_some() {
+                private(ctx, NOT_AN_OWNER).await?;
+            }
         }
-        owner
+        Ok(owner)
     }
 
     /// The session behind a control, if it is still there and belongs to the user.
@@ -133,7 +142,7 @@ impl From<CreateMessage> for PrivateAnswer {
 impl<S: State> Run<S> for Control {
     async fn run(self, ctx: ComponentContext<S>) -> Result {
         let console = console(&ctx)?;
-        if !console.admits(&ctx).await {
+        if !console.admits(&ctx).await? {
             return Ok(());
         }
         if console.sessions.get(&self.session).is_none() {
@@ -302,7 +311,7 @@ fn look_into(session: &Session, action: Action, picked: &str) -> bool {
 impl<S: State> Run<S> for PageForm {
     async fn run(self, ctx: ModalContext<S>) -> Result {
         let console = console(&ctx)?;
-        if !console.admits(&ctx).await {
+        if !console.admits(&ctx).await? {
             return Ok(());
         }
         let Some(session) = console.session(&ctx, &self.session).await? else { return Ok(()) };
@@ -320,7 +329,7 @@ impl<S: State> Run<S> for PageForm {
 impl<S: State> Run<S> for EditForm {
     async fn run(self, ctx: ModalContext<S>) -> Result {
         let console = console(&ctx)?;
-        if !console.admits(&ctx).await {
+        if !console.admits(&ctx).await? {
             return Ok(());
         }
         let Some(session) = console.session(&ctx, &self.session).await? else { return Ok(()) };
@@ -335,7 +344,7 @@ impl<S: State> Run<S> for EditForm {
 impl<S: State> Run<S> for SendForm {
     async fn run(self, ctx: ModalContext<S>) -> Result {
         let console = console(&ctx)?;
-        if !console.admits(&ctx).await {
+        if !console.admits(&ctx).await? {
             return Ok(());
         }
         let Some(session) = console.session(&ctx, &self.session).await? else { return Ok(()) };
@@ -366,7 +375,7 @@ pub(crate) struct Open {
 impl<S: State> Run<S> for Open {
     async fn run(self, ctx: Context<S>) -> Result {
         let console = console(&ctx)?;
-        if !console.admits(&ctx).await {
+        if !console.admits(&ctx).await? {
             return Ok(());
         }
         let name = self.mode.as_deref().unwrap_or("eval");
@@ -404,7 +413,7 @@ impl<S: State> Autocomplete<S> for ModeNames {
 impl<S: State> Run<S> for CodeForm {
     async fn run(self, ctx: ModalContext<S>) -> Result {
         let console = console(&ctx)?;
-        if !console.admits(&ctx).await {
+        if !console.admits(&ctx).await? {
             return Ok(());
         }
         let Some(mode) = console.modes.get(&self.mode).map(|mode| mode.name.clone()) else {

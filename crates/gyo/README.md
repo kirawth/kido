@@ -13,7 +13,7 @@ async fn main() -> kido::Result {
 }
 ```
 
-Write `!gyo`, `!g` or `@YourBot gyo` in a channel, followed by a mode or by code. Whoever owns the application in the Developer Portal is an owner without `.owner(..)`. In a team, that is its owner and its members with the role Admin or Developer.
+Write `!gyo`, `!g` or `@YourBot gyo` in a channel, followed by a mode or by code. Whoever owns the application in the Developer Portal is an owner without `.owner(..)`. In a team, that is its owner and its members with the role Admin or Developer; `.team_members(false)` leaves only its owner. `.owners_from_env("OWNER_IDS")` adds the users in a variable such as `OWNER_IDS=123,456`.
 
 A prefix other than a mention needs the message content intent, which has to be switched on in the Developer Portal. `Gyo::builder().slash_command()` adds `/gyo`, which works without it.
 
@@ -78,8 +78,8 @@ let gyo: Gyo = Gyo::builder()
 Whoever controls an owner's Discord account controls the console. Use two-factor authentication.
 
 - Only user IDs count, never roles or permissions. They are checked again for every button, menu and form.
-- If Discord does not say who owns the application, only the users given to `owner` get in.
-- Others get no answer. The audit hook hears about them.
+- If Discord does not say who owns the application, only the users given to `owner` and `owners_from_env` get in.
+- Others are told that only owners can use it. `.warn_others(false)` turns that off, and then they get no answer. The audit hook hears about them either way.
 - The bot's token, environment variables whose name sounds like a secret, and values given to `secret` are hidden in everything that is shown, also when they are encoded. This prevents accidents. It cannot stop an owner who wants a secret to get out.
 - Risky input, such as `rm -rf` or a `DELETE` without `WHERE`, asks first. This is a list of patterns against accidents, too, and not a sandbox.
 - `eval` acts as the bot, but scripts cannot reach files or programs. The feature `shell` is off by default because it gives owners the machine that the bot runs on. Turn it on only if that is acceptable, and run the bot as a user with few rights.

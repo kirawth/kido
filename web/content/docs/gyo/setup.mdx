@@ -22,9 +22,22 @@ Write `!gyo` or `!g`, followed by a mode or by code:
 
 ## Who can use it
 
-Whoever owns the application in the Developer Portal. In a team, that is its owner and its members with the role Admin or Developer. `.owner(user_id)` adds somebody else.
+Whoever owns the application in the Developer Portal. gyo asks Discord for the owner or the team, and asks again every ten minutes.
 
-Nobody else gets an answer. Read [security](/docs/gyo/security) before you add gyo to a bot that others use.
+| Setting | Who it lets in |
+|---|---|
+| `.application_owners(true)` | The owner of the application or of its team. This is the default |
+| `.team_members(true)` | The members of the team with the role Admin or Developer. This is the default; with `false`, only the owner of the team gets in |
+| `.owner(user_id)` | One more user |
+| `.owners_from_env("OWNER_IDS")` | The users in an environment variable |
+
+```sh title=".env"
+OWNER_IDS=123456789012345678,234567890123456789
+```
+
+The variable may be missing or empty. If there is anything but IDs in it, the bot does not start.
+
+Anybody else is told that only the owners can use it, for messages at most once in 30 seconds. `.warn_others(false)` turns that off, and then they get no answer. Read [security](/docs/gyo/security) before you add gyo to a bot that others use.
 
 ## Without a prefix
 

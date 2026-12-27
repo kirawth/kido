@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use gyo::{Gyo, Mode, Outcome, Output, RedisAdapter, SqlAdapter};
+use gyo::{Gyo, GyoBuilder, Mode, Outcome, Output, RedisAdapter, SqlAdapter};
 use kido::prelude::*;
 use kido_test::{FakeDiscord, Reply};
 use serde_json::{Value, json};
@@ -34,7 +34,7 @@ fn value(value: Value) -> Mode {
 
 #[tokio::test]
 async fn the_owner_gets_a_reply_and_nobody_else_does() {
-    let mut console = console(Gyo::builder().mode(echo())).await;
+    let mut console = console(Gyo::builder().mode(echo()).warn_others(false)).await;
     let id = console.write(OWNER, "!gyo echo hello \"x y\" --z").await;
     let reply = console.reply().await;
     assert!(text(&reply).starts_with("```\nhello \"x y\" --z\n```\n-# ✅ echo · "), "{reply}");
@@ -61,7 +61,7 @@ async fn the_owner_gets_a_reply_and_nobody_else_does() {
 #[tokio::test]
 async fn nobody_gets_in_when_the_owner_is_unknown() {
     let discord = FakeDiscord::start().await;
-    let (bot, log) = bot(Gyo::builder().mode(echo()));
+    let (bot, log) = bot(Gyo::builder().mode(echo()).warn_others(false));
     let mut console = Console { bot: start_with(discord, bot).await, log, next: 5000 };
     console.bot.discord.rest.always("GET", "/applications/@me", Reply::status(403));
     console.write(OWNER, "!gyo echo 1").await;
@@ -74,8 +74,8 @@ async fn nobody_gets_in_when_the_owner_is_unknown() {
     console.bot.stop().await;
 }
 
-#[tokio::test]
-async fn the_team_decides_who_owns_the_application() {
+/// A bot whose application belongs to a team, which user 21 owns.
+async fn owned_by_team(gyo: GyoBuilder) -> Console {
     let discord = FakeDiscord::start().await;
     let member = |id: &str, role: &str, state: u8| json!({ "user": user(id), "role": role, "membership_state": state, "team_id": "3" });
     let members = json!([
@@ -94,8 +94,13 @@ async fn the_team_decides_who_owns_the_application() {
             "team": { "id": "3", "name": "team", "owner_user_id": "21", "members": members, "icon": null },
         })),
     );
-    let (bot, log) = bot(Gyo::builder().mode(echo()).owner(UserId::new(30)));
-    let mut console = Console { bot: start_with(discord, bot).await, log, next: 5000 };
+    let (bot, log) = bot(gyo.mode(echo()).warn_others(false));
+    Console { bot: start_with(discord, bot).await, log, next: 5000 }
+}
+
+#[tokio::test]
+async fn the_team_decides_who_owns_the_application() {
+    let mut console = owned_by_team(Gyo::builder().owner(UserId::new(30))).await;
     for id in ["21", "22", "23", "30"] {
         console.write(id, "!gyo echo in").await;
         assert!(text(&console.reply().await).contains("\nin\n"), "{id}");
@@ -108,8 +113,47 @@ async fn the_team_decides_who_owns_the_application() {
 }
 
 #[tokio::test]
+async fn team_members_can_be_left_out() {
+    let mut console = owned_by_team(Gyo::builder().team_members(false).owner(UserId::new(30))).await;
+    for id in ["21", "30"] {
+        console.write(id, "!gyo echo in").await;
+        assert!(text(&console.reply().await).contains("\nin\n"), "{id}");
+    }
+    for id in ["20", "22", "23", "24", "25", "26", "3"] {
+        console.write(id, "!gyo echo in").await;
+    }
+    console.nothing_was_sent().await;
+    console.bot.stop().await;
+}
+
+// Tests cannot set environment variables without unsafe code, so these use some that Cargo sets.
+#[tokio::test]
+async fn owners_come_from_the_environment() {
+    let owner = env!("CARGO_PKG_VERSION_MAJOR");
+    let gyo = Gyo::builder()
+        .mode(echo())
+        .owners_from_env("CARGO_PKG_VERSION_MAJOR")
+        .owners_from_env("GYO_NOT_SET")
+        .warn_others(false);
+    let mut console = console(gyo).await;
+    console.write(owner, "!gyo echo in").await;
+    assert!(text(&console.reply().await).contains("\nin\n"));
+    console.write("99", "!gyo echo in").await;
+    console.nothing_was_sent().await;
+    console.bot.stop().await;
+}
+
+#[tokio::test]
+async fn a_bot_with_unreadable_owners_does_not_start() {
+    let (bot, _) = bot(Gyo::builder().owners_from_env("CARGO_PKG_NAME"));
+    let error = bot.run().await.expect_err("the name is not an ID").to_string();
+    assert!(error.contains("`CARGO_PKG_NAME` needs the IDs"), "{error}");
+}
+
+#[tokio::test]
 async fn application_owners_can_be_left_out() {
-    let mut console = console(Gyo::builder().mode(echo()).application_owners(false).owner(UserId::new(30))).await;
+    let mut console =
+        console(Gyo::builder().mode(echo()).application_owners(false).owner(UserId::new(30)).warn_others(false)).await;
     console.write(OWNER, "!gyo echo 1").await;
     console.nothing_was_sent().await;
     console.write("30", "!gyo echo 1").await;
@@ -133,7 +177,8 @@ async fn bots_and_webhooks_are_ignored() {
 
 #[tokio::test]
 async fn owners_are_checked_on_every_control_and_form() {
-    let mut console = console(Gyo::builder().mode(lines(200)).slash_command().owner(UserId::new(30))).await;
+    let mut console =
+        console(Gyo::builder().mode(lines(200)).slash_command().owner(UserId::new(30)).warn_others(false)).await;
     let reply = console.say("!gyo lines").await;
     let ids: Vec<_> =
         controls(&reply).iter().map(|control| control["custom_id"].as_str().unwrap().to_owned()).collect();
@@ -155,6 +200,31 @@ async fn owners_are_checked_on_every_control_and_form() {
     assert_eq!(answer["data"]["content"], "These controls belong to someone else.");
     assert_eq!(answer["data"]["flags"], 64);
     console.nothing_was_sent().await;
+    console.bot.stop().await;
+}
+
+#[tokio::test]
+async fn others_are_told_that_they_are_not_owners() {
+    const WARNING: &str = "⚠️ Only the owners of this bot can use this.";
+    let mut console = console(Gyo::builder().mode(echo())).await;
+    let id = console.write(MIA, "!gyo echo 1").await;
+    let warning = console.reply().await;
+    assert_eq!((text(&warning), &warning["message_reference"]["message_id"]), (WARNING, &json!(id)));
+    assert_eq!(warning["allowed_mentions"], json!({ "parse": [], "replied_user": false }));
+
+    // Only the user sees the answer to a control, so that one always comes.
+    let reply = console.say("!gyo echo 1").await;
+    for _ in 0..2 {
+        let id = console.use_by(MIA, &control(&reply, "delete"), Value::Null).await;
+        let answer = console.bot.response(&id).await;
+        assert_eq!((&answer["data"]["content"], &answer["data"]["flags"]), (&json!(WARNING), &json!(64)));
+    }
+
+    // Nobody can make the bot flood a channel, but someone else still gets an answer.
+    console.write(MIA, "!gyo echo 1").await;
+    console.nothing_was_sent().await;
+    console.write("99", "!gyo echo 1").await;
+    assert_eq!(text(&console.reply().await), WARNING);
     console.bot.stop().await;
 }
 
