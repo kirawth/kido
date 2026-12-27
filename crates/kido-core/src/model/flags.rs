@@ -253,3 +253,18 @@ flags! {
 }
 
 patch_param!(Permissions, MemberFlags, ChannelFlags, SystemChannelFlags, MessageFlags, ApplicationFlags);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_has_only_known_bits_and_unknown_ones_are_kept() {
+        // Discord closes the connection when an intent does not exist.
+        assert_eq!(Intents::all().bits(), 0x331_FFFF);
+        assert!(!(!Intents::GUILDS).contains(Intents::GUILDS));
+        let read: Permissions = serde_json::from_str("\"9223372036854775809\"").unwrap();
+        assert_eq!(serde_json::to_string(&read).unwrap(), "\"9223372036854775809\"");
+        assert_eq!((read - Permissions::CREATE_INSTANT_INVITE).bits(), 1 << 63);
+    }
+}

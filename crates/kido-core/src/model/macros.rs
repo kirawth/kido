@@ -125,7 +125,6 @@ macro_rules! flags {
             #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
             pub struct $name: u64 {
                 $(#[doc = concat!("`", stringify!($flag), "`")] $(#[$($doc)*])* const $flag = 1 << $bit;)*
-                const _ = !0;
             }
         }
 
