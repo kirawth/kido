@@ -5,6 +5,7 @@ mod dispatch;
 mod prefix;
 mod register;
 pub(crate) mod routes;
+mod webhook;
 
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
@@ -25,12 +26,14 @@ pub(crate) use routes::{parse_component, parse_modal};
 use crate::cache::Caches;
 use crate::collector::Collectors;
 use crate::context::BaseContext;
+use crate::endpoint::{Endpoint, PublicKey};
 use crate::gateway::{GatewayError, Shards};
 use crate::http::{Http, HttpError, Raw};
 use crate::middleware::{Cooldowns, MiddlewareInfo};
 use crate::model::{ApplicationId, GuildId, Intents, UserId};
 use crate::{BoxFuture, Error};
 use routes::Routes;
+use webhook::Intake;
 
 /// How long handlers may finish their work when the bot stops.
 const GRACE: Duration = Duration::from_secs(10);
@@ -218,6 +221,8 @@ pub struct Running<S> {
     shards: JoinSet<Result<(), GatewayError>>,
     dispatchers: JoinSet<()>,
     stop_hooks: Vec<Hook<S>>,
+    intake: Intake,
+    public_key: String,
 }
 
 impl<S> fmt::Debug for Running<S> {
@@ -230,6 +235,43 @@ impl<S> Running<S> {
     /// A handle to the bot.
     pub fn client(&self) -> &Client<S> {
         &self.client
+    }
+
+    /// Receives interactions over HTTP. See [`endpoint`](crate::endpoint).
+    ///
+    /// Enter the URL as "Interactions Endpoint URL" in the Developer Portal. From then on, Discord no
+    /// longer sends interactions through the gateway.
+    pub fn interactions(&self) -> Result<Endpoint, ClientError> {
+        Ok(self.intake.clone().interactions(self.public_key()?))
+    }
+
+    /// Receives webhook events over HTTP, for the handlers from [`ClientBuilder::event`]. See
+    /// [`endpoint`](crate::endpoint).
+    ///
+    /// Enter the URL in the Developer Portal under Webhooks and pick the events there. An event counts
+    /// as received before its handler runs, so Discord does not repeat it if the handler fails.
+    pub fn webhook_events(&self) -> Result<Endpoint, ClientError> {
+        Ok(self.intake.clone().webhook_events(self.public_key()?))
+    }
+
+    fn public_key(&self) -> Result<PublicKey, ClientError> {
+        let problem = |error| ClientError::Setup(vec![format!("Discord sent no usable public key: {error}")]);
+        self.public_key.parse().map_err(problem)
+    }
+
+    /// Like [`wait`](Self::wait), and also stops the bot on Ctrl+C or SIGTERM.
+    pub async fn run(self) -> Result<(), ClientError> {
+        let client = self.client.clone();
+        let waiting = self.wait();
+        tokio::pin!(waiting);
+        tokio::select! {
+            result = &mut waiting => return result,
+            () = shutdown_signal() => {
+                tracing::info!("stopping");
+                client.stop();
+            }
+        }
+        waiting.await
     }
 
     /// Waits until the bot has stopped, because of [`Client::stop`] or because a shard cannot go on.
@@ -253,5 +295,29 @@ impl<S> Running<S> {
             tracing::warn!("the last changes to the cache could not be stored in time");
         }
         result
+    }
+}
+
+/// Resolves on Ctrl+C or SIGTERM.
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        if tokio::signal::ctrl_c().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    };
+    #[cfg(unix)]
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut signal) => {
+                signal.recv().await;
+            }
+            Err(_) => std::future::pending::<()>().await,
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+    tokio::select! {
+        () = ctrl_c => {}
+        () = terminate => {}
     }
 }

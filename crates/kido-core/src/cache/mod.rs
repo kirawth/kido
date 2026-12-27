@@ -264,6 +264,10 @@ impl Caches {
         Ok(())
     }
 
+    pub(crate) fn is_empty(&self) -> bool {
+        self.kept.is_empty()
+    }
+
     pub(crate) fn want(&self, wanted: &mut Wanted) -> Intents {
         self.kept.values().fold(Intents::empty(), |intents, kept| {
             kept.events.iter().for_each(|&event| wanted.add_decoder(event));

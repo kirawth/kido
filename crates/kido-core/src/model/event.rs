@@ -1,4 +1,4 @@
-//! Events received from the gateway.
+//! Events received from the gateway or as webhook events over HTTP.
 //!
 //! Every event is a type that implements [`Event`]. Events whose payload is a plain Discord object
 //! wrap it and dereference to it, so a [`MessageCreate`] can be used like a [`Message`].
@@ -11,17 +11,17 @@ use serde::de::DeserializeOwned;
 use super::presence::Presence;
 use super::*;
 
-/// A gateway event.
+/// Something that happened on Discord.
 pub trait Event: DeserializeOwned + Send + Sync + 'static {
     /// Which event this is.
     const KIND: EventKind;
-    /// Intents that make Discord send it. Empty if it is always sent.
+    /// Intents that make the gateway send it. Empty if it is always sent, or only over HTTP.
     const INTENTS: Intents;
 }
 
 macro_rules! events {
     ($($variant:ident = $name:literal $(($($intent:ident)|+))?,)*) => {
-        /// Names every gateway event.
+        /// Names every event.
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
         #[repr(u8)]
         #[non_exhaustive]
@@ -139,6 +139,32 @@ events! {
     VoiceStateUpdate = "VOICE_STATE_UPDATE" (GUILD_VOICE_STATES),
     VoiceServerUpdate = "VOICE_SERVER_UPDATE",
     WebhooksUpdate = "WEBHOOKS_UPDATE" (GUILD_WEBHOOKS),
+    ApplicationAuthorized = "APPLICATION_AUTHORIZED",
+    ApplicationDeauthorized = "APPLICATION_DEAUTHORIZED",
+    LobbyMessageCreate = "LOBBY_MESSAGE_CREATE",
+    LobbyMessageUpdate = "LOBBY_MESSAGE_UPDATE",
+    LobbyMessageDelete = "LOBBY_MESSAGE_DELETE",
+    GameDirectMessageCreate = "GAME_DIRECT_MESSAGE_CREATE",
+    GameDirectMessageUpdate = "GAME_DIRECT_MESSAGE_UPDATE",
+    GameDirectMessageDelete = "GAME_DIRECT_MESSAGE_DELETE",
+}
+
+impl EventKind {
+    /// Webhook events, which Discord sends over HTTP. The three about entitlements also come through
+    /// the gateway.
+    pub const WEBHOOK: &'static [Self] = &[
+        Self::ApplicationAuthorized,
+        Self::ApplicationDeauthorized,
+        Self::EntitlementCreate,
+        Self::EntitlementUpdate,
+        Self::EntitlementDelete,
+        Self::LobbyMessageCreate,
+        Self::LobbyMessageUpdate,
+        Self::LobbyMessageDelete,
+        Self::GameDirectMessageCreate,
+        Self::GameDirectMessageUpdate,
+        Self::GameDirectMessageDelete,
+    ];
 }
 
 macro_rules! wrappers {
@@ -235,6 +261,16 @@ wrappers! {
     UserUpdate(User);
     /// Someone joined, left or changed their state in a voice channel.
     VoiceStateUpdate(VoiceState);
+    /// A message was sent in a lobby. Only sent over HTTP.
+    LobbyMessageCreate(LobbyMessage);
+    /// A message in a lobby was edited. Only sent over HTTP.
+    LobbyMessageUpdate(LobbyMessage);
+    /// A user of a game with the Social SDK sent a direct message. Only sent over HTTP.
+    GameDirectMessageCreate(GameDirectMessage);
+    /// Such a direct message was edited. Only sent over HTTP.
+    GameDirectMessageUpdate(GameDirectMessage);
+    /// Such a direct message was deleted. Only sent over HTTP.
+    GameDirectMessageDelete(GameDirectMessage);
 }
 
 object! {
@@ -671,7 +707,7 @@ object! {
 object! {
     /// The voice server for a guild was assigned or changed.
     pub struct VoiceServerUpdate {
-        pub token: String,
+        pub token: Secret,
         pub guild_id: GuildId,
         /// `None` while Discord looks for a new server.
         pub endpoint: Option<String>,
@@ -683,6 +719,54 @@ object! {
     pub struct WebhooksUpdate {
         pub guild_id: GuildId,
         pub channel_id: ChannelId,
+    }
+}
+
+object! {
+    /// Someone added the application to a guild or to their account. Only sent over HTTP.
+    pub struct ApplicationAuthorized {
+        /// `None` if the user only logged in with OAuth2.
+        pub integration_type: Option<InstallationKind>,
+        pub user: User,
+        pub scopes: Vec<OAuth2Scope>,
+        /// Set if it was added to a guild.
+        pub guild: Option<Box<Guild>>,
+    }
+}
+
+object! {
+    /// Someone took their authorization back. Tokens for this user no longer work. Only sent over HTTP.
+    pub struct ApplicationDeauthorized {
+        pub user: User,
+    }
+}
+
+object! {
+    /// A message in a lobby was deleted. Only sent over HTTP.
+    pub struct LobbyMessageDelete {
+        pub id: MessageId,
+        pub lobby_id: LobbyId,
+    }
+}
+
+object! {
+    /// A direct message during a session of the Social SDK. It dereferences to the [`Message`].
+    pub struct GameDirectMessage {
+        #[serde(flatten)]
+        pub message: Message,
+        /// The channel with its recipients.
+        pub channel: Option<Box<Channel>>,
+        pub recipient_id: Option<UserId>,
+        /// The lobby, for messages in a linked channel.
+        pub lobby_id: Option<LobbyId>,
+    }
+}
+
+impl Deref for GameDirectMessage {
+    type Target = Message;
+
+    fn deref(&self) -> &Message {
+        &self.message
     }
 }
 

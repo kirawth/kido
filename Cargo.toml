@@ -39,6 +39,7 @@ syn = "2.0"
 thiserror = "2.0.12"
 tokio = { version = "1.44", features = ["macros", "net", "rt", "signal", "sync", "time"] }
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
+tower-service = "0.3"
 tracing = { version = "0.1.41", default-features = false, features = ["std"] }
 
 [workspace.lints.rust]

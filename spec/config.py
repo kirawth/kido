@@ -339,6 +339,7 @@ ENUMS = {
     "InteractionType": _enum("interaction", "InteractionTypes"),
     "InteractionResponseType": _enum("interaction", "InteractionCallbackTypes", [("PREMIUM_REQUIRED", 10)]),
     "InteractionContext": _enum("interaction", "InteractionContextType"),
+    "IneligibilityReason": _enum("interaction", "SKUIneligibilityReason"),
     "InstallationKind": _enum("interaction", "ApplicationIntegrationType"),
     "CommandType": _enum("interaction", "ApplicationCommandType"),
     "CommandHandler": _enum("interaction", "ApplicationCommandHandler"),

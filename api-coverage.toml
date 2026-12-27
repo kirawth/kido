@@ -1,11 +1,12 @@
 # What of Discord's API Kido covers. A test compares this file with the pinned spec, the gateway
 # events and the code, so it cannot be out of date. The website's coverage table is made from it.
 
-# Not in Kido yet, by the version that will add it.
-[planned."2.0"]
-# PING arrives only over HTTP. The other belongs to the Social SDK.
-interaction_types = ["PING", "SOCIAL_LAYER_SKU_PURCHASE_ELIGIBILITY"]
-interaction_responses = ["PONG", "SOCIAL_LAYER_SKU_PURCHASE_ELIGIBILITY"]
+# What Discord lists but does not send to applications yet.
+[unavailable]
+webhook_events = ["QUEST_USER_ENROLLMENT"]
+
+# From the docs, because the spec does not list them.
+[documented]
 webhook_events = [
     "APPLICATION_AUTHORIZED",
     "APPLICATION_DEAUTHORIZED",
@@ -20,9 +21,6 @@ webhook_events = [
     "GAME_DIRECT_MESSAGE_UPDATE",
     "GAME_DIRECT_MESSAGE_DELETE",
 ]
-
-# From the docs, because the spec does not list them.
-[documented]
 gateway_events = [
     "HELLO",
     "READY",

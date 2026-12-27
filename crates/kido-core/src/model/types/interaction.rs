@@ -40,6 +40,15 @@ pub enum InteractionContext {
 }
 
 int_enum! {
+/// Discord ineligibility reason.
+pub enum IneligibilityReason {
+    Other = 0,
+    OwnsSkuOrBundleComponent = 1,
+    PlatformRestriction = 2,
+}
+}
+
+int_enum! {
 /// Discord installation kind.
 pub enum InstallationKind {
     GuildInstall = 0,

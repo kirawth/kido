@@ -42,7 +42,7 @@ struct Seen {
 }
 
 struct Event {
-    shard: u32,
+    shard: Option<u32>,
     name: String,
     data: String,
 }
@@ -247,7 +247,10 @@ async fn follow_events<S: State>(ctx: &ModeContext<S>, watch: Arc<Watch>) -> Out
             if log.lines.len() == SHOWN {
                 log.lines.pop_front();
             }
-            log.lines.push_back(format!("#{} {}{}", event.shard, event.name, about(&data)));
+            log.lines.push_back(match event.shard {
+                Some(shard) => format!("#{shard} {}{}", event.name, about(&data)),
+                None => format!("HTTP {}{}", event.name, about(&data)),
+            });
             *log.counts.entry(event.name.clone()).or_default() += 1;
         }
         live.update();

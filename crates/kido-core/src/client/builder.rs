@@ -2,23 +2,24 @@ use std::any::TypeId;
 use std::fmt;
 use std::sync::Arc;
 
-use tokio::sync::{Semaphore, watch};
+use tokio::sync::{Semaphore, mpsc, watch};
 use tokio::task::JoinSet;
 
 use super::dispatch::{self, Dispatch, ErrorHook, EventHandler, GlobalMiddleware};
 use super::routes::Routes;
+use super::webhook::Intake;
 use super::{Client, ClientError, ErrorContext, Extensions, Hook, MiddlewareObserver, Running, Shared, register};
 use crate::cache::{Caches, Caching};
 use crate::collector::Collectors;
 use crate::command::Complete;
 use crate::component::Component;
 use crate::context::BaseContext;
-use crate::gateway::{self, RawEvent, Settings, Started, Wanted};
+use crate::gateway::{self, EVENT_QUEUE, RawEvent, Settings, Shards, Started, Wanted};
 use crate::handler::{Run, State};
 use crate::http::{Http, RequestInfo};
 use crate::middleware::{Cooldowns, Flow, Middleware, MiddlewareInfo};
 use crate::modal::Modal;
-use crate::model::event::{Event, InteractionCreate, MessageCreate};
+use crate::model::event::{Event, EventKind, InteractionCreate, MessageCreate};
 use crate::model::presence::UpdatePresence;
 use crate::model::*;
 use crate::plugin::Plugin;
@@ -45,6 +46,7 @@ pub struct ClientBuilder<S> {
     extensions: Extensions,
     intents: Intents,
     presence: Option<UpdatePresence>,
+    gateway: bool,
     shards: Option<u32>,
     max_handlers: usize,
     dev_guild: Option<GuildId>,
@@ -86,6 +88,7 @@ impl ClientBuilder<()> {
         builder.prefixes = self.prefixes;
         builder.intents = self.intents;
         builder.presence = self.presence;
+        builder.gateway = self.gateway;
         builder.shards = self.shards;
         builder.max_handlers = self.max_handlers;
         builder.dev_guild = self.dev_guild;
@@ -110,6 +113,7 @@ impl<S: State> ClientBuilder<S> {
             extensions: Extensions::new(),
             intents: Intents::empty(),
             presence: None,
+            gateway: true,
             shards: None,
             max_handlers: MAX_HANDLERS,
             dev_guild: None,
@@ -247,6 +251,14 @@ impl<S: State> ClientBuilder<S> {
         self
     }
 
+    /// Whether to connect to the gateway, which is the default.
+    ///
+    /// Without it, the bot only gets what arrives over HTTP: see [`endpoint`](crate::endpoint).
+    pub fn gateway(mut self, connect: bool) -> Self {
+        self.gateway = connect;
+        self
+    }
+
     /// Sets the number of shards. Without it, Discord's recommendation is used.
     pub fn shards(mut self, shards: u32) -> Self {
         self.shards = Some(shards);
@@ -342,6 +354,22 @@ impl<S: State> ClientBuilder<S> {
         self
     }
 
+    /// Everything here would silently do nothing.
+    fn check_without_gateway(&mut self) {
+        let over_http = |kind: &EventKind| *kind == InteractionCreate::KIND || EventKind::WEBHOOK.contains(kind);
+        for (kind, handlers) in EventKind::ALL.iter().zip(&self.events) {
+            if !handlers.is_empty() && !over_http(kind) {
+                self.problems.push(format!("{} only comes through the gateway, which is switched off", kind.name()));
+            }
+        }
+        if !self.prefixes.is_empty() {
+            self.problems.push("prefix commands need the gateway, which is switched off".into());
+        }
+        if !self.caches.is_empty() {
+            self.problems.push("the cache is filled by the gateway, which is switched off".into());
+        }
+    }
+
     /// Finds mistakes before anything is sent, and settles what to ask the gateway for.
     fn prepare(&mut self) -> Result<(), ClientError> {
         if self.token.trim().is_empty() {
@@ -349,6 +377,9 @@ impl<S: State> ClientBuilder<S> {
         }
         if self.prefixes.iter().any(|prefix| prefix.trim().is_empty()) {
             self.problems.push("a prefix is empty, so every message would be a command".into());
+        }
+        if !self.gateway {
+            self.check_without_gateway();
         }
         if !self.problems.is_empty() {
             return Err(ClientError::Setup(std::mem::take(&mut self.problems)));
@@ -382,6 +413,8 @@ impl<S: State> ClientBuilder<S> {
     }
 
     /// Starts the bot and returns once its shards are connecting.
+    ///
+    /// [`Running::run`] then keeps it going until it is told to stop.
     pub async fn start(mut self) -> Result<Running<S>, ClientError> {
         self.prepare()?;
         let mut http = Http::builder(&self.token);
@@ -398,14 +431,22 @@ impl<S: State> ClientBuilder<S> {
         if self.register {
             register::register(&http, application.id, &self.routes, self.dev_guild).await?;
         }
-        let gateway = http.get_gateway_bot().await.map_err(failed("get the gateway address"))?;
-
         let (stop, stopped) = watch::channel(false);
         let collectors = Collectors::default();
         self.wanted.message_collectors = collectors.messages.count.clone();
-        let token = self.token.trim().trim_start_matches("Bot ").into();
-        let settings = Settings { token, intents: self.intents, presence: self.presence, shards: self.shards };
-        let Started { shards, events, tasks } = gateway::start(&gateway, settings, self.wanted, &stopped);
+        let wanted = Arc::new(self.wanted);
+        let Started { shards, mut events, tasks } = if self.gateway {
+            let gateway = http.get_gateway_bot().await.map_err(failed("get the gateway address"))?;
+            let token = self.token.trim().trim_start_matches("Bot ").into();
+            let settings = Settings { token, intents: self.intents, presence: self.presence, shards: self.shards };
+            gateway::start(&gateway, settings, wanted.clone(), &stopped)
+        } else {
+            Started { shards: Shards::none(), events: Vec::new(), tasks: JoinSet::new() }
+        };
+        // Requests over HTTP are one more source of events.
+        let (requests, received) = mpsc::channel(EVENT_QUEUE);
+        events.push(received);
+        let intake = Intake::new(&requests, wanted);
 
         let client = Client(Arc::new(Shared {
             http,
@@ -438,21 +479,18 @@ impl<S: State> ClientBuilder<S> {
         for events in events {
             dispatchers.spawn(dispatch::run(client.clone(), dispatch.clone(), events));
         }
-        Ok(Running { client, shards: tasks, dispatchers, stop_hooks: self.stop_hooks })
+        let stopping = client.clone();
+        dispatchers.spawn(async move {
+            stopping.stopping().await;
+            drop(requests);
+        });
+        let public_key = application.verify_key.unwrap_or_default();
+        Ok(Running { client, shards: tasks, dispatchers, stop_hooks: self.stop_hooks, intake, public_key })
     }
 
     /// Runs the bot until Ctrl+C, SIGTERM, [`Client::stop`] or an error that reconnecting cannot fix.
     pub async fn run(self) -> Result {
-        let running = self.start().await?;
-        let client = running.client().clone();
-        let signal = tokio::spawn(async move {
-            shutdown_signal().await;
-            tracing::info!("stopping");
-            client.stop();
-        });
-        let result = running.wait().await;
-        signal.abort();
-        Ok(result?)
+        Ok(self.start().await?.run().await?)
     }
 }
 
@@ -469,29 +507,5 @@ async fn default_error_hook<S: State>(ctx: ErrorContext<S>, error: Error) {
         if let Err(error) = ctx.reply(message).await {
             tracing::debug!(%error, "could not tell the user about an error");
         }
-    }
-}
-
-/// Resolves on Ctrl+C or SIGTERM.
-async fn shutdown_signal() {
-    let ctrl_c = async {
-        if tokio::signal::ctrl_c().await.is_err() {
-            std::future::pending::<()>().await;
-        }
-    };
-    #[cfg(unix)]
-    let terminate = async {
-        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
-            Ok(mut signal) => {
-                signal.recv().await;
-            }
-            Err(_) => std::future::pending::<()>().await,
-        }
-    };
-    #[cfg(not(unix))]
-    let terminate = std::future::pending::<()>();
-    tokio::select! {
-        () = ctrl_c => {}
-        () = terminate => {}
     }
 }

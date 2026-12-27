@@ -33,8 +33,8 @@ fn coverage() -> Table {
 /// A list from every planned version together.
 fn planned(name: &str) -> Set {
     let coverage = coverage();
-    let versions = coverage["planned"].as_table().unwrap();
-    versions.values().filter_map(|version| version.get(name)).flat_map(strings).collect()
+    let versions = coverage.get("planned").and_then(toml::Value::as_table);
+    versions.into_iter().flat_map(Table::values).filter_map(|version| version.get(name)).flat_map(strings).collect()
 }
 
 fn documented(name: &str) -> Set {
@@ -127,8 +127,7 @@ fn every_interaction_and_response_type_is_there_or_planned() {
             json!({ "id": "1", "name": "a", "type": 1, "custom_id": "a", "component_type": 2, "components": [] });
         let interaction = json!({ "id": "1", "application_id": "1", "type": kind, "token": "a", "data": data });
         let interaction: Interaction = serde_json::from_value(interaction).unwrap();
-        use InteractionData::{Autocomplete, Command, Component, Modal};
-        matches!(interaction.data, Command(_) | Component(_) | Autocomplete(_) | Modal(_))
+        !matches!(interaction.data, InteractionData::Unknown(_))
     });
 
     let responses = [
@@ -139,15 +138,23 @@ fn every_interaction_and_response_type_is_there_or_planned() {
         InteractionResponse::Autocomplete(Vec::new()),
         InteractionResponse::Modal(ModalForm::default()),
         InteractionResponse::LaunchActivity,
+        InteractionResponse::PurchaseEligibility(PurchaseEligibility::allow()),
     ];
+    // The endpoint answers pings on its own.
+    const PONG: u32 = 1;
     let responses = responses.map(|response| serde_json::to_value(response).unwrap()["type"].as_u64().unwrap() as u32);
-    check("InteractionCallbackTypes", &planned("interaction_responses"), |kind| responses.contains(&kind));
+    check("InteractionCallbackTypes", &planned("interaction_responses"), |kind| {
+        kind == PONG || responses.contains(&kind)
+    });
 }
 
 #[test]
-fn every_gateway_event_has_a_type() {
+fn every_event_has_a_type() {
+    let names = |kinds: &[EventKind]| kinds.iter().map(|kind| kind.name().to_owned()).collect::<Set>();
     // These three are opcodes of their own and handled inside the gateway.
-    let opcodes = ["HELLO", "RECONNECT", "INVALID_SESSION"].map(str::to_owned);
-    let events: Set = EventKind::ALL.iter().map(|kind| kind.name().to_owned()).chain(opcodes).collect();
-    assert_eq!(events, documented("gateway_events"));
+    let opcodes = Set::from(["HELLO", "RECONNECT", "INVALID_SESSION"].map(str::to_owned));
+    let unavailable: Set = strings(&coverage()["unavailable"]["webhook_events"]).into_iter().collect();
+    assert_eq!(&names(EventKind::WEBHOOK) | &unavailable, documented("webhook_events"));
+    let events = &names(EventKind::ALL) | &opcodes;
+    assert_eq!(&events | &unavailable, &documented("gateway_events") | &documented("webhook_events"));
 }

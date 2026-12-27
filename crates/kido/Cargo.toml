@@ -34,10 +34,13 @@ kido-redis = { workspace = true, optional = true }
 serde_json.workspace = true
 
 [dev-dependencies]
+http-body-util.workspace = true
+hyper.workspace = true
 kido-test = { path = "../kido-test" }
 serde.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }
+tower-service.workspace = true
 trybuild = "1.0"
 
 [lints]

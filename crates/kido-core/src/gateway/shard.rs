@@ -269,7 +269,7 @@ impl Runner {
         }
         if let (Step::Event, Some(name)) = (&step, &payload.name) {
             for observe in &self.wanted.observers {
-                observe(&RawEvent { shard: self.id, name, data: payload.data });
+                observe(&RawEvent { shard: Some(self.id), name, data: payload.data });
             }
             *waiting = self.pass_on(name, payload.data);
         }

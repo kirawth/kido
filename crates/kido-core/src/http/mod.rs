@@ -161,9 +161,12 @@ impl std::fmt::Debug for Http {
 
 /// A header with credentials. `None` if there are none, or if they hold characters no token has.
 fn authorization(scheme: &str, credentials: &str) -> Option<HeaderValue> {
+    if credentials.is_empty() {
+        return None;
+    }
     let mut value = HeaderValue::from_str(&format!("{scheme} {credentials}")).ok()?;
     value.set_sensitive(true);
-    Some(value).filter(|_| !credentials.is_empty())
+    Some(value)
 }
 
 impl Http {

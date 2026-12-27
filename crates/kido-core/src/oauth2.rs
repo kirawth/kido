@@ -126,10 +126,12 @@ impl OAuth2 {
             return Err(OAuth2Error::Denied { error, description: callback.error_description });
         }
         let code = callback.code.ok_or(OAuth2Error::NoCode)?;
-        let mut body = json!({ "grant_type": "authorization_code", "code": code, "redirect_uri": self.redirect_uri });
-        if let Some(verifier) = &login.verifier {
-            body["code_verifier"] = json!(verifier);
-        }
+        let body = json!({
+            "grant_type": "authorization_code",
+            "code": code,
+            "redirect_uri": self.redirect_uri,
+            "code_verifier": login.verifier,
+        });
         Ok(self.token(&body).await?)
     }
 
@@ -227,31 +229,21 @@ impl Authorize<'_> {
     pub fn start(self) -> Result<(String, Login), OAuth2Error> {
         let pkce = self.pkce && !self.scopes.contains(&OAuth2Scope::RoleConnectionsWrite);
         let login = Login { state: random()?, verifier: pkce.then(random).transpose()? };
-        let mut query = json!({
+        let challenge = |verifier: &Secret| URL_SAFE_NO_PAD.encode(digest(&SHA256, verifier.expose().as_bytes()));
+        let query = json!({
             "client_id": self.client.client_id,
             "redirect_uri": self.client.redirect_uri,
             "response_type": "code",
             "scope": join(&self.scopes),
             "state": login.state,
+            "code_challenge": login.verifier.as_ref().map(challenge),
+            "code_challenge_method": pkce.then_some("S256"),
+            "prompt": self.prompt.map(|prompt| if prompt == Prompt::Consent { "consent" } else { "none" }),
+            "permissions": self.permissions,
+            "guild_id": self.guild.map(|(guild, _)| guild),
+            "disable_guild_select": self.guild.map(|(_, fixed)| fixed),
+            "integration_type": self.install,
         });
-        if let Some(verifier) = &login.verifier {
-            let challenge = URL_SAFE_NO_PAD.encode(digest(&SHA256, verifier.expose().as_bytes()));
-            query["code_challenge"] = json!(challenge);
-            query["code_challenge_method"] = json!("S256");
-        }
-        if let Some(prompt) = self.prompt {
-            query["prompt"] = json!(if prompt == Prompt::Consent { "consent" } else { "none" });
-        }
-        if let Some(permissions) = self.permissions {
-            query["permissions"] = json!(permissions);
-        }
-        if let Some((guild, fixed)) = self.guild {
-            query["guild_id"] = json!(guild);
-            query["disable_guild_select"] = json!(fixed);
-        }
-        if let Some(install) = self.install {
-            query["integration_type"] = json!(install);
-        }
         Ok((format!("{AUTHORIZE_URL}?{}", encode(&query)?), login))
     }
 }

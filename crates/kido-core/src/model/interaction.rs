@@ -75,6 +75,9 @@ pub enum InteractionData {
     Component(Box<ComponentData>),
     /// A modal was submitted.
     Modal(Box<ModalData>),
+    /// Discord asks whether a user may buy an SKU of the Social SDK. The answer is
+    /// [`InteractionResponse::PurchaseEligibility`]. Discord does not document the data, so this is JSON.
+    PurchaseEligibility(Value),
     /// A type added by Discord after this version of Kido, as raw JSON.
     Unknown(Value),
 }
@@ -253,6 +256,7 @@ impl<'de> Deserialize<'de> for Interaction {
                 InteractionType::ApplicationCommandAutocomplete => InteractionData::Autocomplete(read(data)?),
                 InteractionType::MessageComponent => InteractionData::Component(read(data)?),
                 InteractionType::ModalSubmit => InteractionData::Modal(read(data)?),
+                InteractionType::SocialLayerSkuPurchaseEligibility => InteractionData::PurchaseEligibility(read(data)?),
                 _ => InteractionData::Unknown(read(data)?),
             },
             id: raw.id,
@@ -349,6 +353,34 @@ pub enum InteractionResponse {
     Modal(ModalForm),
     /// Launches the app's Activity.
     LaunchActivity,
+    /// Says whether a user may buy an SKU of the Social SDK.
+    PurchaseEligibility(PurchaseEligibility),
+}
+
+/// Whether a user may buy an SKU of the Social SDK.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[non_exhaustive]
+pub struct PurchaseEligibility {
+    /// Whether they may.
+    pub eligible: bool,
+    /// Why not.
+    #[serde(rename = "ineligible_reason", skip_serializing_if = "Option::is_none")]
+    pub reason: Option<IneligibilityReason>,
+    /// Why not, in up to 255 characters.
+    #[serde(rename = "ineligible_reason_description", skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+impl PurchaseEligibility {
+    /// The user may buy it.
+    pub fn allow() -> Self {
+        Self { eligible: true, ..Self::default() }
+    }
+
+    /// The user may not buy it.
+    pub fn deny(reason: IneligibilityReason, description: impl Param<String>) -> Self {
+        Self { eligible: false, reason: Some(reason), description: Some(description.param()) }
+    }
 }
 
 impl Serialize for InteractionResponse {
@@ -387,6 +419,9 @@ impl Serialize for InteractionResponse {
                     .serialize(serializer)
             }
             Self::Modal(form) => Body { kind: Type::Modal, data: Some(form) }.serialize(serializer),
+            Self::PurchaseEligibility(answer) => {
+                Body { kind: Type::SocialLayerSkuPurchaseEligibility, data: Some(answer) }.serialize(serializer)
+            }
         }
     }
 }

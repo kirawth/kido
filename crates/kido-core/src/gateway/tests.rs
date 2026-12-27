@@ -25,7 +25,7 @@ impl Bot {
         let (stop, stopped) = watch::channel(false);
         let intents = Intents::GUILDS | Intents::GUILD_MESSAGES;
         let settings = Settings { token: "t".into(), intents, presence: None, shards: None };
-        let Started { shards, events, tasks } = start(&info, settings, wanted, &stopped);
+        let Started { shards, events, tasks } = start(&info, settings, wanted.into(), &stopped);
         Self { shards, events, tasks, stop }
     }
 

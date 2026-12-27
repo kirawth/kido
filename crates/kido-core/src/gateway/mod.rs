@@ -35,7 +35,7 @@ use identify::IdentifyQueue;
 use session::{Identity, Machine};
 
 /// Events that may wait for handlers, per shard.
-const EVENT_QUEUE: usize = 1024;
+pub(crate) const EVENT_QUEUE: usize = 1024;
 /// Commands that may wait for a shard. Senders wait when it is full.
 const COMMAND_QUEUE: usize = 32;
 /// Time between groups of shards that start together.
@@ -89,8 +89,8 @@ type RawObserver = Box<dyn Fn(&RawEvent<'_>) + Send + Sync>;
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct RawEvent<'a> {
-    /// The shard that received it.
-    pub shard: u32,
+    /// The shard that received it. `None` for events that came over HTTP.
+    pub shard: Option<u32>,
     /// Discord's name for it, such as `MESSAGE_CREATE`.
     pub name: &'a str,
     /// Its data as JSON.
@@ -121,7 +121,7 @@ impl Wanted {
         }
     }
 
-    fn decoder(&self, kind: EventKind) -> Option<Decode> {
+    pub fn decoder(&self, kind: EventKind) -> Option<Decode> {
         let collecting = || {
             let waiting = kind == EventKind::MessageCreate && self.message_collectors.load(Ordering::Relaxed) > 0;
             waiting.then_some(decode::<MessageCreate> as Decode)
@@ -224,12 +224,11 @@ pub(crate) struct Started {
 pub(crate) fn start(
     info: &GatewayBotInfo,
     settings: Settings,
-    wanted: Wanted,
+    wanted: Arc<Wanted>,
     stop: &watch::Receiver<bool>,
 ) -> Started {
     let total = settings.shards.unwrap_or(info.shards).max(1);
     let queue = Arc::new(IdentifyQueue::new(&info.session_start_limit));
-    let wanted = Arc::new(wanted);
     let url: Arc<str> = info.url.trim_end_matches('/').into();
     let tls = shard::tls();
     let (mut handles, mut events, mut tasks) = (Vec::new(), Vec::new(), JoinSet::new());
@@ -265,10 +264,19 @@ pub(crate) fn start(
 }
 
 impl Shards {
+    /// For bots without a gateway connection.
+    pub(crate) fn none() -> Self {
+        Self(Arc::new([]))
+    }
+
     /// Number of shards.
-    #[allow(clippy::len_without_is_empty, reason = "there is always at least one shard")]
     pub fn len(&self) -> u32 {
         self.0.len() as u32
+    }
+
+    /// Whether the bot runs without a gateway connection.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
     }
 
     /// A look at every shard.

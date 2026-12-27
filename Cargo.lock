@@ -695,6 +695,8 @@ dependencies = [
 name = "kido"
 version = "1.0.0"
 dependencies = [
+ "http-body-util",
+ "hyper",
  "kido-core",
  "kido-macros",
  "kido-redis",
@@ -702,6 +704,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "tower-service",
  "trybuild",
 ]
 
@@ -728,6 +731,7 @@ dependencies = [
  "thiserror 2.0.24",
  "tokio",
  "tokio-tungstenite",
+ "tower-service",
  "tracing",
  "webpki-roots 1.0.12",
  "zstd",
@@ -781,6 +785,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "kido-core",
+ "ring",
  "serde_json",
  "tokio",
  "tokio-tungstenite",
