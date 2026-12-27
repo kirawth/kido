@@ -16,12 +16,13 @@
 //! Calls are encrypted from end to end with [DAVE](https://daveprotocol.com), which Discord requires. Kido
 //! reconnects on its own, and follows when somebody moves the bot to another channel.
 
-#![allow(dead_code, reason = "sound comes next")]
-
 mod call;
 mod dave;
 mod driver;
+mod listen;
+mod player;
 mod protocol;
+mod source;
 mod udp;
 
 use std::collections::HashMap;
@@ -34,6 +35,9 @@ use tokio::task::JoinSet;
 
 pub use self::call::{Call, CallEvent, CallEvents};
 use self::driver::Driver;
+pub use self::listen::{Heard, Listener, UserAudio};
+pub use self::player::{Stats, Track, TrackState};
+pub use self::source::{Source, SourceError};
 use crate::client::{Client, ClientBuilder};
 use crate::gateway::{GatewayError, RawEvent, ShardStatus, Shards};
 use crate::handler::State;

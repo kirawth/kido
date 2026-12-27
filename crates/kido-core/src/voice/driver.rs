@@ -15,6 +15,7 @@ use tokio_tungstenite::tungstenite::{Error as SocketError, Message};
 use tokio_tungstenite::{Connector, MaybeTlsStream, WebSocketStream, connect_async_tls_with_config};
 
 use super::call::{Call, CallEvent, Output, Shared, Signals, Status, Wants};
+use super::listen::Packet;
 use super::protocol::{self, Incoming, Outgoing};
 use super::udp::{self, Mode, Opener, Sealer};
 use super::{VoiceError, dave, lock};
@@ -131,12 +132,19 @@ impl Driver {
             _ = wants.wait_for(|wants| wants.leave) => VoiceError::Left,
             error = self.drive() => error,
         };
-        *lock(&self.shared.output) = None;
         if !matches!(error, VoiceError::Disconnected) {
             // The bot may be shutting down, which ends the call as well.
             let _ = timeout(GRACE, self.shards.update_voice_state(UpdateVoiceState::leave(self.shared.guild))).await;
         }
         tracing::debug!(guild = %self.shared.guild, "a voice call ended: {error}");
+        self.end(error);
+    }
+
+    /// Ends everything that belongs to the call.
+    fn end(&self, error: VoiceError) {
+        *lock(&self.shared.output) = None;
+        *lock(&self.shared.ears) = None;
+        self.shared.player.close();
         self.shared.status.send_replace(Status::Ended(error.clone()));
         let _ = self.shared.events.send(CallEvent::Ended(error));
     }
@@ -397,7 +405,8 @@ impl Driver {
                     if dave_version == 0 {
                         tracing::warn!(guild = %self.shared.guild, "this call has no end-to-end encryption");
                     }
-                    *lock(&self.shared.output) = Some(Output { socket: sender, sealer, announced: false });
+                    *lock(&self.shared.output) =
+                        Some(Output { socket: sender, sealer, announced: false, since: std::time::Instant::now() });
                     settled = true;
                     self.arrived = true;
                     self.shared.status.send_replace(Status::Connected(credentials.channel));
@@ -424,6 +433,9 @@ impl Driver {
                         users.sources.retain(|_, source| *source != user);
                         users.present.remove(&user)
                     };
+                    if let Some(ears) = &mut *lock(&self.shared.ears) {
+                        ears.left(user);
+                    }
                     if was_there {
                         let _ = self.shared.events.send(CallEvent::Left(user));
                     }
@@ -467,6 +479,15 @@ impl Driver {
             }
         }
         Ok(())
+    }
+}
+
+impl Drop for Driver {
+    fn drop(&mut self) {
+        // The runtime ended before the bot was stopped.
+        if !matches!(*self.shared.status.borrow(), Status::Ended(_)) {
+            self.end(VoiceError::Left);
+        }
     }
 }
 
@@ -535,6 +556,22 @@ fn split(socket: UdpSocket) -> std::io::Result<(std::net::UdpSocket, UdpSocket)>
     Ok((socket.try_clone()?, UdpSocket::from_std(socket)?))
 }
 
+/// Passes on what somebody says, if anybody listens.
+fn hear(shared: &Shared, packet: udp::Packet<'_>) {
+    if lock(&shared.ears).is_none() {
+        return;
+    }
+    let Some(user) = lock(&shared.users).sources.get(&packet.ssrc).copied() else { return };
+    let Some(opus) = shared.keys.decrypt(user, packet.payload) else {
+        tracing::trace!("a packet of sound cannot be decrypted");
+        return;
+    };
+    if let Some(ears) = &mut *lock(&shared.ears) {
+        let udp::Packet { ssrc, sequence, timestamp, .. } = packet;
+        ears.hear(user, Packet { ssrc, sequence, timestamp, opus });
+    }
+}
+
 /// Receives sound and keeps the connection open.
 async fn receive(socket: UdpSocket, opener: Opener, shared: Arc<Shared>) {
     let mut packet = [0; udp::LARGEST];
@@ -551,7 +588,7 @@ async fn receive(socket: UdpSocket, opener: Opener, shared: Arc<Shared>) {
             received = udp::receive(&socket, &mut packet) => match received {
                 Ok(length) => {
                     if let Some(packet) = packet.get_mut(..length).and_then(|packet| opener.open(packet)) {
-                        _ = (packet, &shared);
+                        hear(&shared, packet);
                     }
                 }
                 Err(error) => {

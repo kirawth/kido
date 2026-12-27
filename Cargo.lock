@@ -1316,6 +1316,7 @@ dependencies = [
  "hyper-rustls",
  "hyper-util",
  "kido-test",
+ "kodecs-opus",
  "openmls",
  "openmls_basic_credential",
  "openmls_rust_crypto",
@@ -1389,6 +1390,12 @@ dependencies = [
  "tokio-tungstenite",
  "toml 0.9.12+spec-1.1.0",
 ]
+
+[[package]]
+name = "kodecs-opus"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c5b4ba30435567b425e9d7dc564cec47ef8eea92ab05d22df0799af054f894cb"
 
 [[package]]
 name = "lazy_static"

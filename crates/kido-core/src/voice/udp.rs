@@ -122,13 +122,13 @@ impl Sealer {
         packet.extend_from_slice(&counter);
         self.counter = next;
         self.sequence = self.sequence.wrapping_add(1);
-        self.skip();
+        self.skip(1);
         Some(())
     }
 
-    /// Lets the time of one frame pass without a packet.
-    pub fn skip(&mut self) {
-        self.timestamp = self.timestamp.wrapping_add(FRAME as u32);
+    /// Lets the time of some frames pass without a packet.
+    pub fn skip(&mut self, frames: u32) {
+        self.timestamp = self.timestamp.wrapping_add(frames.wrapping_mul(FRAME as u32));
     }
 }
 
@@ -267,7 +267,7 @@ mod tests {
             let (mut sealer, opener) = (Sealer::new(mode, &KEY, 42), Opener::new(mode, &KEY));
             let (mut one, mut two) = (Vec::new(), Vec::new());
             sealer.seal(b"sound", &mut one).unwrap();
-            sealer.skip();
+            sealer.skip(1);
             sealer.seal(b"more", &mut two).unwrap();
             assert!(!one.windows(5).any(|part| part == b"sound"));
             let mut changed = one.clone();

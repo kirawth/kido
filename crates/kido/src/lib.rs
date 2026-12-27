@@ -64,6 +64,9 @@
 #[cfg(feature = "config")]
 #[doc(inline)]
 pub use kido_core::config;
+#[cfg(feature = "voice")]
+#[doc(inline)]
+pub use kido_core::voice;
 #[doc(inline)]
 pub use kido_core::{
     Error, Reply, Result, cache, client, cluster, collector, command, component, context, endpoint, gateway, handler,
@@ -71,9 +74,6 @@ pub use kido_core::{
 };
 pub use kido_core::{client::Client, context::Context};
 pub use kido_macros::{Choice, Command, Component, Modal};
-#[cfg(feature = "voice")]
-#[doc(inline)]
-pub use kido_core::voice;
 #[cfg(feature = "redis")]
 #[doc(inline)]
 pub use kido_redis as redis;

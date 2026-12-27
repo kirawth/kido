@@ -3,12 +3,15 @@ use std::fmt;
 use std::net::UdpSocket;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use tokio::runtime::Handle;
 use tokio::sync::{broadcast, watch};
 use tokio::time::timeout;
 
 use super::dave::Keys;
+use super::listen::Ears;
+use super::player::{Player, Track};
 use super::udp::Sealer;
 use super::{VoiceError, lock};
 use crate::model::{ChannelId, GuildId, Secret, UserId};
@@ -33,6 +36,9 @@ pub(super) struct Shared {
     pub keys: Arc<Keys>,
     /// Where to send sound, while there is a connection.
     pub output: Mutex<Option<Output>>,
+    pub player: Arc<Player>,
+    /// Where sound of others goes, while somebody listens.
+    pub ears: Mutex<Option<Ears>>,
     pub users: Mutex<Users>,
     pub code: Mutex<Option<String>>,
     /// In microseconds, 0 before the first measurement.
@@ -75,6 +81,7 @@ pub(super) struct Output {
     pub sealer: Sealer,
     /// Discord knows that sound is coming.
     pub announced: bool,
+    pub since: Instant,
 }
 
 /// Who is in the call besides the bot.
@@ -97,6 +104,10 @@ pub enum CallEvent {
     Joined(UserId),
     /// Somebody left the channel.
     Left(UserId),
+    /// It is the turn of a track.
+    TrackStarted(Track),
+    /// A track is over. [`Track::ended`] knows if there was an error.
+    TrackEnded(Track),
     /// The call is over. No event comes after this one.
     Ended(VoiceError),
 }
@@ -140,6 +151,8 @@ impl Call {
             events: broadcast::Sender::new(EVENT_QUEUE),
             keys: Arc::default(),
             output: Mutex::default(),
+            player: Player::new(Handle::current()),
+            ears: Mutex::default(),
             users: Mutex::default(),
             code: Mutex::default(),
             latency: AtomicU64::new(0),
