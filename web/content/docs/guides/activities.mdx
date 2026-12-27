@@ -1,0 +1,28 @@
+---
+title: Activities
+description: Launch your Activity and see who takes part.
+---
+
+An Activity is a web app that runs inside Discord. Kido does not build it, but launches it and tells you who is in it. Turn Activities on in the Developer Portal first.
+
+## Launch it
+
+<include cwd>samples/src/activities.rs#launch</include>
+
+Buttons and forms have `launch_activity` as well. It has to be the first answer.
+
+## The entry point
+
+Discord also shows an Activity in its app launcher, through a command of a special kind. Without a handler of your own, Discord makes one that only launches the Activity. With `entry_point`, your bot decides:
+
+<include cwd>samples/src/activities.rs#entry-point</include>
+
+An app has at most one.
+
+## Who takes part
+
+Each launch in a channel is an instance. Its ID is what `launch_activity` returns, and the Activity itself gets it from Discord's SDK as `instanceId`.
+
+<include cwd>samples/src/activities.rs#instance</include>
+
+Ask this on your server when a player connects. A player can claim to be in any instance, but Discord knows who is.

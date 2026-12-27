@@ -39,6 +39,23 @@ The variable may be missing or empty. If there is anything but IDs in it, the bo
 
 Anybody else is told that only the owners can use it, for messages at most once in 30 seconds. `.warn_others(false)` turns that off, and then they get no answer. Read [security](/docs/gyo/security) before you add gyo to a bot that others use.
 
+## In a file
+
+With the feature `config`, gyo reads its settings from the [same file](/docs/guides/config) as the bot:
+
+```toml title="kido.toml"
+[gyo]
+owners = ["123456789012345678"]
+team_members = false
+warn_others = false
+prefixes = ["?"]
+slash_command = true
+```
+
+<include cwd>samples/src/config.rs#gyo</include>
+
+Whoever can change this file can make themselves an owner.
+
 ## Without a prefix
 
 - Mentioning the bot always works: `@YourBot gyo`.
@@ -52,6 +69,7 @@ A prefix needs the **Message Content Intent** from the Developer Portal. A menti
 | Feature | Default | What it adds |
 |---|---|---|
 | `eval` | yes | Scripts |
+| `config` | no | Settings in a file |
 | `shell` | no | The modes `sh` and `git`, which run commands on the machine |
 
 The name comes from *Hunter × Hunter*, where gyo is focusing aura in the eyes to see what is hidden. This is a fan reference with no affiliation.

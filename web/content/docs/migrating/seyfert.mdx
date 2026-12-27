@@ -23,7 +23,8 @@ Kido is inspired by [Seyfert](https://seyfert.dev), so much will look familiar. 
 | `definePlugins` | [`.plugin(…)`](/docs/guides/plugins) |
 | `disabledCache`, `client.cache.adapter` | Nothing is cached unless you [say so](/docs/guides/cache) |
 | `client.proxy` | [`client.api()`](/docs/guides/raw-api) |
-| `seyfert.config` and folders with commands | Handlers are added to the builder |
+| `seyfert.config` | [`kido.toml`](/docs/guides/config) for settings. Handlers are added to the builder |
+| `HttpClient` | [`.gateway(false)`](/docs/guides/http) |
 
 ## What is different
 
@@ -31,4 +32,4 @@ Kido is inspired by [Seyfert](https://seyfert.dev), so much will look familiar. 
 - **Types come from structs**, not from declarations that you merge into Seyfert's. There is no `declare module`.
 - **Stopping says why itself.** A middleware that stops answers the user, instead of passing a reason to `onMiddlewaresError`.
 - **Translations** are on the command and its options. Kido does not bring a system for the texts of your bot.
-- **One process.** There is no `WorkerManager`, because threads share one program. Several processes are [planned](/docs/roadmap).
+- **No `WorkerManager`.** The threads of one process share everything. If one process is not enough, [several](/docs/guides/scaling) work together through Redis.

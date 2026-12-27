@@ -8,8 +8,9 @@ license.workspace = true
 publish = false
 
 [dependencies]
-gyo = { path = "../../crates/gyo" }
-kido = { workspace = true, features = ["redis", "zlib"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "query", "tokio"] }
+gyo = { path = "../../crates/gyo", features = ["config"] }
+kido = { workspace = true, features = ["config", "redis", "zlib"] }
 serde.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread"] }

@@ -1,0 +1,67 @@
+---
+title: From Kido 1
+description: What to change when you update to 2.0.
+---
+
+Most bots only need a new version number:
+
+```sh
+cargo add kido@2
+```
+
+If you use [gyo](/docs/gyo/setup), update it at the same time, because it has to use the same version of Kido.
+
+Handlers, custom IDs, state, middleware and the cache work as before. Buttons that your bot sent with 1.0 still work.
+
+## What may not compile
+
+### Launching an Activity
+
+`launch_activity` returns the ID of the instance, so it no longer fits as the last line of a handler.
+
+```rust
+// 1.0
+ctx.launch_activity().await
+
+// 2.0
+ctx.launch_activity().await?;
+Ok(())
+```
+
+### Tokens in Discord's objects
+
+`Webhook::token` and `VoiceServerUpdate::token` are a `Secret` and no longer a `String`. It prints as `[redacted]`, so it does not end up in a log by accident. `expose` returns the text:
+
+```rust
+// 1.0
+webhook.token.as_deref()
+
+// 2.0
+webhook.token.as_ref().map(|token| token.expose())
+```
+
+### Lobby members
+
+`LobbyMember` is now a member of a lobby. What `Message::lobby_member` holds is called `MessageLobbyMember`.
+
+### Raw events
+
+`RawEvent::shard`, which observers and plugins get, is an `Option`. It is `None` for events that came [over HTTP](/docs/guides/http).
+
+### Redis
+
+`kido::redis::RedisCache` is called `kido::redis::Redis`, because it does more than caching now. The old name still works, with a warning.
+
+## What behaves differently
+
+Nothing, unless you turn it on. A shard can have the status `Elsewhere`, but only if the bot runs in [several processes](/docs/guides/scaling).
+
+## What is new
+
+- [Several processes](/docs/guides/scaling) for one bot
+- [Interactions and webhook events over HTTP](/docs/guides/http)
+- [Logging in with Discord](/docs/guides/oauth2)
+- [Activities](/docs/guides/activities)
+- [A settings file](/docs/guides/config)
+- The rest of the REST API, such as lobbies and entitlements
+- `--all` and `--on` in [gyo](/docs/gyo/modes#several-processes)

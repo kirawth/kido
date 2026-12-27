@@ -3,7 +3,7 @@ title: Deployment
 description: Run the bot on a server and keep it running.
 ---
 
-A bot opens a connection to Discord and keeps it. It needs no domain, no open port and no certificate, only a machine that stays on.
+A bot opens a connection to Discord and keeps it. It needs no domain, no open port and no certificate, only a machine that stays on. A bot can also [work over HTTP](/docs/guides/http), and then it does need them.
 
 ## Build
 
@@ -60,4 +60,4 @@ Kido writes to [`tracing`](https://docs.rs/tracing). With `tracing_subscriber::f
 
 Discord splits large bots into shards. Kido asks Discord how many it recommends and starts them all in one process, in the order that Discord allows. `Client::builder(token).shards(4)` sets the number yourself.
 
-Running the shards of one bot in several processes is [planned for 2.0](/docs/roadmap).
+If one machine is not enough, or the bot should stay online while you update it, [run several processes](/docs/guides/scaling).

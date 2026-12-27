@@ -2,15 +2,18 @@ import { parse } from 'smol-toml';
 import { repositoryFile } from '@/lib/repository';
 
 type Coverage = {
-  planned: Record<string, { operations: string[]; webhook_events: string[] }>;
-  documented: { operations: string[]; gateway_events: string[] };
+  /** Operations that a later version will have. */
+  planned?: Record<string, { operations: string[] }>;
+  documented: { operations: string[]; gateway_events: string[]; webhook_events: string[] };
+  /** Listed by Discord, but not sent to applications. */
+  unavailable: { webhook_events: string[] };
 };
 
 const METHODS = ['get', 'post', 'put', 'patch', 'delete'];
 
 /** What the REST part of Kido covers, from the same file that a test compares with the code. */
 export function Coverage() {
-  const { planned, documented } = parse(repositoryFile('api-coverage.toml')) as Coverage;
+  const { planned = {}, documented, unavailable } = parse(repositoryFile('api-coverage.toml')) as Coverage;
   const versions = new Map(
     Object.entries(planned).flatMap(([version, { operations }]) => operations.map((name) => [name, version] as const)),
   );
@@ -26,7 +29,8 @@ export function Coverage() {
       <p>
         Kido has a typed method for <strong>{covered}</strong> of the{' '}
         {inSpec.length} operations in Discord&apos;s OpenAPI spec, for {documented.operations.length} more that only
-        Discord&apos;s documentation has, and a type for all {documented.gateway_events.length} gateway events.
+        Discord&apos;s documentation has, and a type for all {documented.gateway_events.length} gateway events and{' '}
+        {documented.webhook_events.length - unavailable.webhook_events.length} webhook events.
       </p>
       {[...groups].sort().map(([group, names]) => {
         const missing = names.filter((name) => versions.has(name)).length;

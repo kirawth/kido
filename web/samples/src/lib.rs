@@ -3,16 +3,21 @@
 
 #![allow(dead_code, reason = "the samples are only shown")]
 
+mod activities;
 mod cache;
+mod cluster;
 mod commands;
 mod components;
+mod config;
 mod console;
 mod errors;
 mod events;
+mod http;
 mod landing;
 mod middleware;
 mod migrating;
 mod modals;
+mod oauth;
 mod plugins;
 mod raw;
 mod state;

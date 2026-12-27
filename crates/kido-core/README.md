@@ -20,6 +20,10 @@ http.create_message(ChannelId::new(123456789012345678), "The build is done.").aw
 | `http` | A method for every REST operation, with rate limits |
 | `gateway` | Shards that connect, resume and hand out events |
 | `cache` | What to keep of the events, and backends for it. The feature `conformance` has tests for your own |
+| `cluster` | Several processes that run one bot |
+| `endpoint` | Interactions and webhook events over HTTP |
+| `oauth2` | Logging in with Discord |
+| `config` | Settings in a file, with the feature `config` |
 | `client`, `command`, `component`, `modal`, `middleware`, … | The framework |
 
 Licensed under MIT or Apache-2.0, at your choice.

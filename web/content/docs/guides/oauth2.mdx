@@ -1,0 +1,46 @@
+---
+title: Log in with Discord
+description: OAuth2 for a dashboard, linked roles and everything that needs the user's consent.
+---
+
+With OAuth2, users log in to your website with Discord and allow you to see or do certain things for them. The samples use axum, but nothing in Kido depends on it.
+
+## Before you start
+
+In the Developer Portal, open **OAuth2**, add the address that users come back to as a redirect, and copy the client secret. It is as secret as the bot's token.
+
+<include cwd>samples/src/oauth.rs#setup</include>
+
+## Send the user to Discord
+
+<include cwd>samples/src/oauth.rs#login</include>
+
+Ask only for the [scopes](https://docs.rs/kido/latest/kido/model/enum.OAuth2Scope.html) that you need, because Discord shows them to the user.
+
+`login` has to stay with this browser until the user returns. It holds the random `state`, which proves that the answer belongs to a login that this browser started. Without that check, an attacker could log a user in to the attacker's account.
+
+## When the user returns
+
+<include cwd>samples/src/oauth.rs#callback</include>
+
+`finish` checks the state, uses PKCE, and trades the code for tokens. If the user pressed **Cancel**, the error is `OAuth2Error::Denied`.
+
+## Act for the user
+
+<include cwd>samples/src/oauth.rs#user</include>
+
+A user's client only has the methods that Discord allows with such a token. Calling one that needs a bot does not compile.
+
+Tokens are never written to the log. If you store them, encrypt them.
+
+## New tokens
+
+An access token works for a week.
+
+<include cwd>samples/src/oauth.rs#refresh</include>
+
+The old refresh token stops working then, so store the new one. `oauth.revoke(..)` ends the access when a user logs out for good.
+
+## Linked roles
+
+With the scope `role_connections.write`, `user.update_my_role_connection(..)` stores facts about a user, such as a level in your game. Servers can give roles for them. `client.http().update_application_role_connections_metadata(..)` says once which facts there are.

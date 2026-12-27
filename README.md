@@ -54,7 +54,11 @@ cargo add tokio --features macros,rt-multi-thread
 - **Middleware** that runs before a handler and passes data to it, with the types checked
 - **Events**: only those that a handler needs are requested and parsed
 - **A cache** in which you choose the resources, their fields, how many and for how long, in memory or in Redis
-- **The REST API**: 221 of its 250 operations, listed in the [coverage table](https://kido.h4sib.pro/docs/coverage), and a raw client for everything else
+- **The REST API**: all of its 250 operations, listed in the [coverage table](https://kido.h4sib.pro/docs/coverage), and a raw client for whatever Discord adds
+- **Interactions and webhook events over HTTP**, with checked signatures, for any server built on tower
+- **Logging in with Discord** through OAuth2, and a client that acts for a user
+- **Several processes** that share shards, sessions and rate limits, so that an update or a crash loses no event
+- **A settings file**, if you want one
 - **Rate limits and reconnects** that are taken care of
 - **Plugins**, such as [`gyo`](crates/gyo), a developer console inside Discord for the bot's owners
 
@@ -69,7 +73,7 @@ cargo add tokio --features macros,rt-multi-thread
 | Voice | no, [planned](https://kido.h4sib.pro/docs/roadmap) | with Songbird | with Songbird | with Songbird |
 | In use | new | for years | for years | for years |
 
-Take Serenity or Poise if you need voice, or want the largest community and the most answers online. Take Twilight if you want to put together your own framework or receive interactions over HTTP. Take Kido if you want one design for commands, buttons, forms, checks and the cache.
+Take Serenity or Poise if you need voice, or want the largest community and the most answers online. Take Twilight if you want to put together your own framework. Take Kido if you want one design for commands, buttons, forms, checks and the cache.
 
 [The benchmarks](benches) compare all four, with their code and method.
 
@@ -80,7 +84,7 @@ Take Serenity or Poise if you need voice, or want the largest community and the 
 | [`kido`](crates/kido) | The framework. This is the one to add |
 | [`kido-core`](crates/kido-core) | Types, REST client, gateway, cache and the machinery of the framework |
 | [`kido-macros`](crates/kido-macros) | The derive macros |
-| [`kido-redis`](crates/kido-redis) | The cache in Redis, through the feature `redis` of `kido` |
+| [`kido-redis`](crates/kido-redis) | The cache in Redis and several processes, through the feature `redis` of `kido` |
 | [`gyo`](crates/gyo) | The developer console |
 
 Kido needs Rust 1.89 or newer and runs on Tokio.

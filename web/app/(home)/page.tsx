@@ -1,6 +1,7 @@
 import { ServerCodeBlock } from 'fumadocs-ui/components/codeblock.rsc';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
+import { ClusterDemo } from '@/components/cluster-demo';
 import { BotAvatar, Channel, Message, UserAvatar } from '@/components/discord';
 import { Install } from '@/components/install';
 import { SpokenCommand } from '@/components/spoken-command';
@@ -347,6 +348,29 @@ function Console() {
   );
 }
 
+function Scaling() {
+  return (
+    <div className="border-y bg-fd-card">
+      <Section
+        title="Kill a process. The bot stays."
+        text={
+          <>
+            A large bot can run in several processes that share shards, sessions and rate limits through Redis. When one
+            dies, the others continue where it stopped. Here that is sped up: by default, they wait ten seconds.
+          </>
+        }
+      >
+        <ClusterDemo />
+        <p className="mt-6">
+          <Link href="/docs/guides/scaling" className="font-medium underline">
+            Run your bot in several processes
+          </Link>
+        </p>
+      </Section>
+    </div>
+  );
+}
+
 const GUIDES = [
   ['commands', 'Commands', 'Slash commands, context menus and prefixes from one struct'],
   ['subcommands', 'Subcommands', 'Groups of commands as enums'],
@@ -357,6 +381,11 @@ const GUIDES = [
   ['events', 'Events', 'Only what you handle is read, and shards start by themselves'],
   ['cache', 'Cache', 'You choose what is kept, and for how long'],
   ['redis', 'Redis', 'The same cache, kept across restarts'],
+  ['config', 'Settings file', 'Change prefixes and status without a compiler'],
+  ['http', 'Over HTTP', 'Interactions and webhook events for your web server'],
+  ['oauth2', 'Log in with Discord', 'OAuth2 for a dashboard or linked roles'],
+  ['activities', 'Activities', 'Launch them and see who takes part'],
+  ['scaling', 'Several processes', 'Updates and crashes without a gap'],
   ['raw-api', 'Raw API', 'New endpoints before Kido has a method for them'],
   ['plugins', 'Plugins', 'Everything that gyo does, yours can do'],
   ['testing', 'Testing', 'Handlers tested without Discord'],
@@ -405,6 +434,7 @@ export default function Home() {
       <Benchmarks />
       <Comparison />
       <CacheControl />
+      <Scaling />
       <Console />
       <Guides />
       <Closing />

@@ -15,6 +15,8 @@ Whoever controls an owner's Discord account controls the console, and with it th
 
 <include cwd>samples/src/console.rs#security</include>
 
+If the bot runs in several processes, each checks the owner again before it runs input for another one, and hides its own secrets. Input and output pass through Redis, signed but not encrypted.
+
 The audit hook hears about everything that was run and everybody who was refused. It gets the length of the input, not the input itself.
 
 ## What gyo cannot do

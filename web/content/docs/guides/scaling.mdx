@@ -1,0 +1,60 @@
+---
+title: Several processes
+description: Spread a bot over processes and machines, and update it without a gap.
+---
+
+One process is enough for most bots, even with many shards. Use several if one machine is too small, or if the bot should go on when a machine fails.
+
+The processes meet in Redis. All get the same program and the same settings:
+
+<include cwd>samples/src/cluster.rs#start</include>
+
+Start it as often as you like. This needs the feature `redis`, and Redis 6 or Valkey.
+
+## What they share
+
+- **Shards.** Each process runs an equal part of them. `Cluster::new(redis).max_shards(8)` limits one that has less memory.
+- **Sessions.** If a process stops, the others take over its shards and continue its sessions.
+- **Limits.** Logins and requests to Discord are counted together.
+- **The cache**, if it is in Redis. One in memory starts empty when a shard moves, because Discord does not send the servers again.
+
+[Cooldowns](/docs/guides/middleware) are not shared. A user who writes in two servers can have one in each process.
+
+## Updating without a gap
+
+Start a new process, wait until it runs, and stop an old one with <kbd>Ctrl</kbd> + <kbd>C</kbd> or SIGTERM. Repeat until all are new. Every event is handled exactly once, because a process that stops hands its sessions over.
+
+## When a process is killed
+
+The others take over after ten seconds, or after the time set with `.lease(..)`. Discord sends again what arrived in between. Two things can happen:
+
+- An event from the last second before the end may be handled twice.
+- Handlers that were running or waiting for their turn are lost.
+
+If something must never happen twice, such as a payment, remember its ID in your database.
+
+## When Redis is gone
+
+The processes go on with the shards they have. Only starting a new session waits, because too many of those make Discord reset the token.
+
+## Talking to each other
+
+A process can ask all of them, itself included:
+
+<include cwd>samples/src/cluster.rs#ask</include>
+
+<include cwd>samples/src/cluster.rs#answer</include>
+
+Processes without such a handler do not answer. [gyo](/docs/gyo/modes#several-processes) uses this to run input everywhere.
+
+Messages are signed with the bot's token, so access to Redis is not enough to give the bot orders. They are not encrypted.
+
+Clicks and forms arrive at the process that has the shard of their server. A [collector](/docs/guides/components) therefore works as before, unless interactions come [over HTTP](/docs/guides/http).
+
+## Changing the number of shards
+
+The processes agree on the number that Discord recommended to the first of them. They keep it until all of them have been stopped for a day, even if Discord would recommend more by then. To change it, set `.shards(n)` and update as above. Processes with different numbers each run a full set of their own, so for a while events arrive twice.
+
+## Without Redis
+
+`Cluster` takes anything that implements [`Hub`](https://docs.rs/kido/latest/kido/cluster/trait.Hub.html). Tests for your own are in `kido_core::cluster::conformance`.

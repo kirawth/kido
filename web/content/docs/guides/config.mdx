@@ -1,0 +1,61 @@
+---
+title: Settings file
+description: Change prefixes, status and more without building the bot again.
+---
+
+Everything can be set in code. What you want to change without a compiler can go into a file. Turn on the feature `config`:
+
+```sh
+cargo add kido --features config
+```
+
+```toml title="kido.toml"
+[bot]
+intents = ["guild_members"]
+prefixes = ["!"]
+dev_guild = "613425648685547541"
+status = "idle"
+activity = { type = "watching", name = "the door" }
+```
+
+<include cwd meta='title="src/main.rs"'>samples/src/config.rs#load</include>
+
+The file is read when the bot starts, so restart the bot after a change.
+
+## What `[bot]` can hold
+
+| Key | Value |
+|---|---|
+| `intents` | Names such as `"guild_members"`, added to [those your handlers need](/docs/guides/events#intents) |
+| `prefixes` | Prefixes for [commands in messages](/docs/guides/commands#prefix-commands), added to those in the code |
+| `status` | `"online"`, `"idle"`, `"dnd"` or `"invisible"` |
+| `activity` | `type` is `"playing"`, `"listening"`, `"watching"`, `"competing"`, `"streaming"` or `"custom"`. `name` is the text, and `"streaming"` needs a `url` |
+| `dev_guild` | The server in which commands are registered [while you develop](/docs/guides/commands#while-you-develop) |
+| `register_commands` | `false` leaves the commands on Discord as they are |
+| `gateway` | `false` for a bot that only works [over HTTP](/docs/guides/http) |
+| `shards` | The number of shards |
+| `max_handlers` | How many handlers may run at once |
+
+You can leave out every key. A key that does not exist is an error, and the bot does not start. For everything but the lists, code after `.config(..)` wins over the file, and the file wins over code before it.
+
+## Your own settings
+
+Every other table is yours. Read it as a type of your own:
+
+```toml title="kido.toml"
+[tickets]
+category = "613425648685547541"
+limit = 3
+```
+
+<include cwd>samples/src/config.rs#own</include>
+
+[gyo](/docs/gyo/setup#in-a-file) has a table of its own as well.
+
+## The token stays out
+
+A settings file is meant to be committed, and a token never is. Keep it in an environment variable. If there is a `token` in `[bot]`, the bot refuses to start and says so.
+
+## What a file cannot do
+
+It cannot load commands from a folder, as some frameworks for JavaScript do. Commands are compiled into the bot, and the builder in `main` names them.

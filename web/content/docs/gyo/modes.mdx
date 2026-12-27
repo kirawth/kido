@@ -12,6 +12,7 @@ description: What the console can do, and how to add your own.
 | `events` | Shows events while they arrive | `!g events MESSAGE_CREATE` |
 | `middlewares` | Shows how often middleware ran and what it decided | `!g mw` |
 | `shards` | Shows connections | `!g shards` |
+| `processes` | Shows the processes of the bot, if there are [several](/docs/guides/scaling) | `!g ps` |
 | `cache` | Shows and clears cached data | `!g cache` |
 | `cmd` | Lists commands and uploads them again | `!g cmd sync` |
 | `cat`, `ls` | Shows files and folders | `!g cat src/main.rs:1-40` |
@@ -41,9 +42,21 @@ rest.post("/channels/" + ctx.channel_id + "/messages", #{ content: `I am ${me.us
 
 `.constant(name, value)` gives scripts something of your own, and `.engine(..)` adds functions and types. A script may run for 30 seconds.
 
+## Several processes
+
+If the bot runs in [several processes](/docs/guides/scaling), `--all` runs any input in each of them, and `--on=` in one:
+
+```text
+!g cache --all
+!g processes
+!g --on=4f1c client.shards()
+```
+
+The answers come together in one reply, after 55 seconds at most. Without a flag, input runs in the process that got your message.
+
 ## What gyo leaves out
 
-Consoles for JavaScript bots can also run code in the bot's own language, reload its files, show the source of a command and run code in other processes. Rust is compiled and a Kido bot is one process, so gyo has none of these.
+Consoles for JavaScript bots can also run code in the bot's own language, reload its files and show the source of a command. Rust is compiled, so gyo has none of these.
 
 ## Your own modes
 

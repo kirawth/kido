@@ -1,0 +1,38 @@
+---
+title: Interactions over HTTP
+description: Let Discord call your web server instead of holding a connection open.
+---
+
+A bot usually keeps a connection to Discord, the gateway. Discord can also send each command, click and form as a request to your web server. That fits bots that only have commands and are asleep most of the time.
+
+Without the gateway there are no other events: no messages, no members and nothing new in the cache.
+
+## Set it up
+
+Your handlers stay the same. `running.interactions()` is a [tower](https://docs.rs/tower) service, which axum and other servers take:
+
+<include cwd>samples/src/http.rs#serve</include>
+
+The server needs a public address with HTTPS, usually from a proxy in front of it. Enter it in the Developer Portal under **General Information → Interactions Endpoint URL**. Discord then checks that the endpoint answers and refuses false signatures, so the bot has to be running.
+
+From then on, Discord sends no more interactions through the gateway.
+
+## Who can call it
+
+Anybody. Kido checks Discord's signature before it reads a request, and refuses those that are older than five minutes. If something in front of your server changes the body, the signature no longer fits.
+
+## Webhook events
+
+Discord tells some things only over HTTP, for example that somebody added your app to their account. Add a second route, and handle them like [other events](/docs/guides/events):
+
+<include cwd>samples/src/http.rs#events</include>
+
+<include cwd>samples/src/http.rs#event</include>
+
+Enter this address under **Webhooks** in the Developer Portal and pick the events there. This works with and without the gateway.
+
+Discord sends an event again only if your server does not take it. If your handler fails later, the event is not repeated.
+
+## With several processes
+
+A click that a [collector](/docs/guides/components) waits for has to reach the process that waits. Behind a load balancer it may reach another one, so use components with [their own handler](/docs/guides/components) there.

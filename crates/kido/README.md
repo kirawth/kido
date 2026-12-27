@@ -42,7 +42,8 @@ cargo add tokio --features macros,rt-multi-thread
 |---|---|---|
 | `zlib` | yes | Gateway compression in pure Rust |
 | `zstd` | no | Gateway compression through the C library, which needs a C compiler |
-| `redis` | no | A cache in Redis, in `kido::redis` |
+| `config` | no | Settings in a TOML file, in `kido::config` |
+| `redis` | no | A cache in Redis and several processes, in `kido::redis` |
 | `redis-tls` | no | The same with encrypted connections |
 
 Kido needs Rust 1.89 or newer and runs on Tokio. It cannot join voice channels yet.
