@@ -1,16 +1,16 @@
 //! A bot that watches itself. Leave it running for a day and look at the numbers:
 //!
 //! ```sh
-//! cargo run --release -p examples --bin soak > soak.csv
+//! cargo run --release -p kido-examples --bin soak > soak.csv
 //! ```
 //!
 //! The memory should stay flat after the first minutes, and every lost connection should end in a resume.
 
 use std::time::Duration;
 
-use examples::soak::Soak;
 use kido::cache::{Caching, InMemory, Policy};
 use kido::prelude::*;
+use kido_examples::soak::Soak;
 
 /// Check whether the bot is awake
 #[derive(Command)]
@@ -25,7 +25,7 @@ impl<S: State> Run<S> for Ping {
 
 #[tokio::main]
 async fn main() -> kido::Result {
-    let token = examples::setup()?;
+    let token = kido_examples::setup()?;
     let caching = Caching::new(InMemory)
         .keep::<Guild>(Policy::new())
         .keep::<Channel>(Policy::new())

@@ -198,5 +198,5 @@ pub fn bot(token: &str) -> ClientBuilder<()> {
 
 #[tokio::main]
 async fn main() -> kido::Result {
-    bot(&examples::setup()?).run().await
+    bot(&kido_examples::setup()?).run().await
 }

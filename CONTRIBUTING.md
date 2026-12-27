@@ -17,7 +17,7 @@ docker run --detach --publish 6379:6379 redis:8-alpine
 REDIS_URL=redis://127.0.0.1:6379 cargo test -p kido-redis
 ```
 
-To try a change on Discord, copy `.env.example` to `.env`, fill in the token of a test bot, and start one of the examples, such as `cargo run -p examples --bin ping`.
+To try a change on Discord, copy `.env.example` to `.env`, fill in the token of a test bot, and start one of the examples, such as `cargo run -p kido-examples --bin ping`.
 
 ## Where things are
 

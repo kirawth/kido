@@ -19,6 +19,6 @@ impl<S: State> Run<S> for Ping {
 
 #[tokio::main]
 async fn main() -> kido::Result {
-    let token = examples::setup()?;
+    let token = kido_examples::setup()?;
     Client::builder(token).command::<Ping>().run().await
 }

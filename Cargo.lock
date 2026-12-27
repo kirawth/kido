@@ -280,21 +280,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "examples"
-version = "0.0.0"
-dependencies = [
- "dotenvy",
- "gyo",
- "kido",
- "kido-test",
- "memory-stats",
- "serde",
- "serde_json",
- "tokio",
- "tracing-subscriber",
-]
-
-[[package]]
 name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -745,6 +730,21 @@ dependencies = [
  "tracing",
  "webpki-roots 1.0.12",
  "zstd",
+]
+
+[[package]]
+name = "kido-examples"
+version = "0.0.0"
+dependencies = [
+ "dotenvy",
+ "gyo",
+ "kido",
+ "kido-test",
+ "memory-stats",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing-subscriber",
 ]
 
 [[package]]

@@ -19,7 +19,7 @@ impl<S: State> Run<S> for Hello {
 
 #[tokio::main]
 async fn main() -> kido::Result {
-    let token = examples::setup()?;
+    let token = kido_examples::setup()?;
     let guilds = Mode::new("guilds", "List the servers of the bot", |ctx| async move {
         let guilds = ctx.client().cache().list::<Guild>(()).await;
         let names: Vec<_> = guilds.iter().map(|(_, guild)| guild.name.as_str()).collect();

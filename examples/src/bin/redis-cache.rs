@@ -48,7 +48,7 @@ impl<S: State> Run<S> for Server {
 
 #[tokio::main]
 async fn main() -> kido::Result {
-    let token = examples::setup()?;
+    let token = kido_examples::setup()?;
     let url = std::env::var("REDIS_URL").unwrap_or("redis://127.0.0.1".to_owned());
     let redis = RedisCache::connect(&url).await?.prefix("example");
     let day = Policy::new().ttl(Duration::from_secs(24 * 60 * 60));

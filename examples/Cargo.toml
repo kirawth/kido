@@ -1,5 +1,5 @@
 [package]
-name = "examples"
+name = "kido-examples"
 description = "Runnable bots that show how Kido is used."
 version = "0.0.0"
 edition.workspace = true
