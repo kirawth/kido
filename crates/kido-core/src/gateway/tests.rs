@@ -302,3 +302,34 @@ async fn commands_leave_room_for_heartbeats() {
     let within = |from: u64| sent.iter().filter(|&&at| (from..from + 60).contains(&at)).count();
     assert!((0..180).all(|from| within(from) <= 110));
 }
+
+#[tokio::test]
+async fn a_session_that_was_asked_for_is_handed_over() {
+    let discord = FakeDiscord::start().await;
+    let hub = crate::cluster::conformance::TestHub::new();
+    let info = Http::builder("t").base_url(discord.rest.url()).build().get_gateway_bot().await.unwrap();
+    let start = || {
+        let (stop, stopped) = watch::channel(false);
+        let (cluster, seal) = (Cluster::new(hub.clone()), Seal::new("t"));
+        let peers = Peers::new(cluster.hub.clone(), seal.clone());
+        let cluster = Some((cluster, peers, seal));
+        let intents = Intents::GUILD_MESSAGES;
+        let settings = Settings { token: "t".into(), intents, presence: None, shards: None, cluster };
+        (stop, super::start(&info, settings, messages().into(), &stopped))
+    };
+    let (stop, mut first) = start();
+    let mut connection = discord.gateway.accept().await;
+    connection.hello(LONG).await;
+    connection.expect(2).await;
+    stop.send(true).unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    connection.ready("s", discord.gateway.url(), &json!([0, 1])).await;
+    assert_eq!(connection.next().await, Err(Some(4000)), "1000 would end the session");
+    drop(connection);
+    first.tasks.join_next().await.unwrap().unwrap().unwrap();
+
+    let _second = start();
+    let mut connection = discord.gateway.accept().await;
+    connection.hello(LONG).await;
+    assert_eq!(connection.expect(6).await["d"], json!({ "token": "t", "session_id": "s", "seq": 1 }));
+}

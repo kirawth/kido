@@ -34,6 +34,8 @@ pub(super) struct Slot {
     pub stop: watch::Sender<bool>,
     /// How far the session has come.
     pub progress: Arc<Mutex<Option<Session>>>,
+    /// The same at the last beat.
+    pub before: Option<Session>,
     /// Whether another process has it, so that nothing about it may be stored.
     pub lost: bool,
 }
@@ -104,10 +106,19 @@ impl Keeper {
         format!("shard:{}/{}", shard, self.slots.len())
     }
 
-    /// The entry of a shard with its session as it is now.
-    fn entry(&self, shard: usize) -> Entry {
+    /// The entry of a running shard. If this process is killed, the handlers of the newest events may not have
+    /// finished, so it says how far the session was at the last beat. Whoever takes over gets the rest again.
+    fn running_entry(&mut self, shard: usize) -> Entry {
+        let session = self.slots.get_mut(shard).and_then(|slot| {
+            let now = super::lock(&slot.progress).clone();
+            let before = std::mem::replace(&mut slot.before, now.clone());
+            before.filter(|before| now.as_ref().is_some_and(|now| now.id == before.id)).or(now)
+        });
+        self.entry(shard, session)
+    }
+
+    fn entry(&self, shard: usize, session: Option<Session>) -> Entry {
         let key = self.key(shard);
-        let session = self.slots.get(shard).and_then(|slot| super::lock(&slot.progress).clone());
         let stored = session.and_then(|session| serde_json::to_string(&Stored { session, intents: self.intents }).ok());
         let value = stored.map(|text| self.seal.close(&key, &text));
         Entry::new(key, value)
@@ -121,7 +132,9 @@ impl Keeper {
         // A panic in there is a bug, which the runtime reports. The lease runs out on its own.
         let Ok((runner, result)) = ended else { return Err(GatewayError::NotRunning) };
         let shard = runner.id as usize;
-        let entry = self.entry(shard);
+        // Everything up to here is with the handlers, and those still finish.
+        let session = self.slots.get(shard).and_then(|slot| super::lock(&slot.progress).clone());
+        let entry = self.entry(shard, session);
         let lease = self.lease();
         let Some(slot) = self.slots.get_mut(shard) else { return result };
         slot.runner = Some(runner);
@@ -141,7 +154,7 @@ impl Keeper {
         let mine: Vec<usize> =
             (0..).zip(&self.slots).filter(|(_, slot)| slot.runner.is_none()).map(|(id, _)| id).collect();
         if !mine.is_empty() {
-            let entries = mine.iter().map(|&shard| self.entry(shard)).collect();
+            let entries = mine.iter().map(|&shard| self.running_entry(shard)).collect();
             for key in self.hub.renew(self.lease(), entries).await? {
                 let Some(&shard) = mine.iter().find(|&&shard| self.key(shard) == key) else { continue };
                 let Some(slot) = self.slots.get_mut(shard) else { continue };
@@ -186,6 +199,7 @@ impl Keeper {
             // What was sent here the last time is no longer wanted.
             while runner.commands.try_recv().is_ok() {}
             *super::lock(&slot.progress) = session.clone();
+            slot.before = session.clone();
             runner.machine.continue_from(session);
             slot.lost = false;
             slot.stop.send_replace(false);

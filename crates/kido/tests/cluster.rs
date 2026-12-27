@@ -49,6 +49,8 @@ impl Cloud {
             cloud.add().await;
         }
         cloud.settle().await;
+        // Until every process has written down its sessions. Before that, nobody can continue them.
+        sleep(LEASE).await;
         cloud
     }
 

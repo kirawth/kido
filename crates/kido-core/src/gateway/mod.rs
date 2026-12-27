@@ -286,7 +286,7 @@ pub(crate) fn start(
                 let (stop, stopped) = watch::channel(false);
                 let progress = Arc::new(Mutex::new(None));
                 (runner.stop, runner.progress) = (stopped, Some(progress.clone()));
-                Slot { runner: Some(runner), stop, progress, lost: false }
+                Slot { runner: Some(runner), stop, progress, before: None, lost: false }
             };
             (0..total as usize).for_each(|shard| shards.set_status(shard, ShardStatus::Elsewhere));
             let keeper = Keeper {

@@ -28,8 +28,8 @@ Start a new process, wait until it runs, and stop an old one with <kbd>Ctrl</kbd
 
 The others take over after ten seconds, or after the time set with `.lease(..)`. Discord sends again what arrived in between. Two things can happen:
 
-- An event from the last second before the end may be handled twice.
-- Handlers that were running or waiting for their turn are lost.
+- Events from the last two seconds before the end may be handled twice.
+- Handlers that had already run or waited for longer are cut off and do not start again.
 
 If something must never happen twice, such as a payment, remember its ID in your database.
 

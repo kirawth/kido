@@ -10,8 +10,8 @@
 //!
 //! - **Shards** are spread evenly over the processes. When one stops, the others take its shards over and
 //!   continue their sessions, so no event is lost. When one is killed, that happens after the
-//!   [lease](Cluster::lease). An event that arrived in the last second before that can come twice,
-//!   and handlers that were running or waiting for their turn are lost.
+//!   [lease](Cluster::lease). Events from the last two seconds before that can come twice. Handlers
+//!   that had run or waited for longer are cut off.
 //! - **Identifies** and **REST requests** of all processes together stay inside Discord's limits. Answers
 //!   to interactions and webhooks have limits of their own and are counted in each process.
 //! - **The cache** should be in Redis too. A process that takes over a session does not get its guilds

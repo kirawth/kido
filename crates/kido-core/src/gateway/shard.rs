@@ -33,7 +33,7 @@ const HEALTHY: Duration = Duration::from_secs(60);
 /// The same for a session that can be resumed, which costs none of the day's session starts.
 const HEALTHY_SESSION: Duration = Duration::from_secs(10);
 const MAX_BACKOFF: Duration = Duration::from_secs(60);
-/// Longest time to wait for room for the last event.
+/// Longest time to wait for a new session or for room for the last event before a shard is handed over.
 const HAND_OVER: Duration = Duration::from_secs(5);
 
 /// Tells Discord to keep the session, unlike 1000 and 1001.
@@ -150,12 +150,21 @@ impl Runner {
         let mut budget = Budget::default();
         // A turn to identify. Heartbeats go on while waiting for it.
         let mut turn: Option<Pin<Box<dyn Future<Output = ()> + Send>>> = None;
+        // When the identify was sent.
+        let mut identified: Option<Instant> = None;
         // An event that did not fit into the queue. Nothing more is read until it does.
         let mut waiting: Option<Incoming> = None;
         loop {
+            // A session that has just been asked for would be wasted, so another process should get it.
+            let patience = identified.filter(|_| self.progress.is_some() && self.machine.phase == Phase::Identifying);
             tokio::select! {
                 biased;
-                () = stopped(&mut stop) => {
+                () = async {
+                    stopped(&mut stop).await;
+                    if let Some(identified) = patience {
+                        sleep_until(identified + HAND_OVER).await;
+                    }
+                } => {
                     // Whoever continues the session gets only what comes after this event.
                     if let Some(event) = waiting
                         && self.progress.is_some()
@@ -182,6 +191,7 @@ impl Runner {
                 }
                 () = async { match &mut turn { Some(turn) => turn.await, None => pending().await } } => {
                     turn = None;
+                    identified = Some(Instant::now());
                     self.stats.identifies.fetch_add(1, Ordering::Relaxed);
                     if !self.write(socket, self.machine.identify()).await {
                         return Ok(End::Lost);
