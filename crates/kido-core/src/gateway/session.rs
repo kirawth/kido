@@ -218,8 +218,9 @@ impl Machine {
             Some(4012) => return Err(GatewayError::InvalidVersion),
             Some(4013) => return Err(GatewayError::InvalidIntents(self.identity.intents)),
             Some(4014) => return Err(GatewayError::DisallowedIntents(self.identity.intents & Intents::PRIVILEGED)),
-            // 4007 and 4009 say the session is gone. 1000 and 1001 end it as well.
-            Some(1000 | 1001 | 4007 | 4009) => self.session = None,
+            // The session is gone. 1000 and 1001 end it only when the bot sends them. From Discord they come when a
+            // server restarts, and resuming works or is refused.
+            Some(4007 | 4009) => self.session = None,
             _ => {}
         }
         Ok(())
@@ -317,13 +318,13 @@ mod tests {
 
     #[test]
     fn every_close_code_has_its_documented_effect() {
-        for code in [1006, 4000, 4001, 4002, 4003, 4005, 4008, 4999] {
+        for code in [1000, 1001, 1006, 4000, 4001, 4002, 4003, 4005, 4008, 4999] {
             let mut machine = machine();
             ready(&mut machine);
             machine.closed(Some(code)).unwrap();
             assert!(resumes(&mut machine), "{code}");
         }
-        for code in [1000, 1001, 4007, 4009] {
+        for code in [4007, 4009] {
             let mut machine = machine();
             ready(&mut machine);
             machine.closed(Some(code)).unwrap();

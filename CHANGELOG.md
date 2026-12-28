@@ -13,6 +13,10 @@ New:
 - Listening, with a stream for each person
 - `gyo`: the mode `voice`, with a feature of the same name
 
+Fixed:
+
+- When Discord closes a gateway connection with code 1000 or 1001, the session is resumed. Before, the bot began a new one and missed what happened in between
+
 ## 2.0.0
 
 Several processes, HTTP and OAuth2. The [guide](https://kido.h4sib.pro/docs/migrating/version-2) shows what to change.

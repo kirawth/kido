@@ -11,10 +11,12 @@ cargo add kido@3
 
 If you use [gyo](/docs/gyo/setup), update it at the same time, because it has to use the same version of Kido. When you come from 1.0, read [what changed in 2.0](/docs/migrating/version-2) too.
 
-Nothing was removed or renamed, and nothing behaves differently. Buttons that your bot sent before still work.
+Nothing was removed or renamed. Buttons that your bot sent before still work.
 
 ## What is new
 
 - [Voice](/docs/guides/voice), with the feature `voice`: joining channels, playing sound with a queue, listening, and the end-to-end encryption that Discord requires
+
+One fault is gone: when Discord closed a connection with code 1000 or 1001, the bot began a new session and missed what happened in between. Now it resumes.
 
 Only that feature needs Rust 1.94. Everything else still works with Rust 1.89.
