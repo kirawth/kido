@@ -84,5 +84,9 @@ required-features = ["voice"]
 name = "voice_live"
 required-features = ["voice"]
 
+[[test]]
+name = "voice_playback"
+required-features = ["voice"]
+
 [lints]
 workspace = true
