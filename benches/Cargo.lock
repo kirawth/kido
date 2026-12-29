@@ -1100,7 +1100,7 @@ dependencies = [
 
 [[package]]
 name = "kido"
-version = "2.0.0"
+version = "3.0.0"
 dependencies = [
  "kido-core",
  "kido-macros",
@@ -1109,7 +1109,7 @@ dependencies = [
 
 [[package]]
 name = "kido-core"
-version = "2.0.0"
+version = "3.0.0"
 dependencies = [
  "base64 0.22.1",
  "bitflags",
@@ -1136,7 +1136,7 @@ dependencies = [
 
 [[package]]
 name = "kido-macros"
-version = "2.0.0"
+version = "3.0.0"
 dependencies = [
  "proc-macro2",
  "quote",
