@@ -97,7 +97,8 @@ async fn only_fresh_requests_from_discord_are_read() {
     assert_eq!(send(&endpoint, &time, &"é".repeat(64), &body).await, refused, "not ASCII");
     assert_eq!(send(&endpoint, &time, &good(&time), &body.replace("Mia", "Eve")).await, refused, "changed body");
     assert_eq!(send(&endpoint, &now(-1), &good(&time), &body).await, refused, "changed timestamp");
-    for offset in [-301, 301] {
+    // The clock runs on until the check: that brings a time in the future closer to the limit of 300 seconds.
+    for offset in [-301, 310] {
         assert_eq!(
             send(&endpoint, &now(offset), &good(&now(offset)), &body).await,
             refused,
