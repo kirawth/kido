@@ -17,6 +17,10 @@ Fixed:
 
 - When Discord closes a gateway connection with code 1000 or 1001, the session is resumed. Before, the bot began a new one and missed what happened in between
 
+Known limits:
+
+- Voice is tested against a voice server written for the tests, not yet with sound on Discord itself. Please report what does not work
+
 ## 2.0.0
 
 Several processes, HTTP and OAuth2. The [guide](https://kido.h4sib.pro/docs/migrating/version-2) shows what to change.
