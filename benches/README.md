@@ -17,7 +17,7 @@ cargo run --release -p bench-runner -- events   # also: cache, ping, build
 | Compiler | rustc 1.100.1, `--release` with default settings |
 | Versions | Kido 2.0.0, Twilight 0.18.0, Serenity 0.12.5, Poise 0.7.1 |
 
-The events are made up in the shape that Discord sends them, from a fixed seed, so every library gets the same ones. All of them use the default Tokio runtime and the compression they ask for by default: Kido zlib, Twilight zstd, Serenity and Poise zlib for large payloads only. The bots and the runner share the machine, and it was not idle: other programs ran next to them, so compare the rows with each other and not with older numbers. Kido 1.0.0, measured in turns with 2.0.0, was as fast.
+The events are made up in the shape that Discord sends them, from a fixed seed, so every library gets the same ones. All of them use the default Tokio runtime and the compression they ask for by default: Kido zlib, Twilight zstd, Serenity and Poise zlib for large payloads only. The bots and the runner share the machine, and it was not idle: other programs ran next to them, so compare the rows with each other and not with older numbers. Kido 1.0.0, measured in turns with 2.0.0, was as fast. Kido 3.0.0 was measured on 30 December 2026 while the machine was busier: events and `/ping` were about half as fast with every library, Kido stood in about the same place next to the others, and its cache had the same size.
 
 Serenity and Poise run with their rate limiter off, because it otherwise sends requests to the real Discord instead of the stand-in. That does work in their favour in the `/ping` measurement: Kido and Twilight keep theirs on.
 
