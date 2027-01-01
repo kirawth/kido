@@ -41,7 +41,7 @@ pub enum Denied {
     },
     /// The command is switched off here.
     Disabled,
-    /// The button, menu or form is from an older version of the bot.
+    /// Nothing handles this button, menu or form anymore, or it is from an older version of the bot.
     Expired,
     /// The handler failed. [`ClientBuilder::on_error`](crate::client::ClientBuilder::on_error) has the error.
     Failed,
@@ -99,7 +99,7 @@ impl fmt::Display for Denied {
             Self::UnknownSubcommand(names) => write!(f, "Use one of these: `{}`.", names.join("`, `")),
             Self::BadOption { usage, option, problem } => write!(f, "`{option}` {problem}.\nUsage: `{usage}`"),
             Self::Disabled => f.write_str("This command is switched off here."),
-            Self::Expired => f.write_str("This is from an older version of the bot and no longer works."),
+            Self::Expired => f.write_str("This menu has expired."),
             Self::Failed => f.write_str("Something went wrong."),
             Self::Custom(reason) => f.write_str(reason),
         }

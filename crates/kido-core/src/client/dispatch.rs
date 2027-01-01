@@ -40,6 +40,8 @@ pub(super) struct Dispatch<S> {
     pub on_error: ErrorHook<S>,
     /// What to do with a prefix command that does not exist.
     pub on_unknown: Option<UnknownHook<S>>,
+    /// Whether to answer clicks and forms that nothing handles.
+    pub answer_expired: bool,
     /// Limits how many handlers run at once.
     pub slots: Arc<Semaphore>,
 }
@@ -254,7 +256,11 @@ impl<S: State> Dispatch<S> {
         }
         let Some(route) = route else {
             tracing::debug!("nothing handles this custom ID");
-            return None;
+            let expired = async move {
+                // Not reaching the user is logged there.
+                let _ = ctx.tell(Denied::Expired).await;
+            };
+            return self.answer_expired.then(|| Box::pin(expired) as BoxFuture<'static, ()>);
         };
         Some(self.call(ctx, route.invoke))
     }

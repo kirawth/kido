@@ -63,6 +63,10 @@ channel_message
 
 To get the old behavior for every message, use `Client::builder(token).allowed_mentions(AllowedMentions::all())`.
 
+### Old buttons
+
+A click on a button that nothing handles anymore is answered with "This menu has expired.". Before, the bot said nothing, and Discord showed "This interaction failed". If your bot answers such clicks in another way, for example in another process, turn it off with `.answer_expired(false)`. It is off on its own if you have an `event` handler for `InteractionCreate`.
+
 ### Texts
 
 Some default texts are different. "You do not have the permissions for this command." now says which ones are missing. If you compare these texts in tests, or want your own, use [`on_denied`](/docs/guides/middleware#in-your-words):

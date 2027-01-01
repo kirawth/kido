@@ -53,6 +53,7 @@ pub struct ClientBuilder<S> {
     old_checks: Vec<OldCheck>,
     middleware: Vec<GlobalMiddleware<S>>,
     switches: Vec<Switch<S>>,
+    answer_expired: Option<bool>,
     on_error: ErrorHook<S>,
     on_denied: DeniedHook<S>,
     prefixes: PrefixRules<S>,
@@ -109,6 +110,7 @@ impl ClientBuilder<()> {
                 .push("`state` has to be called before commands, components, events and plugins are added".into());
         }
         builder.api_url = self.api_url;
+        builder.answer_expired = self.answer_expired;
         builder.mentions = self.mentions;
         builder.caches = self.caches;
         builder.cooldowns = self.cooldowns;
@@ -141,6 +143,7 @@ impl<S: State> ClientBuilder<S> {
             old_checks: Vec::new(),
             middleware: Vec::new(),
             switches: Vec::new(),
+            answer_expired: None,
             on_error: Box::new(|ctx, error| Box::pin(default_error_hook(ctx, error))),
             on_denied: Box::new(|ctx, denied| Box::pin(default_denied_hook(ctx, denied))),
             prefixes: PrefixRules::default(),
@@ -273,6 +276,17 @@ impl<S: State> ClientBuilder<S> {
         Fut: Future<Output = Result<bool>> + Send + 'static,
     {
         self.switches.push(Box::new(move |ctx| Box::pin(is_on(ctx))));
+        self
+    }
+
+    /// Whether to tell users that a button, menu or form has expired if nothing handles it, such as after a
+    /// collector has ended. Otherwise, Discord says that the interaction failed.
+    ///
+    /// This is on, unless the bot has an [`event`](Self::event) handler for [`InteractionCreate`]. Switch it off
+    /// if something else answers them, such as a collector in another process behind a
+    /// [`webhook endpoint`](crate::endpoint).
+    pub fn answer_expired(mut self, answer: bool) -> Self {
+        self.answer_expired = Some(answer);
         self
     }
 
@@ -686,7 +700,10 @@ impl<S: State> ClientBuilder<S> {
         for hook in self.start_hooks {
             hook(client.clone()).await.map_err(ClientError::Hook)?;
         }
+        // A bot that looks at every interaction itself may still answer.
+        let handles_interactions = self.events.get(InteractionCreate::KIND as usize).is_some_and(|all| !all.is_empty());
         let dispatch = Arc::new(Dispatch {
+            answer_expired: self.answer_expired.unwrap_or(!handles_interactions),
             events: self.events,
             with_old: self.with_old,
             middleware: self.middleware,

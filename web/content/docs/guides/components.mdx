@@ -42,3 +42,7 @@ Sometimes a command needs an answer before it goes on. A collector waits for it 
 <include cwd>samples/src/components.rs#collector</include>
 
 A collector ends with its time, when it is dropped, or when the bot stops. For buttons that should work longer than a few minutes, register a component.
+
+## Old buttons
+
+Messages stay, and so do their buttons. When somebody clicks one that nothing handles anymore, Kido answers "This menu has expired.". Change the words with [`on_denied`](/docs/guides/middleware#in-your-words), or turn the answer off with `.answer_expired(false)`.

@@ -29,6 +29,7 @@ Changed:
 - `Message::mentions` holds `MentionedUser`, which has the member data that Discord sends along. It dereferences to `User`
 - Prefix commands make all checks before they look anything up, and before they show "typing". Middleware for everything now also runs before the checks of permissions
 - A use of a cooldown only counts if the command ran. It is given back after wrong options or another refusal
+- Users who click something that nothing handles anymore are told "This menu has expired.". `ClientBuilder::answer_expired` turns this off. A custom ID that cannot be read gets the same answer, and no longer calls `on_error`
 - If Discord cannot be asked about an argument of a prefix command, `on_error` is called. Before, the user got no answer
 - Refusals say which permissions are missing
 - `RouteInfo::Command` has the field `slash` and is `#[non_exhaustive]`
