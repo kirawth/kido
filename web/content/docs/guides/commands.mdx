@@ -31,6 +31,12 @@ Embeds and components are built the same way:
 
 <include cwd>samples/src/landing.rs#command</include>
 
+## Text
+
+`kido::text` writes the markup of Discord. Use `escape` for what users typed, so that a `*` in a name does not change how your message looks:
+
+<include cwd>samples/src/commands.rs#text</include>
+
 ## Who is notified
 
 A mention of a user or role in a message notifies them. `@everyone` and `@here` do not, because they often come from text that a user typed. A message can decide for itself, and the client for all messages:

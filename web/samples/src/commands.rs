@@ -50,6 +50,22 @@ mod replies {
     }
 }
 
+mod markup {
+    use kido::text::{bold, escape, heading, link, list, small};
+
+    fn rules(server: &str, rules: &[&str]) -> String {
+        // #region text
+        let lines = [
+            heading(2, "Rules"),
+            format!("Welcome to {}!", bold(escape(server))),
+            list(rules),
+            small(link("Why we have rules", "https://example.com")),
+        ];
+        // #endregion
+        lines.join("\n")
+    }
+}
+
 mod mentions {
     use kido::client::ClientBuilder;
     use kido::prelude::*;

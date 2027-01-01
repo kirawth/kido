@@ -6,6 +6,7 @@
 //! - [`middleware`], [`collector`], [`cache`] and [`plugin`] build on these.
 //! - [`cluster`] spreads a bot over several processes.
 //! - [`oauth2`] logs users in, [`endpoint`] receives requests from Discord.
+//! - [`text`] writes Discord's message markup.
 //! - [`http`] and [`gateway`] talk to Discord, [`model`] has its types. None of the three knows about
 //!   the framework above.
 
@@ -34,6 +35,7 @@ pub mod oauth2;
 pub mod plugin;
 mod reply;
 pub mod switches;
+pub mod text;
 #[cfg(feature = "voice")]
 pub mod voice;
 

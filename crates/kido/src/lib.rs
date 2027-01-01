@@ -38,6 +38,7 @@
 //! - [`endpoint`] receives interactions and webhook events over HTTP instead of the gateway.
 //! - [`oauth2`] lets users log in with Discord.
 //! - `kido::voice` joins voice channels, with the feature `voice`.
+//! - [`text`] writes bold text, lists, links and so on, and escapes what users typed.
 //! - [`http`] has a method for every REST operation, and
 //!   [`Client::api`] reaches routes that this version does not know.
 //!
@@ -70,7 +71,7 @@ pub use kido_core::voice;
 #[doc(inline)]
 pub use kido_core::{
     Error, Reply, Result, cache, client, cluster, collector, command, component, context, cooldown, denied, endpoint,
-    gateway, handler, http, middleware, modal, model, oauth2, plugin, switches,
+    gateway, handler, http, middleware, modal, model, oauth2, plugin, switches, text,
 };
 pub use kido_core::{client::Client, context::Context};
 pub use kido_macros::{Choice, Command, Component, Modal};
