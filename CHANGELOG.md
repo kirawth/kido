@@ -10,6 +10,7 @@ New:
 
 - `Caching::keep_permissions` keeps the few fields that permissions depend on. `ctx.permissions()` and the checks of prefix commands then need no requests
 - `ClientBuilder::on_denied` words every refusal in one place. The reasons are in `Denied`, and `ctx.deny(..)` gives one of your own
+- `bot_permissions = …` on commands, components and modals says what the bot itself needs
 - `Run::check` decides with the options whether a command runs
 - `ctx.bot_permissions()` and `client.permissions(guild, channel, user)`
 

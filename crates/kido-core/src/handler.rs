@@ -4,6 +4,7 @@ use crate::Result;
 use crate::command::Options;
 use crate::context::{BaseContext, Context};
 use crate::middleware::{Flow, Middleware};
+use crate::model::Permissions;
 
 /// What every bot state can do. Implemented for every type that fits.
 pub trait State: Send + Sync + 'static {}
@@ -31,6 +32,11 @@ pub trait Handler: Sized + Send + Sync + 'static {
     type Kind: 'static;
     /// Whether Discord shows "thinking" while it runs.
     const DEFER: Defer = Defer::No;
+
+    /// What the bot itself has to be allowed to do in the channel. Not checked outside of servers.
+    fn bot_permissions() -> Permissions {
+        Permissions::empty()
+    }
 }
 
 /// Whether to acknowledge an interaction before its handler runs.

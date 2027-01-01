@@ -1,7 +1,7 @@
 //! Reading attributes, and what all derives share.
 
 use proc_macro2::{Span, TokenStream};
-use quote::{ToTokens, quote};
+use quote::{ToTokens, quote, quote_spanned};
 use syn::ext::IdentExt;
 use syn::meta::ParseNestedMeta;
 use syn::parse::Parse;
@@ -164,12 +164,15 @@ impl ToTokens for Localized {
 pub struct Shared {
     middleware: Option<Type>,
     defer: Option<TokenStream>,
+    bot_permissions: Option<Expr>,
 }
 
 impl Shared {
     pub fn read(&mut self, meta: &ParseNestedMeta<'_>) -> syn::Result<bool> {
         if meta.path.is_ident("middleware") {
             self.middleware = Some(value(meta)?);
+        } else if meta.path.is_ident("bot_permissions") {
+            self.bot_permissions = Some(value(meta)?);
         } else if meta.path.is_ident("defer") {
             self.defer = Some(if meta.input.peek(Token![=]) {
                 let how: LitStr = value(meta)?;
@@ -194,12 +197,20 @@ impl Shared {
     pub fn handler(&self, name: &Ident, kind: &TokenStream) -> TokenStream {
         let middleware = self.middleware();
         let defer = self.defer.clone().unwrap_or_else(|| quote!(No));
+        let bot_permissions = self.bot_permissions.as_ref().map(|permissions| {
+            quote_spanned! {permissions.span()=>
+                fn bot_permissions() -> ::kido::model::Permissions {
+                    #permissions
+                }
+            }
+        });
         quote! {
             #[automatically_derived]
             impl ::kido::handler::Handler for #name {
                 type Middleware = #middleware;
                 type Kind = ::kido::handler::kind::#kind;
                 const DEFER: ::kido::handler::Defer = ::kido::handler::Defer::#defer;
+                #bot_permissions
             }
         }
     }

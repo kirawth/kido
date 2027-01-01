@@ -18,6 +18,14 @@ Middleware runs before a command, component or modal. It can stop the handler, o
 
 Several run in order, and the first one that stops the handler answers the user. Cooldowns are kept in memory and start over with the bot.
 
+## What the bot needs
+
+If the bot itself lacks a permission, the command would only fail halfway. Say what it needs, and the user is told which permission is missing:
+
+<include cwd>samples/src/middleware.rs#bot-permissions</include>
+
+This works on commands, subcommands, components and modals. Slash commands and clicks bring the permissions of the bot along. For prefix commands, [keep them in the cache](/docs/guides/cache#permissions), or Discord is asked each time.
+
 ## Your own
 
 <include cwd>samples/src/middleware.rs#middleware</include>
@@ -52,7 +60,7 @@ The reasons are listed in [`Denied`](https://docs.rs/kido/latest/kido/denied/enu
 
 1. Middleware for everything
 2. For a prefix command: the place, and the permissions of the user. For slash commands, Discord has done that
-3. Middleware of the command, then of each subcommand
+3. `bot_permissions` and middleware of the command, then of each subcommand
 4. The options are read. For a prefix command, this is when users, roles and channels are looked up
 5. `check`, then `run`
 

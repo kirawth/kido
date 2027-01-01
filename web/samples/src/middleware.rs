@@ -18,6 +18,23 @@ mod built_in {
     // #endregion
 }
 
+mod needs {
+    use kido::prelude::*;
+
+    // #region bot-permissions
+    /// Ban a member
+    #[derive(Command)]
+    #[command(
+        permissions = Permissions::BAN_MEMBERS,
+        bot_permissions = Permissions::BAN_MEMBERS,
+    )]
+    struct Ban {
+        /// Who to ban
+        user: User,
+    }
+    // #endregion
+}
+
 // #region middleware
 /// Lets only server boosters through, and passes on since when.
 struct Booster;
@@ -85,7 +102,7 @@ impl<S: State> Run<S> for Warn {
 fn words(token: &str) -> ClientBuilder<()> {
     // #region denied
     Client::builder(token).on_denied(async |ctx, denied| {
-        let german = ctx.locale() == Some(&Locale::from("de"));
+        let german = ctx.locale() == Some(&Locale::German);
         let text = match &denied {
             Denied::OwnerOnly if german => {
                 "Das darf nur der Besitzer.".into()

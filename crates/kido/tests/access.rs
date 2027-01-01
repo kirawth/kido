@@ -198,7 +198,7 @@ async fn checks_come_before_lookups() {
 
 /// Look at a page
 #[derive(Component)]
-#[component("page:{page}")]
+#[component("page:{page}", bot_permissions = Permissions::MANAGE_MESSAGES)]
 struct Page {
     page: u32,
 }
@@ -231,5 +231,47 @@ async fn one_hook_words_every_refusal() {
     assert_eq!(bot.sent_message().await["content"], "user fehlt: mod warn <user> [reason]");
     let id = bot.click("page:many").await;
     assert_eq!(bot.answer(&id).await, "Zu alt");
+    bot.stop().await;
+}
+
+/// Clean up
+#[derive(Command)]
+#[command(prefix)]
+enum Clean {
+    Messages(CleanMessages),
+}
+
+/// Delete messages
+#[derive(Command)]
+#[command(name = "messages", bot_permissions = Permissions::MANAGE_MESSAGES | Permissions::READ_MESSAGE_HISTORY)]
+struct CleanMessages;
+
+impl<S: State> Run<S> for CleanMessages {
+    async fn run(self, ctx: Context<S>) -> kido::Result {
+        ctx.reply("clean").await?;
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn the_bot_needs_its_own_permissions() {
+    let history = Permissions::READ_MESSAGE_HISTORY.bits().to_string();
+    let both = (Permissions::READ_MESSAGE_HISTORY | Permissions::MANAGE_MESSAGES).bits().to_string();
+    let mut bot = start(Client::builder(token()).command::<Clean>().component::<Page>().prefix("!")).await;
+    let me = bot.running.client().user_id();
+    for (permissions, clean, page) in [
+        (&history, "I need these permissions: manage messages.", "I need these permissions: manage messages."),
+        (&both, "clean", "5"),
+    ] {
+        let route = format!("/channels/{CHANNEL}/permissions/member/{me}");
+        bot.discord.rest.always("GET", &route, Reply::json(json!({ "permissions": permissions })));
+        bot.app_permissions = permissions.clone();
+        bot.say("!clean messages").await;
+        assert_eq!(bot.sent_message().await["content"], clean);
+        let id = bot.command("clean", json!([{ "name": "messages", "type": 1 }])).await;
+        assert_eq!(bot.answer(&id).await, clean);
+        let id = bot.click("page:5").await;
+        assert_eq!(bot.answer(&id).await, page);
+    }
     bot.stop().await;
 }

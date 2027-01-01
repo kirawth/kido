@@ -24,6 +24,8 @@ pub enum Denied {
     AgeRestricted,
     /// The user does not have these permissions.
     UserPermissions(Permissions),
+    /// The bot does not have these permissions.
+    BotPermissions(Permissions),
     /// It was used too often. This is how long to wait.
     Cooldown(Duration),
     /// A prefix command was used without one of its subcommands. These are the full names.
@@ -87,6 +89,7 @@ impl fmt::Display for Denied {
             Self::WrongPlace => f.write_str("This command cannot be used here."),
             Self::AgeRestricted => f.write_str("This command only works in age-restricted channels."),
             Self::UserPermissions(missing) => write!(f, "You need these permissions: {}.", names(*missing)),
+            Self::BotPermissions(missing) => write!(f, "I need these permissions: {}.", names(*missing)),
             Self::Cooldown(wait) => match wait.as_secs_f64().ceil() {
                 1.0 => f.write_str("Try again in 1 second."),
                 seconds => write!(f, "Try again in {seconds} seconds."),
