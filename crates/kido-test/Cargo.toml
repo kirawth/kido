@@ -21,7 +21,7 @@ tokio-tungstenite.workspace = true
 
 [dev-dependencies]
 kido-core = { workspace = true, features = ["zlib"] }
-toml = "0.9"
+toml = "1.2"
 
 [lints]
 workspace = true
