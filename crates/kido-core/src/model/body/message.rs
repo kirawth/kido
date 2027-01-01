@@ -38,11 +38,17 @@ pub trait MessageBody: Serialize {
     fn prepare(&mut self) -> Result<(), ValidationError>;
     /// Takes the files out of the body.
     fn take_files(&mut self) -> Vec<File>;
+    /// Sets who may be notified, if the message does not say.
+    fn default_mentions(&mut self, mentions: &AllowedMentions) {
+        let _ = mentions;
+    }
 }
 
 /// Which mentions in a message notify someone.
 ///
-/// An empty value, [`AllowedMentions::none`], notifies nobody.
+/// An empty value, [`AllowedMentions::none`], notifies nobody. A message that does not say anything uses what
+/// [`ClientBuilder::allowed_mentions`](crate::client::ClientBuilder::allowed_mentions) was set to, which is
+/// [`AllowedMentions::direct`] at first.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
 pub struct AllowedMentions {
@@ -62,6 +68,17 @@ impl AllowedMentions {
     /// Notifies nobody.
     pub fn none() -> Self {
         Self::default()
+    }
+
+    /// Notifies users, roles and the author of the message that is replied to, but not `@everyone` and `@here`.
+    pub fn direct() -> Self {
+        Self { parse: vec![MentionKind::Users, MentionKind::Roles], replied_user: true, ..Self::default() }
+    }
+
+    /// Notifies everyone who is mentioned, also with `@everyone` and `@here`.
+    pub fn all() -> Self {
+        let parse = vec![MentionKind::Everyone, MentionKind::Users, MentionKind::Roles];
+        Self { parse, replied_user: true, ..Self::default() }
     }
 
     /// Notifies only these users.
@@ -313,6 +330,10 @@ impl MessageBody for CreateMessage {
     fn take_files(&mut self) -> Vec<File> {
         std::mem::take(&mut self.files)
     }
+
+    fn default_mentions(&mut self, mentions: &AllowedMentions) {
+        self.allowed_mentions.get_or_insert_with(|| mentions.clone());
+    }
 }
 
 /// Whether a top-level component needs the layout flag.
@@ -457,6 +478,13 @@ impl MessageBody for EditMessage {
     fn take_files(&mut self) -> Vec<File> {
         std::mem::take(&mut self.files)
     }
+
+    fn default_mentions(&mut self, mentions: &AllowedMentions) {
+        // Discord reads the mentions again only when the text changes.
+        if matches!(self.content, Patch::Set(_)) || self.components.is_some() {
+            self.allowed_mentions.get_or_insert_with(|| mentions.clone());
+        }
+    }
 }
 
 /// Replaces text, embeds and components, so nothing of the old message is left over.
@@ -541,6 +569,10 @@ impl MessageBody for ExecuteWebhook {
     fn take_files(&mut self) -> Vec<File> {
         self.message.take_files()
     }
+
+    fn default_mentions(&mut self, mentions: &AllowedMentions) {
+        self.message.default_mentions(mentions);
+    }
 }
 
 impl MessageBody for CreateThread {
@@ -550,6 +582,12 @@ impl MessageBody for CreateThread {
 
     fn take_files(&mut self) -> Vec<File> {
         self.message.as_mut().map(MessageBody::take_files).unwrap_or_default()
+    }
+
+    fn default_mentions(&mut self, mentions: &AllowedMentions) {
+        if let Some(message) = &mut self.message {
+            message.default_mentions(mentions);
+        }
     }
 }
 
@@ -571,6 +609,14 @@ impl MessageBody for InteractionResponse {
             Self::Message(message) => message.take_files(),
             Self::Update(message) => message.take_files(),
             _ => Vec::new(),
+        }
+    }
+
+    fn default_mentions(&mut self, mentions: &AllowedMentions) {
+        match self {
+            Self::Message(message) => message.default_mentions(mentions),
+            Self::Update(message) => message.default_mentions(mentions),
+            _ => {}
         }
     }
 }

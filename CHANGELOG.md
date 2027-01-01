@@ -16,6 +16,7 @@ New:
 
 Changed:
 
+- `@everyone` and `@here` notify nobody unless the message allows it with `AllowedMentions::all()`. `ClientBuilder::allowed_mentions` changes what applies to all messages
 - `Message::mentions` holds `MentionedUser`, which has the member data that Discord sends along. It dereferences to `User`
 - Prefix commands make all checks before they look anything up, and before they show "typing". Middleware for everything now also runs before the checks of permissions
 - If Discord cannot be asked about an argument of a prefix command, `on_error` is called. Before, the user got no answer

@@ -14,7 +14,7 @@ use serde_json::Value;
 
 use super::route::{ESCAPED, Route};
 use super::{Http, HttpError};
-use crate::model::body::MessageBody;
+use crate::model::body::{AllowedMentions, MessageBody};
 use crate::model::{File, parse};
 
 type Decode<T> = fn(StatusCode, &Bytes) -> Result<T, serde_json::Error>;
@@ -124,7 +124,8 @@ impl Builder {
     }
 
     pub fn message(self, body: impl MessageBody) -> Self {
-        self.change(|content| content.message(body))
+        let http = self.http.clone();
+        self.change(|content| content.message(body, &http.0.mentions))
     }
 
     /// An `application/x-www-form-urlencoded` body.
@@ -210,7 +211,8 @@ impl Content {
     }
 
     /// A body that is checked first and may carry files.
-    pub fn message(&mut self, mut body: impl MessageBody) -> Result<(), HttpError> {
+    pub fn message(&mut self, mut body: impl MessageBody, mentions: &AllowedMentions) -> Result<(), HttpError> {
+        body.default_mentions(mentions);
         body.prepare()?;
         let files = body.take_files();
         if files.is_empty() {

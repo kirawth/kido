@@ -35,6 +35,22 @@ A command, component or modal with a `Cell` or `RefCell` inside no longer compil
 
 A prefix command now makes its checks first and looks up its arguments last. Middleware added with `ClientBuilder::middleware` runs before everything else, so it also sees commands that are refused afterwards because of a missing permission. [The whole order](/docs/guides/middleware#the-order)
 
+### `@everyone` and `@here`
+
+Messages no longer notify everyone by accident, for example because a user wrote `@everyone` in something the bot repeats. Users, roles and the author of the message you reply to are still notified. Where you mean it, say so:
+
+```rust
+// 3.0
+channel_message.content("@everyone The event starts!")
+
+// 4.0
+channel_message
+    .content("@everyone The event starts!")
+    .allowed_mentions(AllowedMentions::all())
+```
+
+To get the old behavior for every message, use `Client::builder(token).allowed_mentions(AllowedMentions::all())`.
+
 ### Texts
 
 Some default texts are different. "You do not have the permissions for this command." now says which ones are missing. If you compare these texts in tests, or want your own, use [`on_denied`](/docs/guides/middleware#in-your-words):

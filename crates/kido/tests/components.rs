@@ -49,7 +49,8 @@ async fn a_button_carries_its_values_back() {
     let button = serde_json::to_value(CloseTicket { id: 12 }.button("Close")).unwrap();
     assert_eq!(button["custom_id"], "ticket:12:close");
     let id = bot.click("ticket:12:close").await;
-    assert_eq!(bot.response(&id).await, json!({ "type": 7, "data": { "content": "ticket 12 closed" } }));
+    let response = bot.response(&id).await;
+    assert_eq!((&response["type"], &response["data"]["content"]), (&json!(7), &json!("ticket 12 closed")));
 
     // Deferred, so the update edits the message.
     let menu = PickColor { note: "a:b%".into() }.choice_select::<Color>();

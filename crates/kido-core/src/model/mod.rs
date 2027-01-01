@@ -32,7 +32,7 @@ mod user;
 
 use std::collections::HashMap;
 
-pub use body::{CreateMessage, EditMessage, ExecuteWebhook, File, ValidationError};
+pub use body::{AllowedMentions, CreateMessage, EditMessage, ExecuteWebhook, File, ValidationError};
 pub use command::*;
 pub use component::AnyComponent;
 pub use emoji::*;

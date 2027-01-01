@@ -99,7 +99,8 @@ impl RawRequest {
 
     /// Sets a message as the body, with its files.
     pub fn message(self, body: impl MessageBody) -> Self {
-        self.change(|content| content.message(body))
+        let http = self.http.clone();
+        self.change(|content| content.message(body, &http.0.mentions))
     }
 
     /// Shown in the guild's audit log, up to 512 characters.

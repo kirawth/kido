@@ -36,6 +36,7 @@ pub use user::UserHttp;
 
 use crate::cluster::AnyHub;
 use crate::model::Secret;
+use crate::model::body::AllowedMentions;
 use ratelimit::RateLimiter;
 pub(crate) use request::{Builder, encode};
 use request::{Content, Parts};
@@ -59,6 +60,7 @@ struct Inner {
     token: Option<HeaderValue>,
     base_url: Box<str>,
     timeout: Duration,
+    mentions: AllowedMentions,
     observer: Option<Observer>,
 }
 
@@ -84,6 +86,7 @@ pub struct HttpBuilder {
     token: Option<HeaderValue>,
     base_url: Box<str>,
     timeout: Duration,
+    mentions: AllowedMentions,
     observer: Option<Observer>,
     hub: Option<Arc<dyn AnyHub>>,
 }
@@ -108,6 +111,12 @@ impl HttpBuilder {
     /// Longest time one attempt may take. 30 seconds by default.
     pub fn timeout(mut self, timeout: Duration) -> Self {
         self.timeout = timeout;
+        self
+    }
+
+    /// Who is notified by messages that do not say. [`AllowedMentions::direct`] by default.
+    pub fn allowed_mentions(mut self, mentions: AllowedMentions) -> Self {
+        self.mentions = mentions;
         self
     }
 
@@ -156,6 +165,7 @@ impl HttpBuilder {
             token: self.token,
             base_url: self.base_url,
             timeout: self.timeout,
+            mentions: self.mentions,
             observer: self.observer,
         }))
     }
@@ -186,7 +196,14 @@ impl Http {
     /// Starts from a bot token. An empty one is fine for routes with their own token, such as webhooks.
     pub fn builder(token: &str) -> HttpBuilder {
         let token = authorization("Bot", token.trim().trim_start_matches("Bot "));
-        HttpBuilder { token, base_url: BASE_URL.into(), timeout: Duration::from_secs(30), observer: None, hub: None }
+        HttpBuilder {
+            token,
+            base_url: BASE_URL.into(),
+            timeout: Duration::from_secs(30),
+            mentions: AllowedMentions::direct(),
+            observer: None,
+            hub: None,
+        }
     }
 
     /// Requests to any route, for what Discord added after this version of Kido.
@@ -211,6 +228,7 @@ impl Http {
             token: authorization(scheme, credentials),
             base_url: inner.base_url.clone(),
             timeout: inner.timeout,
+            mentions: inner.mentions.clone(),
             observer: inner.observer.clone(),
         }))
     }

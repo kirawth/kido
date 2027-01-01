@@ -50,6 +50,28 @@ mod replies {
     }
 }
 
+mod mentions {
+    use kido::client::ClientBuilder;
+    use kido::prelude::*;
+
+    async fn mentions<S: State>(ctx: Context<S>) -> kido::Result {
+        // #region mentions
+        let loud = CreateMessage::new()
+            .content("@everyone The event starts!")
+            .allowed_mentions(AllowedMentions::all());
+        ctx.reply(loud).await?;
+        // #endregion
+        Ok(())
+    }
+
+    fn bot(token: &str) -> ClientBuilder<()> {
+        // #region mentions-default
+        // Nobody, unless a message says otherwise.
+        Client::builder(token).allowed_mentions(AllowedMentions::none())
+        // #endregion
+    }
+}
+
 mod settings {
     use kido::prelude::*;
 

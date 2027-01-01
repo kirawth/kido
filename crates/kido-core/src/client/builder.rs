@@ -41,6 +41,7 @@ type RequestObserver = Box<dyn Fn(&RequestInfo<'_>) + Send + Sync>;
 pub struct ClientBuilder<S> {
     token: String,
     api_url: Option<String>,
+    mentions: AllowedMentions,
     state: S,
     routes: Routes<S>,
     events: Vec<Vec<EventHandler<S>>>,
@@ -94,6 +95,7 @@ impl ClientBuilder<()> {
                 .push("`state` has to be called before commands, components, events and plugins are added".into());
         }
         builder.api_url = self.api_url;
+        builder.mentions = self.mentions;
         builder.caches = self.caches;
         builder.extensions = self.extensions;
         builder.prefixes = self.prefixes;
@@ -114,6 +116,7 @@ impl<S: State> ClientBuilder<S> {
         Self {
             token,
             api_url: None,
+            mentions: AllowedMentions::direct(),
             state,
             routes: Routes::default(),
             events: Vec::new(),
@@ -341,6 +344,14 @@ impl<S: State> ClientBuilder<S> {
         self
     }
 
+    /// Sets who is notified by messages that do not say. Without it, users and roles are, and `@everyone`
+    /// and `@here` are not. A single message can differ with
+    /// [`CreateMessage::allowed_mentions`](crate::model::CreateMessage::allowed_mentions).
+    pub fn allowed_mentions(mut self, mentions: AllowedMentions) -> Self {
+        self.mentions = mentions;
+        self
+    }
+
     /// Adds a plugin.
     pub fn plugin(self, plugin: impl Plugin<S>) -> Self {
         plugin.install(self)
@@ -468,7 +479,7 @@ impl<S: State> ClientBuilder<S> {
     /// [`Running::run`] then keeps it going until it is told to stop.
     pub async fn start(mut self) -> Result<Running<S>, ClientError> {
         self.prepare()?;
-        let mut http = Http::builder(&self.token);
+        let mut http = Http::builder(&self.token).allowed_mentions(self.mentions);
         if let Some(url) = &self.api_url {
             http = http.base_url(url);
         }

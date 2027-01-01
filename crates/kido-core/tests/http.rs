@@ -30,11 +30,33 @@ async fn sends_what_discord_expects() {
     assert_eq!((message.id, message.content.as_str()), (MessageId::new(9), "hi"));
 
     let request = discord.rest.take("POST", "/messages").await;
-    assert_eq!(request.json(), json!({ "content": "hi" }));
+    let mentions = json!({ "parse": ["users", "roles"], "replied_user": true });
+    assert_eq!(request.json(), json!({ "content": "hi", "allowed_mentions": mentions }));
     assert_eq!(request.header("authorization"), Some("Bot secret-token"));
     assert_eq!(request.header("content-type"), Some("application/json"));
     assert_eq!(request.header("x-audit-log-reason"), Some("because%3A%20%C3%BC"));
     assert!(request.header("user-agent").unwrap().starts_with("DiscordBot (https://"));
+}
+
+#[tokio::test]
+async fn everyone_is_only_notified_on_purpose() {
+    let discord = FakeDiscord::start().await;
+    let quiet = Http::builder("token").base_url(discord.rest.url()).allowed_mentions(AllowedMentions::none()).build();
+    let none = json!({ "parse": [], "replied_user": false });
+    quiet.create_message(CHANNEL, "@everyone").await.unwrap();
+    assert_eq!(discord.rest.take("POST", "/messages").await.json()["allowed_mentions"], none);
+    // The message decides first.
+    let loud = CreateMessage::new().content("@everyone").allowed_mentions(AllowedMentions::all());
+    quiet.create_message(CHANNEL, loud).await.unwrap();
+    let sent = discord.rest.take("POST", "/messages").await.json();
+    assert_eq!(sent["allowed_mentions"]["parse"], json!(["everyone", "users", "roles"]));
+    // An edit only reads the mentions again if it changes the text.
+    for (edit, mentions) in
+        [(EditMessage::new().content("@here"), none), (EditMessage::new().embeds(Vec::new()), json!(null))]
+    {
+        quiet.update_message(CHANNEL, MessageId::new(7), edit).await.unwrap();
+        assert_eq!(discord.rest.take("PATCH", "/messages/7").await.json()["allowed_mentions"], mentions);
+    }
 }
 
 #[tokio::test]
@@ -67,10 +89,9 @@ async fn uploads_files_next_to_the_message() {
     assert_eq!((parts[0], parts[3]), ("", "--\r\n"));
     let payload = parts[1].split_once("\r\n\r\n").unwrap();
     assert!(payload.0.contains("name=\"payload_json\""));
-    assert_eq!(
-        serde_json::from_str::<serde_json::Value>(payload.1.trim()).unwrap(),
-        json!({ "content": "see file", "attachments": [{ "id": "0", "filename": "a\"b.txt", "description": "notes" }] })
-    );
+    let payload: serde_json::Value = serde_json::from_str(payload.1.trim()).unwrap();
+    assert_eq!(payload["content"], "see file");
+    assert_eq!(payload["attachments"], json!([{ "id": "0", "filename": "a\"b.txt", "description": "notes" }]));
     assert!(parts[2].contains("name=\"files[0]\"; filename=\"a%22b.txt\""));
     assert!(parts[2].ends_with("\r\n\r\ncontent\r\n"));
 }
