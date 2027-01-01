@@ -10,6 +10,7 @@ New:
 
 - `Caching::keep_permissions` keeps the few fields that permissions depend on. `ctx.permissions()` and the checks of prefix commands then need no requests
 - `#[command(data = …)]` puts values of your own on a command. `ctx.command()` and `client.commands()` read them, together with the new `category`, `examples`, `long_description` and `hidden`
+- The plugin `Switches` switches commands off everywhere, in a server or in a channel, and remembers it in memory or Redis. `ClientBuilder::command_switch` is the hook behind it
 - `ClientBuilder::event_with_old` hands event handlers what the cache knew before: the old text of an edited or deleted message, the old channel of a voice state, and so on
 - `ClientBuilder::prefixes` gives each server prefixes of its own, and `Client::forget_prefixes` applies a change at once. `gyo` listens to them too
 - `mention_prefix`, `ignore_case` and `prefix_optional` for prefix commands, and `ctx.prefix()`

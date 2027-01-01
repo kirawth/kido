@@ -5,7 +5,7 @@ use std::sync::Arc;
 use tokio::sync::{Semaphore, mpsc, watch};
 use tokio::task::JoinSet;
 
-use super::dispatch::{self, Dispatch, ErrorHook, EventHandler, GlobalMiddleware, OldHandler};
+use super::dispatch::{self, Dispatch, ErrorHook, EventHandler, GlobalMiddleware, OldHandler, Switch};
 use super::peers::{Question, Questions};
 use super::prefixes::{PrefixRules, Prefixes, UnknownCommand, UnknownHook};
 use super::routes::Routes;
@@ -52,6 +52,7 @@ pub struct ClientBuilder<S> {
     /// Checks of these handlers that need to know everything that is kept.
     old_checks: Vec<OldCheck>,
     middleware: Vec<GlobalMiddleware<S>>,
+    switches: Vec<Switch<S>>,
     on_error: ErrorHook<S>,
     on_denied: DeniedHook<S>,
     prefixes: PrefixRules<S>,
@@ -96,6 +97,7 @@ impl ClientBuilder<()> {
             || !self.events.is_empty()
             || !self.with_old.is_empty()
             || !self.middleware.is_empty()
+            || !self.switches.is_empty()
             || !self.start_hooks.is_empty()
             || !self.questions.is_empty()
             || self.prefixes.ask.is_some()
@@ -138,6 +140,7 @@ impl<S: State> ClientBuilder<S> {
             with_old: Vec::new(),
             old_checks: Vec::new(),
             middleware: Vec::new(),
+            switches: Vec::new(),
             on_error: Box::new(|ctx, error| Box::pin(default_error_hook(ctx, error))),
             on_denied: Box::new(|ctx, denied| Box::pin(default_denied_hook(ctx, denied))),
             prefixes: PrefixRules::default(),
@@ -257,6 +260,19 @@ impl<S: State> ClientBuilder<S> {
             })
         }
         self.middleware.push(call::<S, M>);
+        self
+    }
+
+    /// Decides for each use of a command whether it is on. If not, the user is told that it is switched off
+    /// here. [`BaseContext::command`] says which one it is. With several of these, all have to agree.
+    ///
+    /// [`Switches`](crate::switches::Switches) does this for you and remembers what is off.
+    pub fn command_switch<F, Fut>(mut self, is_on: F) -> Self
+    where
+        F: Fn(BaseContext<S>) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<bool>> + Send + 'static,
+    {
+        self.switches.push(Box::new(move |ctx| Box::pin(is_on(ctx))));
         self
     }
 
@@ -674,6 +690,7 @@ impl<S: State> ClientBuilder<S> {
             events: self.events,
             with_old: self.with_old,
             middleware: self.middleware,
+            switches: self.switches,
             on_error: self.on_error,
             on_unknown: self.on_unknown,
             slots: Arc::new(Semaphore::new(self.max_handlers)),

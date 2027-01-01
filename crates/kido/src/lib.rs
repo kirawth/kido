@@ -70,7 +70,7 @@ pub use kido_core::voice;
 #[doc(inline)]
 pub use kido_core::{
     Error, Reply, Result, cache, client, cluster, collector, command, component, context, cooldown, denied, endpoint,
-    gateway, handler, http, middleware, modal, model, oauth2, plugin,
+    gateway, handler, http, middleware, modal, model, oauth2, plugin, switches,
 };
 pub use kido_core::{client::Client, context::Context};
 pub use kido_macros::{Choice, Command, Component, Modal};

@@ -72,7 +72,8 @@ fn find<S: State>(
     let without_prefix = split.is_none().then(|| message.clone());
     let origin = Origin::Message { prefix: prefix.into(), message, chosen: data, data: OnceLock::new() };
     let (ctx, command) = (BaseContext::new(client.clone(), origin, name), route.name);
-    let run = dispatch.call(ctx, async move |ctx| run(ctx, command, &rest).await);
+    let checks = dispatch.clone();
+    let run = dispatch.call(ctx, async move |ctx| run(&checks, ctx, command, &rest).await);
     let Some(message) = without_prefix else { return Some(run) };
     let client = client.clone();
     Some(Box::pin(async move {
@@ -113,7 +114,7 @@ fn unknown<S: State>(
 }
 
 /// Makes the checks first, so that nothing is looked up for somebody who may not use the command.
-async fn run<S: State>(ctx: BaseContext<S>, command: &'static str, rest: &str) -> Result {
+async fn run<S: State>(dispatch: &Dispatch<S>, ctx: BaseContext<S>, command: &'static str, rest: &str) -> Result {
     let client = ctx.client().clone();
     let Some(route) = client.shared().routes.commands.get(&(CommandType::Chat, command)) else { return Ok(()) };
     let Origin::Message { message, data, .. } = &ctx.0.origin else { return Ok(()) };
@@ -126,6 +127,9 @@ async fn run<S: State>(ctx: BaseContext<S>, command: &'static str, rest: &str) -
     if options.first().is_some_and(is_subcommand) {
         let names = options.iter().map(|option| format!("{} {}", ctx.name(), option.name)).collect();
         return ctx.tell(Denied::UnknownSubcommand(names)).await;
+    }
+    if !dispatch.is_on(&ctx).await? {
+        return ctx.tell(Denied::Disabled).await;
     }
     if (route.guard)(&ctx).await? == Flow::Stop {
         return Ok(());

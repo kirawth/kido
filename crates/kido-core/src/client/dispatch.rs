@@ -11,6 +11,7 @@ use super::{Client, ErrorContext, GRACE, prefix};
 use crate::cache::{Old, Projection};
 use crate::context::{BaseContext, Origin};
 use crate::cooldown;
+use crate::denied::Denied;
 use crate::gateway::{AnyEvent, Incoming};
 use crate::handler::State;
 use crate::middleware::Flow;
@@ -24,6 +25,7 @@ pub(super) type EventHandler<S> = Arc<dyn Fn(Client<S>, AnyEvent) -> BoxFuture<'
 pub(super) type OldHandler<S> = Box<dyn for<'a> Fn(&'a Client<S>, &'a Incoming) -> BoxFuture<'a, Ready> + Send + Sync>;
 type Ready = Box<dyn FnOnce() -> BoxFuture<'static, Result> + Send>;
 pub(super) type GlobalMiddleware<S> = for<'a> fn(&'a BaseContext<S>) -> BoxFuture<'a, Result<Flow>>;
+pub(super) type Switch<S> = Box<dyn Fn(BaseContext<S>) -> BoxFuture<'static, Result<bool>> + Send + Sync>;
 pub(super) type ErrorHook<S> = Box<dyn Fn(ErrorContext<S>, Error) -> BoxFuture<'static, ()> + Send + Sync>;
 
 /// What to do with events. All shards share it.
@@ -33,6 +35,8 @@ pub(super) struct Dispatch<S> {
     /// The same for handlers that want to know what was there before.
     pub with_old: Vec<Vec<OldHandler<S>>>,
     pub middleware: Vec<GlobalMiddleware<S>>,
+    /// What decides whether a command is on.
+    pub switches: Vec<Switch<S>>,
     pub on_error: ErrorHook<S>,
     /// What to do with a prefix command that does not exist.
     pub on_unknown: Option<UnknownHook<S>>,
@@ -159,6 +163,16 @@ impl<S: State> Dispatch<S> {
         }
     }
 
+    /// Whether nobody switched the command off here.
+    pub async fn is_on(&self, ctx: &BaseContext<S>) -> Result<bool> {
+        for switch in &self.switches {
+            if !switch(ctx.clone()).await? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     /// Runs the global middleware, then a command, component or modal.
     pub fn call<Fut: Future<Output = Result> + Send + 'static>(
         self: &Arc<Self>,
@@ -196,8 +210,11 @@ impl<S: State> Dispatch<S> {
                     tracing::warn!(command = data.name, "Discord knows a command that this bot does not have");
                     return None;
                 };
-                let (guard, invoke) = (route.guard, route.invoke);
+                let (dispatch, guard, invoke) = (self.clone(), route.guard, route.invoke);
                 Some(self.call(context(&full_name(data)), async move |ctx| {
+                    if !dispatch.is_on(&ctx).await? {
+                        return ctx.tell(Denied::Disabled).await;
+                    }
                     if guard(&ctx).await? == Flow::Stop { Ok(()) } else { invoke(ctx).await }
                 }))
             }

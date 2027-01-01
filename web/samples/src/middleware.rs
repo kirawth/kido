@@ -75,6 +75,57 @@ mod cooldowns {
     // #endregion
 }
 
+mod switches {
+    use kido::client::ClientBuilder;
+    use kido::prelude::*;
+    use kido::redis::Redis;
+    // #region switches
+    use kido::switches::{Place, Switches};
+
+    /// Turn a command off in this server
+    #[derive(Command)]
+    #[command(
+        permissions = Permissions::MANAGE_GUILD,
+        middleware = GuildOnly,
+    )]
+    struct Disable {
+        /// Which one, such as `play`
+        command: String,
+    }
+
+    impl<S: State> Run<S> for Disable {
+        async fn run(self, ctx: Context<S, GuildOnly>) -> kido::Result {
+            if let Some(switches) = ctx.client().extension::<Switches>() {
+                let here = Place::Guild(*ctx.middleware());
+                switches.turn_off(&self.command, here).await?;
+            }
+            ctx.reply("Done.").await?;
+            Ok(())
+        }
+    }
+
+    async fn bot(token: &str) -> kido::Result<ClientBuilder<()>> {
+        let redis = Redis::connect("redis://127.0.0.1").await?;
+        Ok(Client::builder(token)
+            .plugin(Switches::new(redis))
+            .command::<Disable>())
+    }
+    // #endregion
+
+    async fn is_on(_: Option<GuildId>, _: &str) -> kido::Result<bool> {
+        Ok(true)
+    }
+
+    fn hook(token: &str) -> ClientBuilder<()> {
+        // #region command-switch
+        Client::builder(token).command_switch(async |ctx| {
+            // Your own function, which reads your database.
+            is_on(ctx.guild_id(), ctx.name()).await
+        })
+        // #endregion
+    }
+}
+
 // #region middleware
 /// Lets only server boosters through, and passes on since when.
 struct Booster;

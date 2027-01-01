@@ -4,6 +4,7 @@ mod support;
 
 use kido::cache::{Caching, InMemory};
 use kido::prelude::*;
+use kido::switches::{Place, Switches};
 use kido_test::Reply;
 use serde_json::{Value, json};
 use support::*;
@@ -273,5 +274,42 @@ async fn the_bot_needs_its_own_permissions() {
         let id = bot.click("page:5").await;
         assert_eq!(bot.answer(&id).await, page);
     }
+    bot.stop().await;
+}
+
+#[tokio::test]
+async fn commands_can_be_switched_off() {
+    let switches = Switches::in_memory();
+    let bot = Client::builder(token()).command::<Clean>().command::<Moderate>().prefix("!").plugin(switches.clone());
+    // A hook of the bot itself, next to the plugin.
+    let bot = bot.command_switch(async |ctx| Ok(ctx.command().is_none_or(|command| command.name != "mod warn")));
+    let mut bot = start(bot).await;
+    let (everywhere, guild) = (Place::Everywhere, Place::Guild(GuildId::new(50)));
+    let (channel, elsewhere) = (Place::Channel(ChannelId::new(60)), Place::Channel(ChannelId::new(61)));
+    let off = "This command is switched off here.";
+
+    bot.say("!mod warn <@9>").await;
+    assert_eq!(bot.sent_message().await["content"], off);
+    bot.quiet("GET", "/members/9").await;
+
+    let use_it = json!([{ "name": "messages", "type": 1 }]);
+    for (command, place, answer) in [
+        ("clean", everywhere, off),
+        ("clean", guild, off),
+        ("clean messages", channel, off),
+        ("clean", elsewhere, "clean"),
+        ("messages", guild, "clean"),
+    ] {
+        switches.turn_off(command, place).await.unwrap();
+        let id = bot.command("clean", use_it.clone()).await;
+        assert_eq!(bot.answer(&id).await, answer, "{command} {place:?}");
+        switches.turn_on(command, place).await.unwrap();
+    }
+    let id = bot.command("clean", use_it).await;
+    assert_eq!(bot.answer(&id).await, "clean");
+
+    switches.turn_off("b", guild).await.unwrap();
+    switches.turn_off("a", guild).await.unwrap();
+    assert_eq!(bot.running.client().extension::<Switches>().unwrap().off_in(guild).await.unwrap(), ["a", "b"]);
     bot.stop().await;
 }

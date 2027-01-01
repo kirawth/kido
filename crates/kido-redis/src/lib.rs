@@ -30,7 +30,8 @@
 //! ```
 //!
 //! It can also count [cooldowns](kido_core::cooldown), with
-//! [`ClientBuilder::cooldowns`](kido_core::client::ClientBuilder::cooldowns).
+//! [`ClientBuilder::cooldowns`](kido_core::client::ClientBuilder::cooldowns), and remember which commands are
+//! [switched off](kido_core::switches).
 //!
 //! # When Redis is gone
 //!
@@ -52,6 +53,7 @@ mod cooldown;
 mod hub;
 mod link;
 mod store;
+mod switches;
 
 use std::sync::Arc;
 

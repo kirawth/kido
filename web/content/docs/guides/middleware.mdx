@@ -42,6 +42,18 @@ If the bot itself lacks a permission, the command would only fail halfway. Say w
 
 This works on commands, subcommands, components and modals. Slash commands and clicks bring the permissions of the bot along. For prefix commands, [keep them in the cache](/docs/guides/cache#permissions), or Discord is asked each time.
 
+## Switch commands off
+
+`Switches` is a plugin that turns commands off everywhere, in one server or in one channel:
+
+<include cwd>samples/src/middleware.rs#switches</include>
+
+Turning `ticket` off also turns off `ticket close` and its other subcommands. `Switches::in_memory()` forgets everything with the bot. In Redis, it stays and counts for all processes. Do not let anybody turn off the command that turns others on.
+
+If your bot already has this in its own database, use the hook behind the plugin. It decides for each use:
+
+<include cwd>samples/src/middleware.rs#command-switch</include>
+
 ## Your own
 
 <include cwd>samples/src/middleware.rs#middleware</include>
@@ -76,8 +88,9 @@ The reasons are listed in [`Denied`](https://docs.rs/kido/latest/kido/denied/enu
 
 1. Middleware for everything
 2. For a prefix command: the place, and the permissions of the user. For slash commands, Discord has done that
-3. `bot_permissions` and middleware of the command, then of each subcommand
-4. The options are read. For a prefix command, this is when users, roles and channels are looked up
-5. `check`, then `run`
+3. Whether the command is switched off
+4. `bot_permissions` and middleware of the command, then of each subcommand
+5. The options are read. For a prefix command, this is when users, roles and channels are looked up
+6. `check`, then `run`
 
 So somebody who may not use a command costs no lookups.

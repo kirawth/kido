@@ -8,6 +8,8 @@ use std::time::{Duration, Instant, SystemTime};
 
 use kido_core::cache::conformance::{self, Note};
 use kido_core::cache::{Cache, Key, Policy, Projection, Store};
+use kido_core::model::{ChannelId, GuildId};
+use kido_core::switches::{Place, SwitchStore};
 use kido_core::{cluster, cooldown};
 use kido_redis::{Redis, RedisStore};
 use redis::AsyncCommands;
@@ -59,6 +61,27 @@ async fn counts_cooldowns() {
     cooldown::conformance::check(&redis).await;
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert_eq!(keys(&address, &prefix).await, [""; 0], "everything runs out");
+}
+
+#[tokio::test]
+async fn remembers_what_is_switched_off() {
+    let Some(address) = address() else { return };
+    let prefix = prefix();
+    let connect = async || Redis::connect(&address).await.unwrap().prefix(prefix.as_str());
+    let (guild, channel) = (Place::Guild(GuildId::new(1)), Place::Channel(ChannelId::new(1)));
+    let here = [Place::Everywhere, guild, channel];
+    let redis = connect().await;
+    assert!(!redis.any_off(&here, &["ticket", "ticket close"]).await.unwrap());
+    redis.set(guild, "ticket", true).await.unwrap();
+    redis.set(guild, "ticket", true).await.unwrap();
+    // Another process, or the same one after a restart.
+    let redis = connect().await;
+    assert!(redis.any_off(&here, &["ticket", "ticket close"]).await.unwrap());
+    assert!(!redis.any_off(&[Place::Everywhere, channel], &["ticket"]).await.unwrap());
+    assert_eq!(redis.off_in(guild).await.unwrap(), ["ticket"]);
+    redis.set(guild, "ticket", false).await.unwrap();
+    assert!(!redis.any_off(&here, &["ticket"]).await.unwrap());
+    assert_eq!(keys(&address, &prefix).await, [""; 0]);
 }
 
 #[tokio::test]
