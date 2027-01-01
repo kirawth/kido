@@ -21,6 +21,16 @@ The content of messages is the one thing Kido cannot guess. `MessageCreate` arri
 
 <include cwd>samples/src/events.rs#intents</include>
 
+## Before and after
+
+An update event only says what is there now. If the [cache](/docs/guides/cache) keeps it, `event_with_old` also hands over what was there before:
+
+<include cwd>samples/src/events.rs#old</include>
+
+This works with everything the cache keeps and an event changes: messages, members, roles, channels, servers, voice states and the others. For a delete event, the old value is the deleted thing. `old.get()` is `None` if the cache did not know it, for example because the message is older than the last start.
+
+The cache is only read for handlers that ask for it. With a [projection](/docs/guides/cache#keep-only-some-fields), such as `Old<ChannelName>`, it stays small.
+
 ## Order
 
 Handlers run at the same time, up to 4096 of them. Two events may therefore finish in another order than they came. If that matters, send them through a channel to one task of your own.

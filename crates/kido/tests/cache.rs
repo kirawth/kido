@@ -6,7 +6,8 @@ mod support;
 
 use std::sync::Arc;
 
-use kido::cache::{Caching, InMemory, Key, NoCache, Policy, Projection};
+use kido::cache::{Caching, InMemory, Key, NoCache, Old, Policy, Projection};
+use kido::client::ClientError;
 use kido::model::presence::{Presence, Status};
 use kido::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -164,4 +165,85 @@ async fn keeping_something_twice_is_a_mistake() {
     let caching = || Caching::new(InMemory).keep::<Role>(Policy::new());
     let result = Client::builder(token()).cache(caching()).cache(caching()).start().await;
     assert!(result.err().unwrap().to_string().contains("twice"));
+}
+
+#[tokio::test]
+async fn handlers_can_see_what_was_there_before() {
+    let (log, mut logged) = mpsc::unbounded_channel();
+    let writer = |name: &'static str| {
+        let log = log.clone();
+        move |text: String| {
+            let _ = log.send(format!("{name}: {text}"));
+            async { Ok(()) }
+        }
+    };
+    let (edited, deleted, bulk) = (writer("edited"), writer("deleted"), writer("bulk"));
+    let (role, nick, voice, gone) = (writer("role"), writer("nick"), writer("voice"), writer("gone"));
+    let caching = Caching::new(InMemory)
+        .keep::<Message>(Policy::new().limit(10))
+        .keep::<Role>(Policy::new())
+        .keep::<MemberName>(Policy::new())
+        .keep::<VoiceState>(Policy::new());
+    let bot = Client::builder(token())
+        .cache(caching)
+        .event_with_old(move |_, event: Arc<MessageUpdate>, old: Old<Message>| {
+            edited(format!("{:?} -> {}", old.get().map(|old| &old.content), event.content))
+        })
+        .event_with_old(move |_, _: Arc<MessageDelete>, old: Old<Message>| {
+            deleted(format!("{:?}", old.get().map(|old| &old.content)))
+        })
+        .event_with_old(move |_, _: Arc<MessageDeleteBulk>, old: Old<Message>| {
+            bulk(old.iter().map(|old| old.content.clone()).collect::<Vec<_>>().join("+"))
+        })
+        .event_with_old(move |_, event: Arc<GuildRoleUpdate>, old: Old<Role>| {
+            role(format!("{:?} -> {}", old.get().map(|old| &old.name), event.role.name))
+        })
+        .event_with_old(move |_, event: Arc<GuildMemberUpdate>, old: Old<MemberName>| {
+            nick(format!("{:?} -> {:?}", old.get().and_then(|old| old.0.clone()), event.nick))
+        })
+        .event_with_old(move |_, event: Arc<VoiceStateUpdate>, old: Old<VoiceState>| {
+            voice(format!("{:?} -> {:?}", old.get().and_then(|old| old.channel_id), event.channel_id))
+        })
+        .event_with_old(move |_, _: Arc<GuildDelete>, old: Old<Role>| gone(old.into_iter().count().to_string()));
+    let mut bot = start(bot).await;
+    bot.gateway.dispatch("GUILD_CREATE", guild()).await;
+    for (id, text) in [("1", "one"), ("2", "two"), ("3", "three")] {
+        bot.gateway.dispatch("MESSAGE_CREATE", message(id, MIA, text)).await;
+    }
+    for (name, data, expected) in [
+        ("MESSAGE_UPDATE", message("1", MIA, "uno"), "edited: Some(\"one\") -> uno"),
+        ("MESSAGE_UPDATE", message("1", MIA, "eins"), "edited: Some(\"uno\") -> eins"),
+        ("MESSAGE_UPDATE", message("9", MIA, "late"), "edited: None -> late"),
+        ("MESSAGE_DELETE", json!({ "id": "1", "channel_id": CHANNEL }), "deleted: Some(\"eins\")"),
+        ("MESSAGE_DELETE", json!({ "id": "1", "channel_id": CHANNEL }), "deleted: None"),
+        ("MESSAGE_DELETE_BULK", json!({ "ids": ["2", "3", "4"], "channel_id": CHANNEL }), "bulk: two+three"),
+        (
+            "GUILD_ROLE_UPDATE",
+            with_guild(json!({ "role": { "id": "1", "name": "first" } })),
+            "role: Some(\"one\") -> first",
+        ),
+        ("GUILD_MEMBER_UPDATE", with_guild(named("8", "Mimi")), "nick: Some(\"Mia\") -> Some(\"Mimi\")"),
+        (
+            "VOICE_STATE_UPDATE",
+            with_guild(json!({ "user_id": "8", "channel_id": null, "session_id": "a" })),
+            "voice: Some(ChannelId(11)) -> None",
+        ),
+        ("GUILD_DELETE", json!({ "id": GUILD }), "gone: 2"),
+    ] {
+        bot.gateway.dispatch(name, data).await;
+        assert_eq!(logged.recv().await.unwrap(), expected);
+    }
+    bot.stop().await;
+}
+
+#[tokio::test]
+async fn old_values_need_a_cache_that_has_them() {
+    let handler = |_, _: Arc<MessageUpdate>, _: Old<Message>| async { Ok(()) };
+    let wrong = |_, _: Arc<MessageUpdate>, _: Old<Role>| async { Ok(()) };
+    let caching = Caching::new(InMemory).keep::<Role>(Policy::new());
+    let bot = Client::builder(token()).event_with_old(handler).event_with_old(wrong).cache(caching);
+    let Err(ClientError::Setup(problems)) = bot.start().await else { panic!("started") };
+    assert_eq!(problems.len(), 2);
+    assert!(problems[0].contains("MESSAGE_UPDATE, but the cache does not keep it"), "{problems:?}");
+    assert!(problems[1].contains("MESSAGE_UPDATE, which does not change any"), "{problems:?}");
 }

@@ -9,6 +9,7 @@ What a bot with many servers and prefix commands needs. The [guide](https://kido
 New:
 
 - `Caching::keep_permissions` keeps the few fields that permissions depend on. `ctx.permissions()` and the checks of prefix commands then need no requests
+- `ClientBuilder::event_with_old` hands event handlers what the cache knew before: the old text of an edited or deleted message, the old channel of a voice state, and so on
 - `ClientBuilder::prefixes` gives each server prefixes of its own, and `Client::forget_prefixes` applies a change at once. `gyo` listens to them too
 - `mention_prefix`, `ignore_case` and `prefix_optional` for prefix commands, and `ctx.prefix()`
 - `ClientBuilder::on_unknown_command` gets mistyped commands, with the names that are close

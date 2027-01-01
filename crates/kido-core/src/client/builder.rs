@@ -5,7 +5,7 @@ use std::sync::Arc;
 use tokio::sync::{Semaphore, mpsc, watch};
 use tokio::task::JoinSet;
 
-use super::dispatch::{self, Dispatch, ErrorHook, EventHandler, GlobalMiddleware};
+use super::dispatch::{self, Dispatch, ErrorHook, EventHandler, GlobalMiddleware, OldHandler};
 use super::peers::{Question, Questions};
 use super::prefixes::{PrefixRules, Prefixes, UnknownCommand, UnknownHook};
 use super::routes::Routes;
@@ -13,7 +13,7 @@ use super::webhook::Intake;
 use super::{
     Client, ClientError, DeniedHook, ErrorContext, Extensions, Hook, MiddlewareObserver, Running, Shared, register,
 };
-use crate::cache::{Caches, Caching};
+use crate::cache::{Caches, Caching, Old, Projection};
 use crate::cluster::{Cluster, Peers, Seal};
 use crate::collector::Collectors;
 use crate::command::Complete;
@@ -27,7 +27,7 @@ use crate::http::{Http, RequestInfo};
 use crate::middleware::{Flow, Middleware, MiddlewareInfo};
 use crate::modal::Modal;
 use crate::model::body::AllowedMentions;
-use crate::model::event::{Event, EventKind, InteractionCreate, MessageCreate};
+use crate::model::event::{Event, EventKind, InteractionCreate, MessageCreate, MessageUpdate};
 use crate::model::presence::UpdatePresence;
 use crate::model::*;
 use crate::plugin::Plugin;
@@ -36,6 +36,7 @@ use crate::{BoxFuture, Error, Result};
 /// Handlers that may run at the same time by default.
 const MAX_HANDLERS: usize = 4096;
 
+type OldCheck = fn(&Caches) -> Result<(), String>;
 type RequestObserver = Box<dyn Fn(&RequestInfo<'_>) + Send + Sync>;
 
 /// Describes a bot. Made by [`Client::builder`].
@@ -47,6 +48,9 @@ pub struct ClientBuilder<S> {
     state: S,
     routes: Routes<S>,
     events: Vec<Vec<EventHandler<S>>>,
+    with_old: Vec<Vec<OldHandler<S>>>,
+    /// Checks of these handlers that need to know everything that is kept.
+    old_checks: Vec<OldCheck>,
     middleware: Vec<GlobalMiddleware<S>>,
     on_error: ErrorHook<S>,
     on_denied: DeniedHook<S>,
@@ -90,6 +94,7 @@ impl ClientBuilder<()> {
         builder.problems = self.problems;
         if !self.routes.is_empty()
             || !self.events.is_empty()
+            || !self.with_old.is_empty()
             || !self.middleware.is_empty()
             || !self.start_hooks.is_empty()
             || !self.questions.is_empty()
@@ -130,6 +135,8 @@ impl<S: State> ClientBuilder<S> {
             state,
             routes: Routes::default(),
             events: Vec::new(),
+            with_old: Vec::new(),
+            old_checks: Vec::new(),
             middleware: Vec::new(),
             on_error: Box::new(|ctx, error| Box::pin(default_error_hook(ctx, error))),
             on_denied: Box::new(|ctx, denied| Box::pin(default_denied_hook(ctx, denied))),
@@ -213,13 +220,27 @@ impl<S: State> ClientBuilder<S> {
         F: Fn(Client<S>, Arc<E>) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result> + Send + 'static,
     {
-        let index = E::KIND as usize;
-        if self.events.len() <= index {
-            self.events.resize_with(index + 1, Vec::new);
-        }
-        if let Some(handlers) = self.events.get_mut(index) {
-            handlers.push(dispatch::erase(handler));
-        }
+        at_kind(&mut self.events, E::KIND).push(dispatch::erase(handler));
+        self.wanted.add::<E>();
+        self.intents |= E::INTENTS;
+        self
+    }
+
+    /// Adds a handler that also gets what the [`cache`](Self::cache) knew before the event, such as the text
+    /// of a message before it was edited or deleted.
+    ///
+    /// `P` is anything the cache keeps and the event changes, such as [`Message`] for
+    /// [`MessageUpdate`](crate::model::event::MessageUpdate). Handlers that do not need the old value should use
+    /// [`event`](Self::event), which does not read the cache.
+    pub fn event_with_old<E, P, F, Fut>(mut self, handler: F) -> Self
+    where
+        E: Event,
+        P: Projection,
+        F: Fn(Client<S>, Arc<E>, Old<P>) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result> + Send + 'static,
+    {
+        at_kind(&mut self.with_old, E::KIND).push(dispatch::erase_with_old(handler));
+        self.old_checks.push(|caches| caches.check_old::<P>(E::KIND));
         self.wanted.add::<E>();
         self.intents |= E::INTENTS;
         self
@@ -525,6 +546,7 @@ impl<S: State> ClientBuilder<S> {
             let problem = |name| format!("`{name}` has `prefix_only`, but the bot has no prefix");
             self.problems.extend(unreachable.map(|route| problem(route.name)));
         }
+        self.problems.extend(self.old_checks.iter().filter_map(|check| check(&self.caches).err()));
         if !self.gateway {
             self.check_without_gateway();
         }
@@ -553,7 +575,10 @@ impl<S: State> ClientBuilder<S> {
                 names.join(", ")
             );
         }
-        let reads_messages = self.events.get(MessageCreate::KIND as usize).is_some_and(|handlers| !handlers.is_empty());
+        let reads_messages = [MessageCreate::KIND as usize, MessageUpdate::KIND as usize].into_iter().any(|kind| {
+            self.events.get(kind).is_some_and(|handlers| !handlers.is_empty())
+                || self.with_old.get(kind).is_some_and(|handlers| !handlers.is_empty())
+        });
         if reads_messages && !self.intents.contains(Intents::MESSAGE_CONTENT) {
             tracing::warn!(
                 "message content is empty without `Intents::MESSAGE_CONTENT`, except in DMs and mentions of the bot"
@@ -647,6 +672,7 @@ impl<S: State> ClientBuilder<S> {
         }
         let dispatch = Arc::new(Dispatch {
             events: self.events,
+            with_old: self.with_old,
             middleware: self.middleware,
             on_error: self.on_error,
             on_unknown: self.on_unknown,
@@ -669,6 +695,16 @@ impl<S: State> ClientBuilder<S> {
     pub async fn run(self) -> Result {
         Ok(self.start().await?.run().await?)
     }
+}
+
+/// The handlers for one kind of event.
+fn at_kind<T>(handlers: &mut Vec<Vec<T>>, kind: EventKind) -> &mut Vec<T> {
+    let index = kind as usize;
+    if handlers.len() <= index {
+        handlers.resize_with(index + 1, Vec::new);
+    }
+    #[allow(clippy::indexing_slicing, reason = "the list was just made long enough")]
+    &mut handlers[index]
 }
 
 async fn default_error_hook<S: State>(ctx: ErrorContext<S>, error: Error) {

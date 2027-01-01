@@ -8,6 +8,7 @@ use tokio::time::timeout;
 
 use super::prefixes::UnknownHook;
 use super::{Client, ErrorContext, GRACE, prefix};
+use crate::cache::{Old, Projection};
 use crate::context::{BaseContext, Origin};
 use crate::cooldown;
 use crate::gateway::{AnyEvent, Incoming};
@@ -19,6 +20,9 @@ use crate::{BoxFuture, Error, Result};
 
 /// A handler for one kind of event.
 pub(super) type EventHandler<S> = Arc<dyn Fn(Client<S>, AnyEvent) -> BoxFuture<'static, Result> + Send + Sync>;
+/// Reads what an event is about to change, and returns the handler with that in it.
+pub(super) type OldHandler<S> = Box<dyn for<'a> Fn(&'a Client<S>, &'a Incoming) -> BoxFuture<'a, Ready> + Send + Sync>;
+type Ready = Box<dyn FnOnce() -> BoxFuture<'static, Result> + Send>;
 pub(super) type GlobalMiddleware<S> = for<'a> fn(&'a BaseContext<S>) -> BoxFuture<'a, Result<Flow>>;
 pub(super) type ErrorHook<S> = Box<dyn Fn(ErrorContext<S>, Error) -> BoxFuture<'static, ()> + Send + Sync>;
 
@@ -26,6 +30,8 @@ pub(super) type ErrorHook<S> = Box<dyn Fn(ErrorContext<S>, Error) -> BoxFuture<'
 pub(super) struct Dispatch<S> {
     /// Handlers by event, indexed by [`EventKind`].
     pub events: Vec<Vec<EventHandler<S>>>,
+    /// The same for handlers that want to know what was there before.
+    pub with_old: Vec<Vec<OldHandler<S>>>,
     pub middleware: Vec<GlobalMiddleware<S>>,
     pub on_error: ErrorHook<S>,
     /// What to do with a prefix command that does not exist.
@@ -47,10 +53,38 @@ where
     })
 }
 
+/// The same for a handler that gets what the cache knew before.
+pub(super) fn erase_with_old<S, E, P, F, Fut>(handler: F) -> OldHandler<S>
+where
+    S: State,
+    E: Event,
+    P: Projection,
+    F: Fn(Client<S>, Arc<E>, Old<P>) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = Result> + Send + 'static,
+{
+    let handler = Arc::new(handler);
+    Box::new(move |client, incoming| {
+        let handler = handler.clone();
+        Box::pin(async move {
+            let old = client.cache().old::<P>(incoming).await;
+            let (client, event) = (client.clone(), incoming.event.clone().downcast::<E>());
+            let ready: Ready = Box::new(move || match event {
+                Ok(event) => Box::pin(handler(client, event, old)),
+                Err(_) => Box::pin(async { Ok(()) }),
+            });
+            ready
+        })
+    })
+}
+
 /// Handles the events of one shard in order. Handlers run on their own, so a slow one blocks nothing.
 pub(super) async fn run<S: State>(client: Client<S>, dispatch: Arc<Dispatch<S>>, mut events: mpsc::Receiver<Incoming>) {
     let mut running = JoinSet::new();
     while let Some(incoming) = events.recv().await {
+        let mut with_old = Vec::new();
+        for handler in dispatch.with_old.get(incoming.kind as usize).into_iter().flatten() {
+            with_old.push(handler(&client, &incoming).await);
+        }
         client.cache().update(&incoming).await;
         let Incoming { kind, event } = incoming;
         if kind == EventKind::InteractionCreate {
@@ -68,13 +102,12 @@ pub(super) async fn run<S: State>(client: Client<S>, dispatch: Arc<Dispatch<S>>,
             }
         }
         for handler in dispatch.events.get(kind as usize).into_iter().flatten() {
-            let (client, handler, event) = (client.clone(), handler.clone(), event.clone());
-            let guard = dispatch.clone();
-            let task = Box::pin(async move {
-                let result = catch_panic(async { handler(client.clone(), event).await }).await;
-                guard.report(client, None, kind.name(), result).await;
-            });
+            let (for_handler, handler, event) = (client.clone(), handler.clone(), event.clone());
+            let task = dispatch.handle(&client, kind, async move { handler(for_handler, event).await });
             dispatch.spawn(&mut running, task).await;
+        }
+        for handler in with_old {
+            dispatch.spawn(&mut running, dispatch.handle(&client, kind, async move { handler().await })).await;
         }
         while running.try_join_next().is_some() {}
     }
@@ -104,6 +137,20 @@ impl<S: State> Dispatch<S> {
             let _slot = slot;
             task.await;
         });
+    }
+
+    /// Runs an event handler and reports its error.
+    fn handle(
+        self: &Arc<Self>,
+        client: &Client<S>,
+        kind: EventKind,
+        handler: impl Future<Output = Result> + Send + 'static,
+    ) -> BoxFuture<'static, ()> {
+        let (dispatch, client) = (self.clone(), client.clone());
+        Box::pin(async move {
+            let result = catch_panic(handler).await;
+            dispatch.report(client, None, kind.name(), result).await;
+        })
     }
 
     pub async fn report(&self, client: Client<S>, context: Option<BaseContext<S>>, name: &str, result: Result) {

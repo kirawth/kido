@@ -326,6 +326,36 @@ impl Caches {
         }
     }
 
+    /// Whether a type is kept and changes with an event. Otherwise, says what is wrong.
+    pub(crate) fn check_old<P: Projection>(&self, event: EventKind) -> Result<(), String> {
+        let (name, event_name) = (std::any::type_name::<P>(), event.name());
+        match self.kept.get(&TypeId::of::<P>()) {
+            None => Err(format!("a handler wants the old `{name}` of {event_name}, but the cache does not keep it")),
+            Some(kept) if !kept.events.iter().any(|(kind, _)| *kind == event) => {
+                Err(format!("a handler wants the old `{name}` of {event_name}, which does not change any"))
+            }
+            Some(_) => Ok(()),
+        }
+    }
+
+    /// Reads what an event is about to change.
+    pub(crate) async fn old<P: Projection>(&self, incoming: &Incoming) -> Old<P> {
+        let change = P::Of::change(incoming.kind, &*incoming.event);
+        let (Some(change), Some(store)) = (change, self.store::<P>()) else { return Old(Vec::new()) };
+        let keys = match change {
+            Change::Set(entries) => entries.into_iter().map(|(key, _)| key).collect(),
+            Change::Remove(keys) => keys,
+            Change::Clear(scope) | Change::Replace(scope, _) => {
+                return Old(store.list(scope).await.into_iter().map(|(_, entry)| entry).collect());
+            }
+        };
+        let mut old = Vec::new();
+        for key in keys {
+            old.extend(store.get(key).await);
+        }
+        Old(old)
+    }
+
     pub(crate) async fn flush(&self) {
         for kept in self.kept.values() {
             kept.keeper.flush().await;
@@ -435,6 +465,44 @@ impl Caches {
         }
         stats.sort_by_key(|stats| (stats.resource, stats.projection));
         stats
+    }
+}
+
+/// What the cache knew before an event, for
+/// [`ClientBuilder::event_with_old`](crate::client::ClientBuilder::event_with_old).
+///
+/// Empty if the cache did not know it. Most events change one thing, which [`get`](Self::get) returns. Some
+/// change several, such as [`MessageDeleteBulk`](crate::model::event::MessageDeleteBulk).
+#[derive(Clone, Debug)]
+pub struct Old<P>(Vec<P>);
+
+impl<P> Old<P> {
+    /// The old value, or the first one if there are several.
+    pub fn get(&self) -> Option<&P> {
+        self.0.first()
+    }
+
+    /// Every old value.
+    pub fn iter(&self) -> std::slice::Iter<'_, P> {
+        self.0.iter()
+    }
+}
+
+impl<P> IntoIterator for Old<P> {
+    type Item = P;
+    type IntoIter = std::vec::IntoIter<P>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+impl<'a, P> IntoIterator for &'a Old<P> {
+    type Item = &'a P;
+    type IntoIter = std::slice::Iter<'a, P>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
     }
 }
 
