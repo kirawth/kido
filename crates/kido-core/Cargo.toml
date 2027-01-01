@@ -42,7 +42,7 @@ conformance = []
 
 [dependencies]
 aes-gcm = { version = "0.11", optional = true, default-features = false, features = ["aes", "hazmat"] }
-base64 = "0.22"
+base64 = "0.23"
 bitflags.workspace = true
 bytes.workspace = true
 fastrand.workspace = true
@@ -53,7 +53,7 @@ http-body-util.workspace = true
 hyper.workspace = true
 hyper-rustls.workspace = true
 hyper-util.workspace = true
-kodecs-opus = { version = "0.3.2", optional = true }
+kodecs-opus = { version = "0.5.0", optional = true }
 openmls = { version = "0.10", optional = true }
 openmls_basic_credential = { version = "0.7", optional = true }
 openmls_rust_crypto = { version = "0.7", optional = true }
@@ -70,7 +70,7 @@ toml = { workspace = true, optional = true }
 tower-service.workspace = true
 tracing.workspace = true
 webpki-roots.workspace = true
-zstd = { version = "0.13", optional = true, default-features = false }
+zstd = { version = "0.14", optional = true, default-features = false }
 
 [dev-dependencies]
 kido-test = { path = "../kido-test" }
