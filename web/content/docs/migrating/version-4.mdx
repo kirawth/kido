@@ -29,6 +29,18 @@ let first: Option<&User> = message.mentions.first().map(|mentioned| &mentioned.u
 
 A command, component or modal with a `Cell` or `RefCell` inside no longer compiles. Options are never like that, so this is rare.
 
+### Matching on `RouteInfo::Command`
+
+`RouteInfo::Command` from `client.routes()` has the new field `slash` and may get more. Add `..` to the pattern:
+
+```rust
+// 3.0
+RouteInfo::Command { name, kind, guild, prefix } => …
+
+// 4.0
+RouteInfo::Command { name, kind, guild, prefix, .. } => …
+```
+
 ## What works differently
 
 ### The order of checks

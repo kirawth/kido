@@ -19,6 +19,7 @@ struct Settings {
     integrations: Option<Vec<Ident>>,
     nsfw: bool,
     prefix: Option<Span>,
+    prefix_only: bool,
     aliases: Vec<Text>,
     entry_point: Option<Span>,
 }
@@ -41,6 +42,7 @@ impl Settings {
                     "integrations" => read.integrations = Some(list(meta)?),
                     "nsfw" => read.nsfw = true,
                     "prefix" => read.prefix = Some(meta.path.span()),
+                    "prefix_only" => (read.prefix, read.prefix_only) = (Some(meta.path.span()), true),
                     "aliases" => read.aliases = list::<LitStr>(meta)?.into_iter().map(Text::from).collect(),
                     "entry_point" => read.entry_point = Some(meta.path.span()),
                     _ => return read.shared.read(meta),
@@ -48,7 +50,7 @@ impl Settings {
                 Ok(true)
             },
             "name, description, middleware, defer, permissions, bot_permissions, contexts, integrations, nsfw, names, descriptions, \
-             prefix, aliases, entry_point",
+             prefix, prefix_only, aliases, entry_point",
         );
         if !read.aliases.is_empty() && read.prefix.is_none() {
             errors.add(&input.ident, "`aliases` are for the prefix version, add `prefix` as well");
@@ -159,7 +161,7 @@ pub fn derive(input: DeriveInput) -> TokenStream {
         .is_some()
         .then(|| quote!(command.handler = ::core::option::Option::Some(::kido::model::CommandHandler::AppHandler);));
     let nsfw = set.nsfw.then(|| quote!(command.nsfw = true;));
-    let prefix = set.prefix.is_some();
+    let (prefix, slash) = (set.prefix.is_some(), !set.prefix_only);
     let top_level = !body.slash
         || prefix
         || permissions.is_some()
@@ -175,6 +177,7 @@ pub fn derive(input: DeriveInput) -> TokenStream {
             const NAME: &'static str = #name;
             const ALIASES: &'static [&'static str] = &[#(#aliases),*];
             const PREFIX: bool = #prefix;
+            const SLASH: bool = #slash;
             const DEPTH: u8 = #depth;
             const TOP_LEVEL: bool = #top_level;
 

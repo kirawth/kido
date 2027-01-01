@@ -28,6 +28,8 @@ pub(super) struct CommandRoute<S> {
     pub guild: Option<GuildId>,
     /// Whether a message with a prefix can run it.
     pub prefix: bool,
+    /// Whether Discord knows it.
+    pub slash: bool,
 }
 
 pub(super) struct PatternRoute<S> {
@@ -43,7 +45,7 @@ pub(super) struct Patterns<S>(HashMap<&'static str, Vec<PatternRoute<S>>>);
 pub(crate) struct Routes<S> {
     pub(super) commands: HashMap<(CommandType, &'static str), CommandRoute<S>>,
     /// Names and aliases that work with a prefix.
-    pub(super) prefixed: HashMap<&'static str, &'static str>,
+    pub(super) prefixed: HashMap<String, &'static str>,
     pub(super) components: Patterns<S>,
     pub(super) modals: Patterns<S>,
 }
@@ -53,6 +55,7 @@ pub(crate) struct Routes<S> {
 #[non_exhaustive]
 pub enum RouteInfo {
     /// A command.
+    #[non_exhaustive]
     Command {
         /// Its name.
         name: &'static str,
@@ -62,6 +65,8 @@ pub enum RouteInfo {
         guild: Option<GuildId>,
         /// Whether it works with a prefix.
         prefix: bool,
+        /// Whether Discord shows it. `false` for commands with `prefix_only`.
+        slash: bool,
     },
     /// A button or select menu, by the pattern of its custom ID.
     Component(&'static str),
@@ -91,6 +96,7 @@ impl<S> Routes<S> {
             kind: route.definition.kind,
             guild: route.guild,
             prefix: route.prefix,
+            slash: route.slash,
         });
         let patterns =
             |patterns: &Patterns<S>| patterns.0.values().flatten().map(|route| route.pattern).collect::<Vec<_>>();
@@ -98,6 +104,24 @@ impl<S> Routes<S> {
             .chain(patterns(&self.components).into_iter().map(RouteInfo::Component))
             .chain(patterns(&self.modals).into_iter().map(RouteInfo::Modal))
             .collect()
+    }
+}
+
+impl<S> Routes<S> {
+    /// Makes prefix commands work with capital letters. Names that are then the same are a problem.
+    pub fn ignore_case(&mut self) -> Vec<String> {
+        let (mut lower, mut problems) = (HashMap::new(), Vec::new());
+        for (name, command) in std::mem::take(&mut self.prefixed) {
+            if let Some(other) = lower.insert(name.to_lowercase(), command).filter(|other| *other != command) {
+                let (one, two) = (command.min(other), command.max(other));
+                problems.push(format!(
+                    "with `ignore_case`, `{one}` and `{two}` both use the name `{}`",
+                    name.to_lowercase()
+                ));
+            }
+        }
+        self.prefixed = lower;
+        problems
     }
 }
 
@@ -141,13 +165,14 @@ impl<S: State> Routes<S> {
             definition,
             guild,
             prefix: C::PREFIX,
+            slash: C::SLASH,
         };
         if self.commands.insert((kind, C::NAME), route).is_some() {
             return Err(format!("two commands have the name `{}`", C::NAME));
         }
         if C::PREFIX {
             for &name in C::ALIASES.iter().chain([&C::NAME]) {
-                if let Some(other) = self.prefixed.insert(name, C::NAME) {
+                if let Some(other) = self.prefixed.insert(name.to_owned(), C::NAME) {
                     return Err(format!("the prefix commands `{other}` and `{}` both use the name `{name}`", C::NAME));
                 }
             }

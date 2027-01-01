@@ -1,6 +1,6 @@
 ---
 title: Commands
-description: Slash commands, context menus and prefix commands, and how to answer them.
+description: Slash commands and context menus, and how to answer them.
 ---
 
 A command is a struct with `#[derive(Command)]` and an implementation of `Run`.
@@ -63,10 +63,4 @@ A tuple struct with a `User`, `Member` or `Message` is a command that users find
 
 ## Prefix commands
 
-The same command can be used by writing a message, such as `!roll 20`.
-
-<include cwd>samples/src/commands.rs#prefix</include>
-
-<include cwd>samples/src/commands.rs#prefix-register</include>
-
-To read messages, the bot needs the **Message Content Intent** from the Developer Portal. Discord wants large bots to give a reason for it, so prefer slash commands.
+With `#[command(prefix)]`, the same command can be used by writing a message, such as `!roll 20`. [Prefix commands](/docs/guides/prefix-commands) have a page of their own.

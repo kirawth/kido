@@ -9,6 +9,10 @@ What a bot with many servers and prefix commands needs. The [guide](https://kido
 New:
 
 - `Caching::keep_permissions` keeps the few fields that permissions depend on. `ctx.permissions()` and the checks of prefix commands then need no requests
+- `ClientBuilder::prefixes` gives each server prefixes of its own, and `Client::forget_prefixes` applies a change at once. `gyo` listens to them too
+- `mention_prefix`, `ignore_case` and `prefix_optional` for prefix commands, and `ctx.prefix()`
+- `ClientBuilder::on_unknown_command` gets mistyped commands, with the names that are close
+- `#[command(prefix_only)]` for commands that do not count towards the 100 slash commands of Discord
 - `ClientBuilder::on_denied` words every refusal in one place. The reasons are in `Denied`, and `ctx.deny(..)` gives one of your own
 - `CooldownBy` asks a rule of your own each time: limits per user, member, server, channel, role or for everyone, all at once or one by one, and none for some people
 - Cooldowns can be counted in Redis with `ClientBuilder::cooldowns`, so they outlive a restart and count for all processes
@@ -24,6 +28,7 @@ Changed:
 - A use of a cooldown only counts if the command ran. It is given back after wrong options or another refusal
 - If Discord cannot be asked about an argument of a prefix command, `on_error` is called. Before, the user got no answer
 - Refusals say which permissions are missing
+- `RouteInfo::Command` has the field `slash` and is `#[non_exhaustive]`
 - `Handler` requires `Sync`
 - `Cooldown` moved to the module `cooldown`. `middleware::Cooldown` still works
 

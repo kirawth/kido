@@ -1,4 +1,4 @@
-error: unknown setting, expected one of: name, description, middleware, defer, permissions, bot_permissions, contexts, integrations, nsfw, names, descriptions, prefix, aliases, entry_point
+error: unknown setting, expected one of: name, description, middleware, defer, permissions, bot_permissions, contexts, integrations, nsfw, names, descriptions, prefix, prefix_only, aliases, entry_point
  --> tests/mistakes/unknown_setting.rs:5:11
   |
 5 | #[command(middelware = GuildOnly)]

@@ -9,7 +9,8 @@ use std::sync::{Arc, OnceLock};
 use serde_json::Value;
 
 use super::Client;
-use super::dispatch::{Dispatch, full_name};
+use super::dispatch::{Dispatch, catch_panic, full_name};
+use super::prefixes::{Prefixes, UnknownCommand, similar};
 use super::routes::CommandRoute;
 use crate::access;
 use crate::context::{BaseContext, Origin};
@@ -27,22 +28,87 @@ pub(super) fn command<S: State>(
     dispatch: &Arc<Dispatch<S>>,
     message: Arc<MessageCreate>,
 ) -> Option<BoxFuture<'static, ()>> {
-    if message.author.bot || message.webhook_id.is_some() {
+    let rules = &client.shared().prefixes;
+    if message.author.bot || message.webhook_id.is_some() || !rules.any() {
         return None;
     }
-    let prefix = client.prefixes().iter().find(|prefix| message.content.starts_with(prefix.as_str()))?;
-    let mut words = Words(message.content.get(prefix.len()..)?);
-    let name = client.shared().routes.prefixed.get(words.next()?.as_str())?;
-    let route = client.shared().routes.commands.get(&(CommandType::Chat, name))?;
-    if route.guild.is_some() && route.guild != message.guild_id {
+    let (client, dispatch) = (client.clone(), dispatch.clone());
+    let Some(own) = rules.known(message.guild_id) else {
+        return Some(Box::pin(async move {
+            let own = client.shared().prefixes.of(&client, message.guild_id).await;
+            if let Some(command) = find(&client, &dispatch, message, &own) {
+                command.await;
+            }
+        }));
+    };
+    find(&client, &dispatch, message, &own)
+}
+
+fn find<S: State>(
+    client: &Client<S>,
+    dispatch: &Arc<Dispatch<S>>,
+    message: Arc<MessageCreate>,
+    own: &Prefixes,
+) -> Option<BoxFuture<'static, ()>> {
+    let rules = &client.shared().prefixes;
+    let split = rules.split(&message.content, own, client.user_id());
+    if split.is_none() && rules.optional.is_none() {
         return None;
     }
+    let (prefix, text) = split.unwrap_or(("", &message.content));
+    let mut words = Words(text);
+    let word = words.next()?;
+    let name = if rules.ignore_case { word.to_lowercase() } else { word.clone() };
+    let routes = &client.shared().routes;
+    let route = routes.prefixed.get(&name).and_then(|name| routes.commands.get(&(CommandType::Chat, name)));
+    let Some(route) = route.filter(|route| route.guild.is_none() || route.guild == message.guild_id) else {
+        let prefix = split.map(|_| prefix.to_owned())?;
+        return unknown(client, dispatch, message, prefix, word);
+    };
     let chosen = walk(&route.definition, || words.next());
     let data = Box::new(command_data(route, &message, &chosen, Vec::new(), ResolvedData::default()));
     let (rest, name) = (words.0.to_owned(), full_name(&data).into());
-    let ctx = BaseContext::new(client.clone(), Origin::Message { message, chosen: data, data: OnceLock::new() }, name);
-    let command = route.name;
-    Some(dispatch.call(ctx, async move |ctx| run(ctx, command, &rest).await))
+    let without_prefix = split.is_none().then(|| message.clone());
+    let origin = Origin::Message { prefix: prefix.into(), message, chosen: data, data: OnceLock::new() };
+    let (ctx, command) = (BaseContext::new(client.clone(), origin, name), route.name);
+    let run = dispatch.call(ctx, async move |ctx| run(ctx, command, &rest).await);
+    let Some(message) = without_prefix else { return Some(run) };
+    let client = client.clone();
+    Some(Box::pin(async move {
+        if let Some(optional) = &client.shared().prefixes.optional
+            && optional(client.clone(), message).await
+        {
+            run.await;
+        }
+    }))
+}
+
+/// Tells the bot about a command that does not exist.
+fn unknown<S: State>(
+    client: &Client<S>,
+    dispatch: &Arc<Dispatch<S>>,
+    message: Arc<MessageCreate>,
+    prefix: String,
+    word: String,
+) -> Option<BoxFuture<'static, ()>> {
+    // People also write `?!` and `$5`.
+    if dispatch.on_unknown.is_none() || !word.starts_with(char::is_alphabetic) {
+        return None;
+    }
+    let (client, dispatch) = (client.clone(), dispatch.clone());
+    Some(Box::pin(async move {
+        let Some(hook) = &dispatch.on_unknown else { return };
+        let routes = &client.shared().routes;
+        let here = |name: &&str| {
+            let route = routes.commands.get(&(CommandType::Chat, *name));
+            route.is_some_and(|route| route.guild.is_none() || route.guild == message.guild_id)
+        };
+        let names = routes.prefixed.iter().map(|(name, command)| (name, *command)).filter(|(_, command)| here(command));
+        let suggestions = similar(&word, names);
+        let unknown = UnknownCommand { message, prefix, word, suggestions };
+        let result = catch_panic(async { hook(client.clone(), unknown).await }).await;
+        dispatch.report(client.clone(), None, "unknown command", result).await;
+    }))
 }
 
 /// Makes the checks first, so that nothing is looked up for somebody who may not use the command.

@@ -19,6 +19,7 @@ mod migrating;
 mod modals;
 mod oauth;
 mod plugins;
+mod prefixes;
 mod raw;
 mod state;
 #[cfg(test)]

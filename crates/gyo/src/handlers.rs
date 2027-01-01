@@ -31,7 +31,7 @@ impl<S: State> Console<S> {
         if message.author.bot || message.webhook_id.is_some() {
             return;
         }
-        let Some(text) = self.triggered(&message.content) else { return };
+        let Some(text) = self.triggered(&client, message.guild_id, &message.content).await else { return };
         if !self.is_owner(client.http(), message.author.id).await {
             self.denied(message.author.id, Some(message.channel_id), message.guild_id);
             if self.may_warn(message.author.id) {
@@ -55,7 +55,7 @@ impl<S: State> Console<S> {
     /// Runs a message again when its author corrects it.
     pub async fn on_edit(self: Arc<Self>, client: Client<S>, message: Arc<MessageUpdate>) {
         let Some(session) = self.sessions.by_trigger(message.id) else { return };
-        let Some(text) = self.triggered(&message.content) else { return };
+        let Some(text) = self.triggered(&client, message.guild_id, &message.content).await else { return };
         let unchanged = {
             let state = session.state();
             matches!(state.shown, Shown::Running | Shown::Live(_)) || state.raw == text

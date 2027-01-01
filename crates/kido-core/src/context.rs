@@ -95,6 +95,7 @@ pub(crate) enum Origin {
     Interaction(Arc<InteractionCreate>),
     /// A prefix command, in the form of a slash command.
     Message {
+        prefix: Box<str>,
         message: Arc<MessageCreate>,
         /// The chosen subcommand, without options.
         chosen: Box<CommandData>,
@@ -153,6 +154,15 @@ impl<S> BaseContext<S> {
         match &self.0.origin {
             Origin::Interaction(_) => None,
             Origin::Message { message, .. } => Some(message),
+        }
+    }
+
+    /// What the message with a prefix command started with. Empty if it needed no prefix, and `None` for
+    /// interactions.
+    pub fn prefix(&self) -> Option<&str> {
+        match &self.0.origin {
+            Origin::Interaction(_) => None,
+            Origin::Message { prefix, .. } => Some(prefix),
         }
     }
 

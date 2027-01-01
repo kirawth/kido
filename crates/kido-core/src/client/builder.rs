@@ -7,6 +7,7 @@ use tokio::task::JoinSet;
 
 use super::dispatch::{self, Dispatch, ErrorHook, EventHandler, GlobalMiddleware};
 use super::peers::{Question, Questions};
+use super::prefixes::{PrefixRules, Prefixes, UnknownCommand, UnknownHook};
 use super::routes::Routes;
 use super::webhook::Intake;
 use super::{
@@ -49,7 +50,8 @@ pub struct ClientBuilder<S> {
     middleware: Vec<GlobalMiddleware<S>>,
     on_error: ErrorHook<S>,
     on_denied: DeniedHook<S>,
-    prefixes: Vec<String>,
+    prefixes: PrefixRules<S>,
+    on_unknown: Option<UnknownHook<S>>,
     wanted: Wanted,
     caches: Caches,
     cooldowns: Box<dyn AnyCooldowns>,
@@ -91,6 +93,9 @@ impl ClientBuilder<()> {
             || !self.middleware.is_empty()
             || !self.start_hooks.is_empty()
             || !self.questions.is_empty()
+            || self.prefixes.ask.is_some()
+            || self.prefixes.optional.is_some()
+            || self.on_unknown.is_some()
         {
             builder
                 .problems
@@ -101,7 +106,9 @@ impl ClientBuilder<()> {
         builder.caches = self.caches;
         builder.cooldowns = self.cooldowns;
         builder.extensions = self.extensions;
-        builder.prefixes = self.prefixes;
+        builder.prefixes.fixed = self.prefixes.fixed;
+        builder.prefixes.mention = self.prefixes.mention;
+        builder.prefixes.ignore_case = self.prefixes.ignore_case;
         builder.intents = self.intents;
         builder.presence = self.presence;
         builder.gateway = self.gateway;
@@ -126,7 +133,8 @@ impl<S: State> ClientBuilder<S> {
             middleware: Vec::new(),
             on_error: Box::new(|ctx, error| Box::pin(default_error_hook(ctx, error))),
             on_denied: Box::new(|ctx, denied| Box::pin(default_denied_hook(ctx, denied))),
-            prefixes: Vec::new(),
+            prefixes: PrefixRules::default(),
+            on_unknown: None,
             wanted: Wanted::default(),
             caches: Caches::default(),
             cooldowns: Box::new(InMemoryCooldowns::default()),
@@ -261,7 +269,63 @@ impl<S: State> ClientBuilder<S> {
     /// This requests the message content intent, which has to be switched on in the Developer Portal.
     /// Several prefixes can be added.
     pub fn prefix(mut self, prefix: impl Into<String>) -> Self {
-        self.prefixes.push(prefix.into());
+        self.prefixes.fixed.push(prefix.into());
+        self
+    }
+
+    /// Gives each guild prefixes of its own, for example from a database. Return none for a guild that has
+    /// not chosen any, and those from [`prefix`](Self::prefix) count. The guild is `None` in direct messages.
+    ///
+    /// The answer is remembered for a minute. Call [`Client::forget_prefixes`] when it changes. If the function
+    /// fails, the error is logged, and the prefixes from [`prefix`](Self::prefix) count.
+    pub fn prefixes<F, Fut, P>(mut self, prefixes: F) -> Self
+    where
+        F: Fn(Client<S>, Option<GuildId>) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<P>> + Send + 'static,
+        P: Into<Prefixes>,
+    {
+        self.prefixes.ask = Some(Box::new(move |client, guild| {
+            let asked = prefixes(client, guild);
+            Box::pin(async { asked.await.map(Into::into) })
+        }));
+        self
+    }
+
+    /// Lets some messages run commands without any prefix. The function decides for each message that starts
+    /// with the name of a command.
+    pub fn prefix_optional<F, Fut>(mut self, optional: F) -> Self
+    where
+        F: Fn(Client<S>, Arc<MessageCreate>) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = bool> + Send + 'static,
+    {
+        self.prefixes.optional = Some(Box::new(move |client, message| Box::pin(optional(client, message))));
+        self
+    }
+
+    /// Also runs prefix commands from messages that start with a mention of the bot, such as `@Bot ban`.
+    ///
+    /// Without other prefixes, this does not need the message content intent.
+    pub fn mention_prefix(mut self) -> Self {
+        self.prefixes.mention = true;
+        self
+    }
+
+    /// Makes no difference between capital and small letters in prefixes and in the names of prefix commands.
+    pub fn ignore_case(mut self) -> Self {
+        self.prefixes.ignore_case = true;
+        self
+    }
+
+    /// Runs when a message has a prefix, but no command follows. It knows the commands with a similar name.
+    /// Without it, such messages are ignored.
+    ///
+    /// Global middleware does not run for these messages.
+    pub fn on_unknown_command<F, Fut>(mut self, hook: F) -> Self
+    where
+        F: Fn(Client<S>, UnknownCommand) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result> + Send + 'static,
+    {
+        self.on_unknown = Some(Box::new(move |client, unknown| Box::pin(hook(client, unknown))));
         self
     }
 
@@ -436,7 +500,7 @@ impl<S: State> ClientBuilder<S> {
                 self.problems.push(format!("{} only comes through the gateway, which is switched off", kind.name()));
             }
         }
-        if !self.prefixes.is_empty() {
+        if self.prefixes.any() {
             self.problems.push("prefix commands need the gateway, which is switched off".into());
         }
         if !self.caches.is_empty() {
@@ -449,8 +513,17 @@ impl<S: State> ClientBuilder<S> {
         if self.token.trim().is_empty() {
             self.problems.push("the bot token is empty".into());
         }
-        if self.prefixes.iter().any(|prefix| prefix.trim().is_empty()) {
+        if self.prefixes.fixed.iter().any(|prefix| prefix.trim().is_empty()) {
             self.problems.push("a prefix is empty, so every message would be a command".into());
+        }
+        if self.prefixes.ignore_case {
+            let problems = self.routes.ignore_case();
+            self.problems.extend(problems);
+        }
+        if !self.prefixes.any() {
+            let unreachable = self.routes.commands.values().filter(|route| !route.slash);
+            let problem = |name| format!("`{name}` has `prefix_only`, but the bot has no prefix");
+            self.problems.extend(unreachable.map(|route| problem(route.name)));
         }
         if !self.gateway {
             self.check_without_gateway();
@@ -462,12 +535,15 @@ impl<S: State> ClientBuilder<S> {
         if !self.routes.is_empty() {
             self.wanted.add::<InteractionCreate>();
         }
-        if !self.prefixes.is_empty() {
+        if self.prefixes.any() {
             if self.routes.prefixed.is_empty() {
                 tracing::warn!("a prefix is set, but no command is marked with `#[command(prefix)]`");
             }
             self.wanted.add::<MessageCreate>();
-            self.intents |= Intents::GUILD_MESSAGES | Intents::DIRECT_MESSAGES | Intents::MESSAGE_CONTENT;
+            self.intents |= Intents::GUILD_MESSAGES | Intents::DIRECT_MESSAGES;
+            if self.prefixes.needs_content() {
+                self.intents |= Intents::MESSAGE_CONTENT;
+            }
         }
         let privileged = self.intents & Intents::PRIVILEGED;
         if !privileged.is_empty() {
@@ -573,6 +649,7 @@ impl<S: State> ClientBuilder<S> {
             events: self.events,
             middleware: self.middleware,
             on_error: self.on_error,
+            on_unknown: self.on_unknown,
             slots: Arc::new(Semaphore::new(self.max_handlers)),
         });
         dispatchers.spawn(super::peers::run(client.clone(), self.questions));

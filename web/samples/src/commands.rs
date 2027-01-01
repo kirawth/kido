@@ -130,34 +130,6 @@ mod menus {
     // #endregion
 }
 
-mod prefixes {
-    use kido::client::ClientBuilder;
-    use kido::prelude::*;
-
-    // #region prefix
-    /// Roll dice
-    #[derive(Command)]
-    #[command(prefix, aliases("r"))]
-    struct Roll {
-        /// Number of sides
-        #[option(min = 2, max = 100)]
-        sides: Option<u32>,
-    }
-    // #endregion
-
-    impl<S: State> Run<S> for Roll {
-        async fn run(self, _: Context<S>) -> kido::Result {
-            Ok(())
-        }
-    }
-
-    fn bot(token: &str) -> ClientBuilder<()> {
-        // #region prefix-register
-        Client::builder(token).prefix("!").command::<Roll>()
-        // #endregion
-    }
-}
-
 mod options {
     use kido::prelude::*;
 

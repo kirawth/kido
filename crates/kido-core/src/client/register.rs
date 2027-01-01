@@ -16,7 +16,11 @@ pub(super) async fn register<S>(
     let failed = |source| ClientError::Http { doing: "register commands", source };
     let mut places: BTreeMap<Option<GuildId>, Vec<ApplicationCommand>> = BTreeMap::new();
     for route in routes.commands.values() {
-        places.entry(route.guild.or(dev_guild)).or_default().push(route.definition.clone());
+        // Also without commands, because there may be old ones to delete.
+        let commands = places.entry(route.guild.or(dev_guild)).or_default();
+        if route.slash {
+            commands.push(route.definition.clone());
+        }
     }
     for (guild, mut commands) in places {
         commands.sort_by(|a, b| a.name.cmp(&b.name));

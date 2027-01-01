@@ -157,8 +157,9 @@ async fn commands<S: State>(ctx: ModeContext<S>) -> Result<Output> {
 }
 
 fn command_row(route: RouteInfo) -> Option<[String; 4]> {
-    let RouteInfo::Command { name, kind, guild, prefix } = route else { return None };
+    let RouteInfo::Command { name, kind, guild, prefix, slash, .. } = route else { return None };
     let kind = match kind {
+        CommandType::Chat if !slash => "prefix",
         CommandType::Chat => "slash",
         CommandType::User => "user menu",
         CommandType::Message => "message menu",

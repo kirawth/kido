@@ -16,7 +16,10 @@ Kido is inspired by [Seyfert](https://seyfert.dev), so much will look familiar. 
 | `ctx.editOrReply` | `reply.edit`, or `ctx.reply` after a `defer` |
 | `ComponentCommand` with `filter` | `#[derive(Component)]`, where the pattern finds the handler |
 | `ModalCommand` | `#[derive(Modal)]` |
-| `createMiddleware`, `next(data)`, `stop(reason)` | `Middleware`, `Flow::Continue(data)`, `Flow::Stop` after a reply |
+| `createMiddleware`, `next(data)`, `stop(reason)` | `Middleware`, `Flow::Continue(data)`, `ctx.deny(reason)` |
+| `onMiddlewaresError`, `onPermissionsFail` | [`.on_denied(…)`](/docs/guides/middleware#in-your-words) |
+| `botPermissions` | `bot_permissions` |
+| `commands.prefix` | [`.prefix(…)` and `.prefixes(…)`](/docs/guides/prefix-commands) |
 | `ctx.metadata.name` | `ctx.middleware()` |
 | `createEvent` | `.event(function)` |
 | `extendContext`, `client.…` | [`.state(…)`](/docs/guides/state) |
@@ -30,6 +33,5 @@ Kido is inspired by [Seyfert](https://seyfert.dev), so much will look familiar. 
 
 - **No files are loaded.** Rust has no counterpart to importing a folder when a program starts. You add each handler, and the compiler tells you if one does not fit.
 - **Types come from structs**, not from declarations that you merge into Seyfert's. There is no `declare module`.
-- **Stopping says why itself.** A middleware that stops answers the user, instead of passing a reason to `onMiddlewaresError`.
 - **Translations** are on the command and its options. Kido does not bring a system for the texts of your bot.
 - **No `WorkerManager`.** The threads of one process share everything. If one process is not enough, [several](/docs/guides/scaling) work together through Redis.

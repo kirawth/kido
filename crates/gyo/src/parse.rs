@@ -28,6 +28,12 @@ pub(crate) fn after_trigger<'a>(content: &'a str, triggers: &[String]) -> Option
     })
 }
 
+/// Whether the text could be for the console with the right prefix.
+pub(crate) fn may_be_trigger(content: &str) -> bool {
+    // A prefix can have spaces, such as `hey bot gyo`, but hardly more than a few.
+    content.split_whitespace().take(4).any(|word| word.ends_with(['g', 'G']) || word.to_lowercase().ends_with("gyo"))
+}
+
 /// The IDs in a list such as `1, 2` or `["1", "2"]`. `None` if anything else is in it.
 pub(crate) fn ids(list: &str) -> Option<Vec<UserId>> {
     let words = list.split(|c: char| c.is_whitespace() || "[],\"'".contains(c));

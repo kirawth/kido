@@ -1,0 +1,50 @@
+---
+title: Prefix commands
+description: Commands in messages, such as !ban @mia spam, with a prefix for each server.
+---
+
+With `prefix`, a slash command can also be used by writing a message, such as `!roll 20`. Both run the same code.
+
+<include cwd>samples/src/prefixes.rs#command</include>
+
+<include cwd>samples/src/prefixes.rs#register</include>
+
+To read messages, the bot needs the **Message Content Intent** from the Developer Portal. Discord wants large bots to give a reason for it, so prefer slash commands.
+
+The checks that Discord makes for a slash command are made by Kido here: permissions, the kind of place, limits and choices. [This is the order](/docs/guides/middleware#the-order).
+
+## Only as a prefix command
+
+Discord allows 100 slash commands. With `prefix_only`, a command is not registered with Discord and does not count:
+
+<include cwd>samples/src/prefixes.rs#prefix-only</include>
+
+## A prefix for each server
+
+`prefixes` asks a function of yours, which may read a database:
+
+<include cwd>samples/src/prefixes.rs#prefixes</include>
+
+A server without an answer uses the prefix from `.prefix(..)`. The answer is remembered for a minute, so the database is not asked for every message. When somebody changes the prefix, let Kido forget the old one:
+
+<include cwd>samples/src/prefixes.rs#change</include>
+
+If you run several processes, the others use the old prefix for up to a minute.
+
+`ctx.prefix()` is what the message started with.
+
+## Mentions, capital letters and no prefix
+
+<include cwd>samples/src/prefixes.rs#more</include>
+
+- `mention_prefix` accepts `@Bot roll`. Discord sends the content of messages that mention the bot in any case, so this alone does not need the intent.
+- `ignore_case` makes `!` commands work as `!ROLL`, and a prefix such as `m!` as `M!`.
+- `prefix_optional` decides for each message whether it needs a prefix. It is only asked if the message starts with the name of a command.
+
+## Typing mistakes
+
+A message with a prefix but without a command is ignored. To answer it, add a hook:
+
+<include cwd>samples/src/prefixes.rs#unknown</include>
+
+`suggestions` has up to three commands with a similar name, the closest first. Middleware does not run here, so keep the answer short.

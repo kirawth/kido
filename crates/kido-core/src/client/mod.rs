@@ -4,6 +4,7 @@ mod builder;
 mod dispatch;
 mod peers;
 mod prefix;
+mod prefixes;
 mod register;
 pub(crate) mod routes;
 mod webhook;
@@ -19,6 +20,7 @@ use tokio::task::JoinSet;
 use tokio::time::timeout;
 
 pub use builder::ClientBuilder;
+pub use prefixes::{Prefixes, UnknownCommand};
 pub use routes::RouteInfo;
 #[doc(hidden)]
 pub use routes::{guard, run_subcommand};
@@ -37,6 +39,7 @@ use crate::http::{Http, HttpError, Raw};
 use crate::middleware::MiddlewareInfo;
 use crate::model::{ApplicationId, ChannelId, GuildId, Intents, Permissions, UserId};
 use crate::{BoxFuture, Error};
+use prefixes::PrefixRules;
 use routes::Routes;
 use webhook::Intake;
 
@@ -59,7 +62,7 @@ pub(crate) struct Shared<S> {
     pub routes: Routes<S>,
     pub collectors: Collectors<S>,
     pub caches: Caches,
-    pub prefixes: Vec<String>,
+    prefixes: PrefixRules<S>,
     peers: Option<Peers>,
     dev_guild: Option<GuildId>,
     extensions: Extensions,
@@ -160,7 +163,19 @@ impl<S> Client<S> {
 
     /// What messages have to start with to run a command, from [`ClientBuilder::prefix`].
     pub fn prefixes(&self) -> &[String] {
-        &self.0.prefixes
+        &self.0.prefixes.fixed
+    }
+
+    /// The same for one guild, or for direct messages. These can differ with [`ClientBuilder::prefixes`].
+    pub async fn prefixes_in(&self, guild: Option<GuildId>) -> Vec<String> {
+        let own = self.0.prefixes.of(self, guild).await;
+        self.0.prefixes.or_fixed(&own).to_vec()
+    }
+
+    /// Asks again for the prefixes of a guild with the next message. Call it after a change, which otherwise
+    /// takes up to a minute to work.
+    pub fn forget_prefixes(&self, guild: GuildId) {
+        self.0.prefixes.forget(Some(guild));
     }
 
     /// The value of this type from [`ClientBuilder::extension`].

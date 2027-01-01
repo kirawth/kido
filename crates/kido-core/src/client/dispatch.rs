@@ -6,6 +6,7 @@ use tokio::sync::{Semaphore, mpsc};
 use tokio::task::JoinSet;
 use tokio::time::timeout;
 
+use super::prefixes::UnknownHook;
 use super::{Client, ErrorContext, GRACE, prefix};
 use crate::context::{BaseContext, Origin};
 use crate::cooldown;
@@ -27,6 +28,8 @@ pub(super) struct Dispatch<S> {
     pub events: Vec<Vec<EventHandler<S>>>,
     pub middleware: Vec<GlobalMiddleware<S>>,
     pub on_error: ErrorHook<S>,
+    /// What to do with a prefix command that does not exist.
+    pub on_unknown: Option<UnknownHook<S>>,
     /// Limits how many handlers run at once.
     pub slots: Arc<Semaphore>,
 }
@@ -103,7 +106,7 @@ impl<S: State> Dispatch<S> {
         });
     }
 
-    async fn report(&self, client: Client<S>, context: Option<BaseContext<S>>, name: &str, result: Result) {
+    pub async fn report(&self, client: Client<S>, context: Option<BaseContext<S>>, name: &str, result: Result) {
         if let Err(error) = result {
             (self.on_error)(ErrorContext { client, context, name: name.to_owned() }, error).await;
         }

@@ -17,6 +17,8 @@ pub trait Command: Handler<Kind = kind::Command> {
     const ALIASES: &'static [&'static str] = &[];
     /// Whether the command can also be used with a prefix.
     const PREFIX: bool = false;
+    /// Whether Discord knows the command, so that it can be used with a slash or in a menu.
+    const SLASH: bool = true;
     /// How many levels of subcommands it has.
     const DEPTH: u8 = 0;
     /// Whether it has settings that Discord only allows on whole commands, not on subcommands.
