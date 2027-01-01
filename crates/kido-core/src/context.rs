@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use crate::access;
 use crate::cache::Caches;
 use crate::client::Client;
-use crate::command::{Autocomplete, Options};
+use crate::command::{Autocomplete, CommandInfo, Options};
 use crate::component::SelectValue;
 use crate::cooldown::{self, Taken};
 use crate::denied::Denied;
@@ -139,6 +139,18 @@ impl<S> BaseContext<S> {
     /// What runs: the full command name such as `ticket close`, or the pattern of the custom ID.
     pub fn name(&self) -> &str {
         &self.0.name
+    }
+
+    /// The command that runs, or its subcommand. `None` for components and modals.
+    pub fn command(&self) -> Option<&CommandInfo> {
+        let (kind, name) = match &self.0.origin {
+            Origin::Interaction(interaction) => match &interaction.data {
+                InteractionData::Command(data) | InteractionData::Autocomplete(data) => (data.kind, &data.name),
+                _ => return None,
+            },
+            Origin::Message { chosen, .. } => (chosen.kind, &chosen.name),
+        };
+        self.client().shared().routes.command(kind, name)?.find(self.name())
     }
 
     /// The interaction. `None` for prefix commands.

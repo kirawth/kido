@@ -1,7 +1,7 @@
 use std::any::TypeId;
 use std::collections::HashMap;
 
-use crate::command::{Command, Complete, OptionError};
+use crate::command::{Command, CommandInfo, Complete, OptionError};
 use crate::component::Component;
 use crate::context::{AutocompleteContext, BaseContext, Context};
 use crate::custom_id::{self, Captures};
@@ -25,6 +25,7 @@ pub(super) struct CommandRoute<S> {
     pub invoke: Invoke<S>,
     pub suggest: Suggest<S>,
     pub definition: ApplicationCommand,
+    pub info: CommandInfo,
     pub guild: Option<GuildId>,
     /// Whether a message with a prefix can run it.
     pub prefix: bool,
@@ -90,6 +91,10 @@ impl<S> Routes<S> {
         self.commands.is_empty() && self.components.0.is_empty() && self.modals.0.is_empty()
     }
 
+    pub fn command<'a>(&'a self, kind: CommandType, name: &'a str) -> Option<&'a CommandInfo> {
+        self.commands.get(&(kind, name)).map(|route| &route.info)
+    }
+
     pub fn list(&self) -> Vec<RouteInfo> {
         let commands = self.commands.values().map(|route| RouteInfo::Command {
             name: route.name,
@@ -152,6 +157,9 @@ impl<S: State> Routes<S> {
         let definition = C::definition();
         crate::command::check(&definition)?;
         let kind = definition.kind;
+        let mut info = C::info();
+        info.guild = guild;
+        info.hand_down();
         let route = CommandRoute {
             name: C::NAME,
             guard: |ctx| Box::pin(async { C::guard(ctx, ctx.options()?).await }),
@@ -163,6 +171,7 @@ impl<S: State> Routes<S> {
             },
             suggest: |ctx| Box::pin(C::complete(AutocompleteContext::new(ctx))),
             definition,
+            info,
             guild,
             prefix: C::PREFIX,
             slash: C::SLASH,

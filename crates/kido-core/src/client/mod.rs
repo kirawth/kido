@@ -30,6 +30,7 @@ use crate::access;
 use crate::cache::Caches;
 use crate::cluster::{HubError, Peers};
 use crate::collector::Collectors;
+use crate::command::CommandInfo;
 use crate::context::BaseContext;
 use crate::cooldown::AnyCooldowns;
 use crate::denied::Denied;
@@ -159,6 +160,13 @@ impl<S> Client<S> {
     /// Every registered command, component and modal.
     pub fn routes(&self) -> Vec<RouteInfo> {
         self.0.routes.list()
+    }
+
+    /// Every command with its description, category and [data](CommandInfo::data), sorted by name.
+    pub fn commands(&self) -> Vec<&CommandInfo> {
+        let mut commands: Vec<_> = self.0.routes.commands.values().map(|route| &route.info).collect();
+        commands.sort_by(|a, b| a.name.cmp(&b.name));
+        commands
     }
 
     /// What messages have to start with to run a command, from [`ClientBuilder::prefix`].

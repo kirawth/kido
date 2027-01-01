@@ -216,24 +216,31 @@ impl Shared {
     }
 }
 
+/// The lines of the doc comment.
+fn doc_lines(attrs: &[Attribute]) -> impl Iterator<Item = Text> + '_ {
+    attrs.iter().filter_map(|attr| {
+        let Meta::NameValue(meta) = &attr.meta else { return None };
+        let Expr::Lit(ExprLit { lit: Lit::Str(line), .. }) = &meta.value else { return None };
+        let text = Text { value: line.value().trim().to_owned(), span: line.span() };
+        meta.path.is_ident("doc").then_some(text)
+    })
+}
+
 /// The first paragraph of the doc comment as one line.
 pub fn docs(attrs: &[Attribute]) -> Option<Text> {
-    let mut lines = Vec::new();
-    let mut span = None;
-    for attr in attrs {
-        let Meta::NameValue(meta) = &attr.meta else { continue };
-        let Expr::Lit(ExprLit { lit: Lit::Str(line), .. }) = &meta.value else { continue };
-        if !meta.path.is_ident("doc") {
-            continue;
-        }
-        let line_text = line.value().trim().to_owned();
-        if line_text.is_empty() {
-            if lines.is_empty() { continue } else { break }
-        }
-        span.get_or_insert(line.span());
-        lines.push(line_text);
-    }
-    Some(Text { value: lines.join(" "), span: span? })
+    let blank = |line: &Text| line.value.is_empty();
+    let lines: Vec<_> = doc_lines(attrs).skip_while(blank).take_while(|line| !blank(line)).collect();
+    let values: Vec<_> = lines.iter().map(|line| line.value.as_str()).collect();
+    Some(Text { value: values.join(" "), span: lines.first()?.span })
+}
+
+/// The other paragraphs of the doc comment.
+pub fn more_docs(attrs: &[Attribute]) -> Option<Text> {
+    let blank = |line: &Text| line.value.is_empty();
+    let mut lines = doc_lines(attrs).skip_while(blank).skip_while(|line| !blank(line)).skip_while(blank).peekable();
+    let span = lines.peek()?.span;
+    let values: Vec<_> = lines.map(|line| line.value).collect();
+    Some(Text { value: values.join("\n").trim_end().to_owned(), span })
 }
 
 /// The name of a field or type without `r#`.

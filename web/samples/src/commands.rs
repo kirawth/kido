@@ -89,6 +89,34 @@ mod settings {
     // #endregion
 }
 
+mod data {
+    use kido::prelude::*;
+
+    // #region data
+    /// The part of the bot that a server can subscribe to.
+    struct Premium;
+
+    /// Play with sound effects
+    #[derive(Command)]
+    #[command(data = Premium, category = "Music")]
+    struct Effects;
+
+    struct CheckPremium;
+
+    impl<S: State> Middleware<S> for CheckPremium {
+        type Output = ();
+
+        async fn call(ctx: &BaseContext<S>) -> kido::Result<Flow> {
+            let command = ctx.command();
+            if command.is_some_and(|it| it.data::<Premium>().is_some()) {
+                return ctx.deny("This needs a subscription.").await;
+            }
+            Ok(Flow::Continue(()))
+        }
+    }
+    // #endregion
+}
+
 mod slow {
     use kido::prelude::*;
 

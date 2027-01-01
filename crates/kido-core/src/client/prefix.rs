@@ -13,6 +13,7 @@ use super::dispatch::{Dispatch, catch_panic, full_name};
 use super::prefixes::{Prefixes, UnknownCommand, similar};
 use super::routes::CommandRoute;
 use crate::access;
+use crate::command::CommandInfo;
 use crate::context::{BaseContext, Origin};
 use crate::denied::{Denied, Problem};
 use crate::handler::State;
@@ -134,7 +135,8 @@ async fn run<S: State>(ctx: BaseContext<S>, command: &'static str, rest: &str) -
     let values = match reader.values(options, rest).await? {
         Ok(values) => values,
         Err((option, problem)) => {
-            let (usage, option) = (usage(ctx.name(), options), option.name.clone());
+            let usage = ctx.command().map(CommandInfo::usage).unwrap_or_default();
+            let option = option.name.clone();
             return ctx.tell(Denied::BadOption { usage, option, problem }).await;
         }
     };
@@ -176,16 +178,6 @@ fn command_data<S>(
         guild_id: message.guild_id,
         ..Default::default()
     }
-}
-
-/// How to use a command, such as `ban <user> [reason]`.
-fn usage(name: &str, options: &[CommandOption]) -> String {
-    let mut usage = name.to_owned();
-    for option in options {
-        let (open, close) = if option.required { ('<', '>') } else { ('[', ']') };
-        usage.extend([" ", open.encode_utf8(&mut [0; 4]), &option.name, close.encode_utf8(&mut [0; 4])]);
-    }
-    usage
 }
 
 fn is_subcommand(option: &CommandOption) -> bool {

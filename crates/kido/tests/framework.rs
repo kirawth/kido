@@ -270,3 +270,92 @@ async fn a_panic_outside_of_a_handler_does_not_stop_the_events() {
     }
     bot.stop().await;
 }
+
+#[derive(Debug, PartialEq)]
+struct Premium(bool);
+
+#[derive(Debug, PartialEq)]
+struct Module(&'static str);
+
+/// Refuses everything that is for paying servers.
+struct NoPremium;
+
+impl<S: State> Middleware<S> for NoPremium {
+    type Output = ();
+
+    async fn call(ctx: &BaseContext<S>) -> kido::Result<Flow> {
+        let premium = ctx.command().and_then(|command| command.data()) == Some(&Premium(true));
+        if premium { ctx.deny("This is for paying servers.").await } else { Ok(Flow::Continue(())) }
+    }
+}
+
+/// Play music
+#[derive(Command)]
+#[command(category = "Fun", data = Module("music"), data = Premium(false), permissions = Permissions::CONNECT)]
+enum Music {
+    Start(StartMusic),
+    Effects(Effects),
+}
+
+/// Start a song
+///
+/// The song plays
+/// until it is over.
+#[derive(Command)]
+#[command(name = "start", examples("music start aurora", "music start"))]
+struct StartMusic {
+    /// Which one
+    song: Option<String>,
+}
+
+/// Change the sound
+#[derive(Command)]
+#[command(data = Premium(true), hidden, category = "Sound")]
+enum Effects {
+    Bass(Bass),
+}
+
+/// More bass
+#[derive(Command)]
+struct Bass;
+
+impl<S: State> Run<S> for StartMusic {
+    async fn run(self, ctx: Context<S>) -> kido::Result {
+        let command = ctx.command().ok_or("no command")?;
+        ctx.reply(format!("{:?} {:?} {:?}", self.song, command.data::<Module>(), command.data::<String>())).await?;
+        Ok(())
+    }
+}
+
+impl<S: State> Run<S> for Bass {
+    async fn run(self, _: Context<S>) -> kido::Result {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn commands_carry_data_and_texts() {
+    let mut bot =
+        start(Client::builder(token()).middleware::<NoPremium>().command::<Music>().command::<Guarded>()).await;
+    let client = bot.running.client().clone();
+    let commands = client.commands();
+    assert_eq!(commands.iter().map(|command| &*command.name).collect::<Vec<_>>(), ["guarded", "music"]);
+    let (song, effects) = (&commands[1].subcommands[0], &commands[1].subcommands[1]);
+    assert_eq!(
+        (&*song.name, &*song.description, &*song.usage()),
+        ("music start", "Start a song", "music start [song]")
+    );
+    assert_eq!(song.long_description, Some("The song plays\nuntil it is over."));
+    assert_eq!((song.category, song.examples.len(), song.hidden), (Some("Fun"), 2, false));
+    assert_eq!(song.permissions, Some(Permissions::CONNECT));
+    let bass = &effects.subcommands[0];
+    assert_eq!((&*bass.name, bass.category, bass.hidden), ("music effects bass", Some("Sound"), true));
+    assert_eq!((bass.data(), bass.data()), (Some(&Premium(true)), Some(&Module("music"))));
+
+    let id = bot.command("music", json!([{ "name": "start", "type": 1 }])).await;
+    assert_eq!(bot.answer(&id).await, "None Some(Module(\"music\")) None");
+    let effects = json!([{ "name": "effects", "type": 2, "options": [{ "name": "bass", "type": 1 }] }]);
+    let id = bot.command("music", effects).await;
+    assert_eq!(bot.answer(&id).await, "This is for paying servers.");
+    bot.stop().await;
+}

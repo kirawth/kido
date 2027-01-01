@@ -2,12 +2,15 @@
 //!
 //! Use the `Command` and `Choice` derives from the `kido` crate instead of implementing these traits.
 
+mod info;
+
 use serde_json::Value;
 
 use crate::Result;
 use crate::context::AutocompleteContext;
 use crate::handler::{Handler, State, kind};
 use crate::model::*;
+pub use info::CommandInfo;
 
 /// A command. Written by `#[derive(Command)]`.
 pub trait Command: Handler<Kind = kind::Command> {
@@ -27,6 +30,10 @@ pub trait Command: Handler<Kind = kind::Command> {
 
     /// What Discord gets to know about the command.
     fn definition() -> ApplicationCommand;
+    /// The same, with what Discord does not want to know.
+    fn info() -> CommandInfo {
+        CommandInfo::new::<Self>()
+    }
     /// Reads the options a user filled in.
     fn parse(options: Options<'_>) -> Result<Self, OptionError>;
 }

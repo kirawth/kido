@@ -5,7 +5,9 @@ use syn::{
     Data, DataEnum, DeriveInput, Expr, ExprLit, ExprUnary, Field, Fields, Ident, Lit, LitInt, LitStr, Type, UnOp,
 };
 
-use crate::attr::{Errors, Localized, Shared, Text, docs, list, no_generics, plain, settings, text, value, words};
+use crate::attr::{
+    Errors, Localized, Shared, Text, docs, list, more_docs, no_generics, plain, settings, text, value, words,
+};
 
 #[derive(Default)]
 struct Settings {
@@ -22,6 +24,11 @@ struct Settings {
     prefix_only: bool,
     aliases: Vec<Text>,
     entry_point: Option<Span>,
+    category: Option<Text>,
+    examples: Vec<Text>,
+    hidden: bool,
+    long_description: Option<Text>,
+    data: Vec<Expr>,
 }
 
 impl Settings {
@@ -44,13 +51,18 @@ impl Settings {
                     "prefix" => read.prefix = Some(meta.path.span()),
                     "prefix_only" => (read.prefix, read.prefix_only) = (Some(meta.path.span()), true),
                     "aliases" => read.aliases = list::<LitStr>(meta)?.into_iter().map(Text::from).collect(),
+                    "category" => read.category = text(meta)?,
+                    "examples" => read.examples = list::<LitStr>(meta)?.into_iter().map(Text::from).collect(),
+                    "hidden" => read.hidden = true,
+                    "long_description" => read.long_description = text(meta)?,
+                    "data" => read.data.push(value(meta)?),
                     "entry_point" => read.entry_point = Some(meta.path.span()),
                     _ => return read.shared.read(meta),
                 }
                 Ok(true)
             },
             "name, description, middleware, defer, permissions, bot_permissions, contexts, integrations, nsfw, names, descriptions, \
-             prefix, prefix_only, aliases, entry_point",
+             prefix, prefix_only, aliases, entry_point, category, examples, hidden, long_description, data",
         );
         if !read.aliases.is_empty() && read.prefix.is_none() {
             errors.add(&input.ident, "`aliases` are for the prefix version, add `prefix` as well");
@@ -141,7 +153,7 @@ pub fn derive(input: DeriveInput) -> TokenStream {
     }
 
     let handler = set.shared.handler(ident, &quote!(Command));
-    let Body { kind, options, parse, depth, extra, .. } = body;
+    let Body { kind, options, parse, depth, subcommands, extra, .. } = body;
     let Settings { names, descriptions, aliases, description, .. } = &set;
     let description = description.as_ref().map(|text| quote!(command.description = #text.into();));
     let permissions = set.permissions.as_ref().map(|permissions| {
@@ -168,6 +180,11 @@ pub fn derive(input: DeriveInput) -> TokenStream {
         || contexts.is_some()
         || integrations.is_some()
         || nsfw.is_some();
+    let long_description = set.long_description.clone().or_else(|| more_docs(&input.attrs));
+    let long_description =
+        long_description.map(|text| quote!(info.long_description = ::core::option::Option::Some(#text);));
+    let category = set.category.as_ref().map(|text| quote!(info.category = ::core::option::Option::Some(#text);));
+    let (examples, hidden, data) = (&set.examples, set.hidden, &set.data);
     let errors = errors.into_tokens();
     quote! {
         #errors
@@ -193,6 +210,16 @@ pub fn derive(input: DeriveInput) -> TokenStream {
                 command
             }
 
+            fn info() -> ::kido::command::CommandInfo {
+                let mut info = ::kido::command::CommandInfo::new::<Self>();
+                #category #long_description
+                info.examples = &[#(#examples),*];
+                info.hidden = #hidden;
+                info.subcommands = ::std::vec![#(<#subcommands as ::kido::command::Command>::info()),*];
+                #(info.add_data(#data);)*
+                info
+            }
+
             fn parse(options: ::kido::command::Options<'_>) -> ::kido::Result<Self, ::kido::command::OptionError> {
                 #parse
             }
@@ -209,6 +236,7 @@ struct Body {
     options: TokenStream,
     parse: TokenStream,
     depth: TokenStream,
+    subcommands: Vec<Type>,
     /// Further implementations and checks.
     extra: TokenStream,
 }
@@ -231,6 +259,7 @@ fn entry_point(input: &DeriveInput, set: &Settings, errors: &mut Errors) -> Body
         options: quote!(::std::vec::Vec::new()),
         parse: quote!(let _ = options; ::core::result::Result::Ok(Self {})),
         depth: quote!(0),
+        subcommands: Vec::new(),
         extra: no_suggestions(ident),
     }
 }
@@ -253,6 +282,7 @@ fn context_menu(ident: &Ident, fields: &Fields, set: &Settings, errors: &mut Err
         options: quote!(::std::vec::Vec::new()),
         parse,
         depth: quote!(0),
+        subcommands: Vec::new(),
         extra: no_suggestions(ident),
     }
 }
@@ -309,6 +339,7 @@ fn subcommands(input: &DeriveInput, data: &DataEnum, set: &Settings, errors: &mu
             })*
             depth + 1
         }),
+        subcommands: types.iter().map(|&ty| ty.clone()).collect(),
         extra: quote! {
             #(#checks)*
 
@@ -401,6 +432,7 @@ fn chat(ident: &Ident, fields: &Fields, errors: &mut Errors) -> Body {
         options: quote!(::kido::__private::required_first(::std::vec![#(#definitions),*])),
         parse: quote!(#unused ::core::result::Result::Ok(Self { #(#reads),* })),
         depth: quote!(0),
+        subcommands: Vec::new(),
         extra: quote! {
             #(#checks)*
             #[automatically_derived]

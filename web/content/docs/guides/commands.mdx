@@ -55,6 +55,23 @@ Use `defer = "ephemeral"` if only the user should see the answer. To decide insi
 
 All settings are listed at the [derive macro](https://docs.rs/kido/latest/kido/derive.Command.html).
 
+## Your own data
+
+Put anything on a command that your bot wants to know about it, for example in a middleware that runs before all of them:
+
+<include cwd>samples/src/commands.rs#data</include>
+
+`data` can be used several times with different types. A subcommand also has the data of the command it belongs to.
+
+`client.commands()` lists all commands with their names, options, data and these settings, which are for lists such as a help page:
+
+| Setting | Meaning |
+|---|---|
+| `category = "Moderation"` | Where it belongs |
+| `examples("ban @mia spam")` | How to use it, without a prefix |
+| `long_description = "…"` | More words. Without it, what follows the first paragraph of the doc comment |
+| `hidden` | Lists should leave it out |
+
 ## Context menus
 
 A tuple struct with a `User`, `Member` or `Message` is a command that users find with a right click.

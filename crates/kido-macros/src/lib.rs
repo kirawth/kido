@@ -50,7 +50,14 @@ use syn::{DeriveInput, parse_macro_input};
 /// | `nsfw` | Only for age-restricted channels |
 /// | `names("de" = "…")`, `descriptions("de" = "…")` | Translations |
 /// | `prefix` | Also works in messages that start with the bot's prefix |
+/// | `prefix_only` | The same, without a slash command, which does not count towards Discord's limit of 100 |
 /// | `aliases("b")` | Further names for the prefix version |
+/// | `bot_permissions = Permissions::…` | What the bot needs to be allowed to do |
+/// | `category = "…"` | For lists of commands, such as a help command |
+/// | `examples("ban @mia spam")` | The same, each without a prefix |
+/// | `long_description = "…"` | The same. Without it, what follows the first paragraph of the doc comment |
+/// | `hidden` | Leaves the command out of such lists |
+/// | `data = …` | A value of your own, which `ctx.command()` returns. Can be used several times |
 /// | `entry_point` | Makes a struct without fields the command that launches the app's Activity |
 ///
 /// # `#[option(…)]`
