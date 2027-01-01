@@ -48,3 +48,4 @@ pub use secret::Secret;
 pub use sku::*;
 pub use time::*;
 pub use types::*;
+pub use user::MentionedUser;

@@ -157,7 +157,7 @@ FIELD_TYPES = {
     "UpdateGuildMember.flags": "MemberFlags", "AddGuildMember.flags": "MemberFlags", "UpdateApplication.flags": "ApplicationFlags",
     "UpdateMyApplication.flags": "ApplicationFlags", "MessageSnapshotContent.flags": "MessageFlags",
     "Message.components": "Vec<AnyComponent>", "MessageSnapshotContent.components": "Vec<AnyComponent>",
-    "Embed.components": "Vec<AnyComponent>", "Message.nonce": "Nonce",
+    "Embed.components": "Vec<AnyComponent>", "Message.nonce": "Nonce", "Message.mentions": "Vec<MentionedUser>",
     "Message.referenced_message": "Option<Box<Message>>", "Message.thread": "Option<Box<Channel>>",
     "Message.interaction_metadata": "Option<Box<InteractionMetadata>>", "Message.application": "Option<Box<Application>>",
     "Message.resolved": "Option<Box<ResolvedData>>", "Message.interaction": "Option<Box<MessageInteraction>>",

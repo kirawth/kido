@@ -2,6 +2,7 @@
 
 mod support;
 
+use kido::cache::{Caching, InMemory, Policy};
 use kido::prelude::*;
 use kido_test::{FakeDiscord, Reply};
 use serde_json::{Value, json};
@@ -399,6 +400,62 @@ async fn prefix_commands_only_find_channels_the_user_can_see() {
     ] {
         bot.say(&format!("!look <#{id}>")).await;
         assert_eq!(bot.sent_message().await["content"], answer, "{id}");
+    }
+    bot.stop().await;
+}
+
+/// Show what was found
+#[derive(Command)]
+#[command(prefix)]
+struct Find {
+    /// A user
+    user: Mentionable,
+    /// A role
+    role: Option<Role>,
+    /// A channel
+    channel: Option<Channel>,
+}
+
+impl<S: State> Run<S> for Find {
+    async fn run(self, ctx: Context<S>) -> kido::Result {
+        let Mentionable::User(user, member) = self.user else { return Ok(()) };
+        let nick = member.and_then(|member| member.nick);
+        let (role, channel) = (self.role.map(|role| role.name), self.channel.and_then(|channel| channel.name));
+        ctx.reply(format!("{} {nick:?} {role:?} {channel:?}", user.username)).await?;
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn prefix_commands_use_what_is_already_there() {
+    let cache =
+        Caching::new(InMemory).keep::<Member>(Policy::new()).keep::<Role>(Policy::new()).keep::<Channel>(Policy::new());
+    let mut bot = start(Client::builder(token()).command::<Find>().prefix("!").cache(cache)).await;
+    bot.gateway
+        .dispatch(
+            "GUILD_CREATE",
+            json!({
+                "id": GUILD, "roles": [{ "id": GUILD, "name": "everyone" }, { "id": "20", "name": "helper" }],
+                "channels": [{ "id": CHANNEL, "type": 0, "name": "general" }],
+                "members": [{ "user": user("10"), "nick": "Cached", "roles": [] }],
+            }),
+        )
+        .await;
+    bot.say("!find <@10> <@&20> <#60>").await;
+    assert_eq!(bot.sent_message().await["content"], "user10 Some(\"Cached\") Some(\"helper\") Some(\"general\")");
+
+    // Nobody knew this one, but Discord sends the member along with the mention.
+    let mut mention = message("5", MIA, "!find <@11>");
+    mention["guild_id"] = GUILD.into();
+    mention["member"] = json!({ "roles": [] });
+    mention["mentions"] = json!([{ "id": "11", "username": "ben", "member": { "nick": "Ben", "roles": [] } }]);
+    bot.gateway.dispatch("MESSAGE_CREATE", mention).await;
+    assert_eq!(bot.sent_message().await["content"], "ben Some(\"Ben\") None None");
+    // And the sender comes with every message.
+    bot.say(&format!("!find <@{MIA}>")).await;
+    assert_eq!(bot.sent_message().await["content"], "user8 None None None");
+    for route in ["/members/10", "/members/11", "/members/8", "/roles/20", "/channels/60"] {
+        bot.quiet("GET", route).await;
     }
     bot.stop().await;
 }

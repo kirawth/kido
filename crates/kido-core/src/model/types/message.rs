@@ -186,7 +186,7 @@ pub struct Message {
     #[serde(rename = "type")]
     pub kind: MessageType,
     pub content: String,
-    pub mentions: Vec<User>,
+    pub mentions: Vec<MentionedUser>,
     pub mention_roles: Vec<RoleId>,
     pub attachments: Vec<Attachment>,
     pub embeds: Vec<Embed>,

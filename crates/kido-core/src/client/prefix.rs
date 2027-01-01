@@ -11,6 +11,7 @@ use serde_json::Value;
 use super::Client;
 use super::dispatch::{Dispatch, full_name};
 use super::routes::CommandRoute;
+use crate::cache::Caches;
 use crate::context::{BaseContext, Origin};
 use crate::handler::State;
 use crate::http::{Http, HttpError};
@@ -97,6 +98,7 @@ async fn read<S>(
 
     let mut reader = Reader {
         http: client.http(),
+        cache: client.cache(),
         message,
         resolved: ResolvedData::default(),
         attachments: message.attachments.iter(),
@@ -167,8 +169,10 @@ async fn allowed(http: &Http, command: &ApplicationCommand, message: &Message) -
     Ok(())
 }
 
+/// Looks up what the words mean: first in the message, then in the cache, then at Discord.
 struct Reader<'a> {
     http: &'a Http,
+    cache: &'a Caches,
     message: &'a Message,
     resolved: ResolvedData,
     attachments: std::slice::Iter<'a, Attachment>,
@@ -214,24 +218,52 @@ impl Reader<'_> {
 
     async fn user(&mut self, id: u64) -> Result<Option<String>, HttpError> {
         let id = UserId::new(id);
-        if let Some(guild) = self.message.guild_id
-            && let Some(mut member) = missing_is_none(self.http.get_guild_member(guild, id).await)?
-            && let Some(user) = member.user.take()
+        let found = match (self.known_user(id).await, self.message.guild_id) {
+            (Some(known), _) => Some(known),
+            (None, Some(guild)) => missing_is_none(self.http.get_guild_member(guild, id).await)?
+                .and_then(|mut member| Some((member.user.take()?, Some(member)))),
+            (None, None) => None,
+        };
+        let (user, member) = match found {
+            Some(found) => found,
+            None => match missing_is_none(self.http.get_user(id).await)? {
+                Some(user) => (user, None),
+                None => return Ok(None),
+            },
+        };
+        self.resolved.members.extend(member.map(|member| (id, member)));
+        self.resolved.users.insert(id, user);
+        Ok(Some(id.to_string()))
+    }
+
+    /// The user and their member data, if neither has to be asked for.
+    async fn known_user(&self, id: UserId) -> Option<(User, Option<Member>)> {
+        let Some(guild) = self.message.guild_id else {
+            let here = self.message.mentions.iter().map(|mentioned| &mentioned.user).chain([&self.message.author]);
+            let user = match here.into_iter().find(|user| user.id == id) {
+                Some(user) => user.clone(),
+                None => self.cache.find(id).await?,
+            };
+            return Some((user, None));
+        };
+        if let Some(mentioned) = self.message.mentions.iter().find(|mentioned| mentioned.id == id)
+            && let Some(member) = &mentioned.member
         {
-            self.resolved.members.insert(id, member);
-            self.resolved.users.insert(id, user);
-            return Ok(Some(id.to_string()));
+            return Some((mentioned.user.clone(), Some((**member).clone())));
         }
-        let user = missing_is_none(self.http.get_user(id).await)?;
-        Ok(user.map(|user| {
-            self.resolved.users.insert(id, user);
-            id.to_string()
-        }))
+        if let Some(member) = self.message.member.as_ref().filter(|_| self.message.author.id == id) {
+            return Some((self.message.author.clone(), Some(member.clone())));
+        }
+        let mut member = self.cache.find::<Member>((guild, id)).await?;
+        Some((member.user.take()?, Some(member)))
     }
 
     async fn role(&mut self, id: u64) -> Result<Option<String>, HttpError> {
         let Some(guild) = self.message.guild_id else { return Ok(None) };
-        let role = missing_is_none(self.http.get_guild_role(guild, RoleId::new(id)).await)?;
+        let role = match self.cache.find::<Role>((guild, RoleId::new(id))).await {
+            Some(role) => Some(role),
+            None => missing_is_none(self.http.get_guild_role(guild, RoleId::new(id)).await)?,
+        };
         Ok(role.map(|role| {
             self.resolved.roles.insert(role.id, role);
             id.to_string()
@@ -239,13 +271,15 @@ impl Reader<'_> {
     }
 
     async fn channel(&mut self, id: u64, kinds: &[ChannelType]) -> Result<Option<String>, HttpError> {
-        let channel = missing_is_none(self.http.get_channel(ChannelId::new(id)).await)?;
-        // The bot may know channels of other guilds, which the user must not reach from here.
-        let fits = |channel: &Channel| {
-            channel.guild_id.is_some()
-                && channel.guild_id == self.message.guild_id
-                && (kinds.is_empty() || kinds.contains(&channel.kind))
+        let Some(guild) = self.message.guild_id else { return Ok(None) };
+        let channel = match self.cache.find::<Channel>((guild, ChannelId::new(id))).await {
+            // Discord leaves the guild out where a channel arrives as a part of it.
+            Some(channel) => Some(Channel { guild_id: Some(guild), ..channel }),
+            None => missing_is_none(self.http.get_channel(ChannelId::new(id)).await)?,
         };
+        // The bot may know channels of other guilds, which the user must not reach from here.
+        let fits =
+            |channel: &Channel| channel.guild_id == Some(guild) && (kinds.is_empty() || kinds.contains(&channel.kind));
         let Some(channel) = channel.filter(fits) else { return Ok(None) };
         // Discord only offers what the user can see. Private threads are also hidden from those who can see
         // the channel they are in.

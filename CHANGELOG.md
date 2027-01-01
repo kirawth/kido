@@ -2,6 +2,18 @@
 
 All crates in this repository share one version. The format follows [Keep a Changelog](https://keepachangelog.com), and versions follow [semantic versioning](https://semver.org).
 
+## 4.0.0
+
+What a bot with many servers and prefix commands needs. The [guide](https://kido.h4sib.pro/docs/migrating/version-4) shows what to change.
+
+Changed:
+
+- `Message::mentions` holds `MentionedUser`, which has the member data that Discord sends along. It dereferences to `User`
+
+Faster:
+
+- Prefix commands take users, members, roles and channels from the message and the cache. They only ask Discord for what is in neither
+
 ## 3.0.0
 
 Voice. Nothing has to be changed when you update from 2.0.

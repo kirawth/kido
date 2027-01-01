@@ -1,4 +1,28 @@
+use std::ops::Deref;
+
+use serde::{Deserialize, Serialize};
+
 use super::{Application, Member, MembershipState, TeamMember, TeamRole, User, UserId};
+
+/// Someone a message mentions. It dereferences to the [`User`].
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct MentionedUser {
+    /// The user.
+    #[serde(flatten)]
+    pub user: User,
+    /// Their member data, without the user. Only set on gateway events, for members of the guild.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub member: Option<Box<Member>>,
+}
+
+impl Deref for MentionedUser {
+    type Target = User;
+
+    fn deref(&self) -> &User {
+        &self.user
+    }
+}
 
 impl User {
     /// The name Discord shows: the display name if set, otherwise the username.
@@ -37,6 +61,19 @@ impl Application {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mentioned_users_keep_their_member_data() {
+        let json = serde_json::json!({
+            "id": "8", "username": "mia", "public_flags": 64, "avatar": null, "new": [1],
+            "member": { "roles": ["5"], "nick": "Mia", "flags": 2 },
+        });
+        let mentioned: MentionedUser = serde_json::from_value(json).unwrap();
+        assert_eq!((mentioned.id, mentioned.username.as_str()), (UserId::new(8), "mia"));
+        assert_eq!(mentioned.member.as_ref().unwrap().nick.as_deref(), Some("Mia"));
+        let text = serde_json::to_string(&mentioned).unwrap();
+        assert_eq!(serde_json::from_str::<MentionedUser>(&text).unwrap(), mentioned);
+    }
 
     #[test]
     fn owners_are_those_who_may_change_the_application() {

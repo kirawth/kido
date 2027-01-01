@@ -296,6 +296,16 @@ impl Caches {
         }
     }
 
+    /// Whether something of this type is kept.
+    pub fn keeps<P: Projection>(&self) -> bool {
+        self.kept.contains_key(&TypeId::of::<P>())
+    }
+
+    /// Like [`get`](Self::get), for what the bot may not keep at all.
+    pub(crate) async fn find<P: Projection>(&self, key: impl Into<KeyOf<P>>) -> Option<P> {
+        if self.keeps::<P>() { self.get(key).await } else { None }
+    }
+
     fn store<P: Projection>(&self) -> Option<&dyn ErasedStore<P>> {
         let store =
             self.kept.get(&TypeId::of::<P>()).and_then(|kept| kept.store.downcast_ref::<Arc<dyn ErasedStore<P>>>());

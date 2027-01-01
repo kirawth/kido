@@ -1,0 +1,26 @@
+---
+title: From Kido 3
+description: What to change when you update to 4.0.
+---
+
+```sh
+cargo add kido@4
+```
+
+If you use [gyo](/docs/gyo/setup), update it at the same time, because it has to use the same version of Kido.
+
+## What may not compile
+
+### Mentioned users
+
+`Message::mentions` is a list of `MentionedUser`. It dereferences to `User`, so reading fields works as before. Where you need the `User` itself, take it out:
+
+```rust
+// 3.0
+let first: Option<&User> = message.mentions.first();
+
+// 4.0
+let first: Option<&User> = message.mentions.first().map(|mentioned| &mentioned.user);
+```
+
+`mentioned.member` has their nickname and roles.
