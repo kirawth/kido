@@ -76,6 +76,12 @@ Middleware runs before the options are read. A check that needs them goes into `
 
 <include cwd>samples/src/middleware.rs#check</include>
 
+A moderator should not be able to act on somebody above them, and Discord does not let the bot do so either. `can_moderate` compares their highest roles:
+
+<include cwd>samples/src/middleware.rs#can-moderate</include>
+
+With [`keep_permissions`](/docs/guides/cache#permissions), this needs no requests.
+
 ## In your words
 
 Kido explains a refusal in English. `on_denied` replaces that in one place, for other words, another language or an embed. It gets every refusal: missing permissions, cooldowns, wrong arguments of prefix commands, and your own.

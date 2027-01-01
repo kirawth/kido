@@ -244,6 +244,25 @@ impl<S> BaseContext<S> {
         }
     }
 
+    /// Whether the user stands above somebody else here, so that they may kick, ban or time them out. See
+    /// [`Client::can_moderate`]. Always `false` outside guilds.
+    pub async fn can_moderate(&self, target: UserId) -> Result<bool> {
+        self.outranks((self.user().id, self.member()), target).await
+    }
+
+    /// Whether the bot stands above somebody here. Discord refuses its actions otherwise.
+    pub async fn bot_can_moderate(&self, target: UserId) -> Result<bool> {
+        self.outranks((self.client().user_id(), None), target).await
+    }
+
+    async fn outranks(&self, actor: access::Person<'_>, target: UserId) -> Result<bool> {
+        let Some(guild) = self.guild_id() else { return Ok(false) };
+        // Somebody picked in an option is already here.
+        let options = self.options().ok();
+        let member = options.and_then(|options| options.resolved.members.get(&target));
+        Ok(access::can_moderate(self.client(), guild, actor, (target, member)).await?)
+    }
+
     /// The user's language, if Discord sent it.
     pub fn locale(&self) -> Option<&Locale> {
         self.interaction()?.locale.as_ref()

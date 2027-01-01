@@ -157,6 +157,15 @@ impl<S> Client<S> {
         access::permissions(self, guild, channel, user, None).await
     }
 
+    /// Whether the highest role of one member is above that of another, so that they may kick, ban or time
+    /// them out. The owner of the guild is above everyone, and nobody is above themselves. This says nothing
+    /// about permissions.
+    ///
+    /// Like [`permissions`](Self::permissions), it asks Discord for what is not in the cache.
+    pub async fn can_moderate(&self, guild: GuildId, actor: UserId, target: UserId) -> Result<bool, HttpError> {
+        access::can_moderate(self, guild, (actor, None), (target, None)).await
+    }
+
     /// Every registered command, component and modal.
     pub fn routes(&self) -> Vec<RouteInfo> {
         self.0.routes.list()

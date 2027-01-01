@@ -209,3 +209,32 @@ fn words(token: &str) -> ClientBuilder<()> {
     })
     // #endregion
 }
+
+mod moderation {
+    use kido::prelude::*;
+
+    /// Kick a member
+    #[derive(Command)]
+    struct Kick {
+        /// Who to kick
+        user: User,
+    }
+
+    impl<S: State> Run<S> for Kick {
+        // #region can-moderate
+        async fn check(&self, ctx: &Context<S>) -> kido::Result<Flow> {
+            if !ctx.can_moderate(self.user.id).await? {
+                return ctx.deny("Their role is not below yours.").await;
+            }
+            if !ctx.bot_can_moderate(self.user.id).await? {
+                return ctx.deny("Their role is not below mine.").await;
+            }
+            Ok(Flow::Continue(()))
+        }
+        // #endregion
+
+        async fn run(self, _: Context<S>) -> kido::Result {
+            Ok(())
+        }
+    }
+}

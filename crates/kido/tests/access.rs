@@ -313,3 +313,83 @@ async fn commands_can_be_switched_off() {
     assert_eq!(bot.running.client().extension::<Switches>().unwrap().off_in(guild).await.unwrap(), ["a", "b"]);
     bot.stop().await;
 }
+
+/// Kick a member
+#[derive(Command)]
+#[command(prefix)]
+struct Kick {
+    /// Who
+    member: Member,
+}
+
+impl<S: State> Run<S> for Kick {
+    async fn check(&self, ctx: &Context<S>) -> kido::Result<Flow> {
+        let target = self.member.user.as_ref().map(|user| user.id).unwrap_or_default();
+        if !ctx.can_moderate(target).await? {
+            return ctx.deny("They are above you.").await;
+        }
+        if !ctx.bot_can_moderate(target).await? {
+            return ctx.deny("They are above me.").await;
+        }
+        Ok(Flow::Continue(()))
+    }
+
+    async fn run(self, ctx: Context<S>) -> kido::Result {
+        ctx.reply("kicked").await?;
+        Ok(())
+    }
+}
+
+/// Roles 20 and 21 are at the same height, 22 is above them and 23 below.
+fn ranks(me: &str) -> Value {
+    let role = |id: &str, position: i32| json!({ "id": id, "name": id, "permissions": "0", "position": position });
+    json!({
+        "id": GUILD, "owner_id": OWNER, "members": [{ "user": user(me), "roles": ["21", "23"] }],
+        "roles": [role(GUILD, 0), role("20", 5), role("21", 5), role("22", 7), role("23", 1)],
+    })
+}
+
+#[tokio::test]
+async fn roles_decide_who_may_act_on_whom() {
+    let member = |id: &str, roles: &[&str]| json!({ "user": user(id), "roles": roles, "permissions": "0" });
+    for cached in [true, false] {
+        let mut builder = Client::builder(token()).command::<Kick>();
+        if cached {
+            builder = builder.cache(Caching::new(InMemory).keep_permissions());
+        }
+        let mut bot = start(builder).await;
+        let client = bot.running.client().clone();
+        let me = client.user_id().to_string();
+        bot.gateway.dispatch("GUILD_CREATE", ranks(&me)).await;
+        bot.discord.rest.always("GET", "/guilds/50", Reply::json(ranks(&me)));
+        bot.discord.rest.always("GET", &format!("/guilds/50/members/{me}"), Reply::json(member(&me, &["21", "23"])));
+        for (by, by_roles, target, target_roles, answer) in [
+            (MIA, &["22"][..], "9", &["23"][..], "kicked"),
+            (MIA, &["22"], "9", &[], "kicked"),
+            (MIA, &["20"], "9", &["21"], "They are above me."),
+            (MIA, &["21"], "9", &["20"], "They are above you."),
+            (MIA, &["23"], "9", &["23"], "They are above you."),
+            (MIA, &[], "9", &[], "They are above you."),
+            (MIA, &["22"], MIA, &["22"], "They are above you."),
+            (MIA, &["22"], OWNER, &[], "They are above you."),
+            (OWNER, &[], "9", &["22"], "They are above me."),
+            (OWNER, &[], "9", &["23"], "kicked"),
+        ] {
+            let resolved = json!({
+                "users": { target: user(target) }, "members": { target: { "roles": target_roles } },
+            });
+            let options = json!([{ "name": "member", "type": 6, "value": target }]);
+            let data = json!({ "id": "1", "name": "kick", "type": 1, "options": options, "resolved": resolved });
+            let id = bot.interaction(2, data, member(by, by_roles)).await;
+            assert_eq!(bot.answer(&id).await, answer, "{by} {by_roles:?} {target} {target_roles:?}");
+        }
+        if cached {
+            bot.quiet("GET", "/guilds/50").await;
+            bot.quiet("GET", &format!("/members/{me}")).await;
+        }
+        // Somebody who is not in the server can be banned.
+        bot.discord.rest.always("GET", "/guilds/50/members/99", Reply::status(404));
+        assert!(client.can_moderate(GuildId::new(50), client.user_id(), UserId::new(99)).await.unwrap());
+        bot.stop().await;
+    }
+}
