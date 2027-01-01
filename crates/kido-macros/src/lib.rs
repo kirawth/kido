@@ -107,7 +107,8 @@ pub fn choice(input: TokenStream) -> TokenStream {
 /// fixed text or a field in braces, and every field has to be in the pattern. Fields need `Display`
 /// and `FromStr`.
 ///
-/// After the pattern, `#[component(…)]` takes `middleware = Type`, `defer` and `defer = "ephemeral"`.
+/// After the pattern, `#[component(…)]` takes `middleware = Type`, `defer`, `defer = "ephemeral"` and
+/// `bot_permissions = Permissions::…`.
 ///
 /// Users can send any custom ID they like. Check that the user is allowed to do what the values say.
 #[proc_macro_derive(Component, attributes(component))]
@@ -133,7 +134,8 @@ pub fn component(input: TokenStream) -> TokenStream {
 /// Fields in the pattern travel in the custom ID, like those of a component. The others are inputs.
 /// The derive adds a function `form` that takes the fields in the pattern and returns the form to open.
 ///
-/// After the pattern, `#[modal(…)]` takes `title`, `middleware`, `defer` and `defer = "ephemeral"`.
+/// After the pattern, `#[modal(…)]` takes `title`, `middleware`, `defer`, `defer = "ephemeral"` and
+/// `bot_permissions`.
 ///
 /// # `#[input(…)]`
 ///

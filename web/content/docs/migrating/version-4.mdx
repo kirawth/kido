@@ -41,6 +41,20 @@ RouteInfo::Command { name, kind, guild, prefix } => …
 RouteInfo::Command { name, kind, guild, prefix, .. } => …
 ```
 
+### Methods of your own on models
+
+`Member`, `User`, `Message` and `Channel` now have methods such as `ban`, `dm`, `reply` and `send`. If you added a method with the same name through a trait, Rust now takes the one from Kido. Rename yours, or use Kido's:
+
+```rust
+// 3.0
+ctx.http().create_guild_ban(guild, user.id, Default::default()).reason("Spam").await?;
+
+// 4.0
+member.ban(&ctx).reason("Spam").await?;
+```
+
+The methods on `http()` are all still there.
+
 ## What works differently
 
 ### The order of checks
@@ -67,6 +81,15 @@ To get the old behavior for every message, use `Client::builder(token).allowed_m
 
 A click on a button that nothing handles anymore is answered with "This menu has expired.". Before, the bot said nothing, and Discord showed "This interaction failed". If your bot answers such clicks in another way, for example in another process, turn it off with `.answer_expired(false)`. It is off on its own if you have an `event` handler for `InteractionCreate`.
 
+### Cooldowns
+
+A use only counts if the command ran. Somebody who mistyped an option, or was refused for another reason, can try again at once. Before, this used up the cooldown.
+
+### What `on_error` gets
+
+- New: if Discord cannot be asked about an argument of a prefix command, for example because it is down. Before, the user got no answer.
+- No longer: a custom ID that does not fit its pattern. The user is told that the menu has expired.
+
 ### Texts
 
 Some default texts are different. "You do not have the permissions for this command." now says which ones are missing. If you compare these texts in tests, or want your own, use [`on_denied`](/docs/guides/middleware#in-your-words):
@@ -81,3 +104,11 @@ ctx.deny("Not now.").await
 ```
 
 The old way still works.
+
+## What you may be able to delete
+
+- Your help command: [the plugin `Help`](/docs/guides/help)
+- Code that compares roles before a ban: [`ctx.can_moderate`](/docs/guides/middleware#with-the-options)
+- Your own cooldowns: [`CooldownBy`](/docs/guides/middleware#cooldowns), also in Redis
+- A prefix parser for each server: [`.prefixes(…)`](/docs/guides/prefix-commands#a-prefix-for-each-server)
+- Functions that write bold text or escape names: [`kido::text`](/docs/guides/commands#text)

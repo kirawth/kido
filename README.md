@@ -49,9 +49,11 @@ cargo add tokio --features macros,rt-multi-thread
 
 ## What it has
 
-- **Commands**: slash commands with subcommands, autocomplete and translations, context menus, and the same struct as a prefix command
+- **Commands**: slash commands with subcommands, autocomplete and translations, context menus, and the same struct as a prefix command, with a prefix for each server
+- **A help command** that is ready to use and can be restyled
 - **Components and modals**: buttons, menus and forms that carry typed values in their custom IDs, and layouts with Components V2
 - **Middleware** that runs before a handler and passes data to it, with the types checked
+- **Checks** that are ready: cooldowns, permissions of users and of the bot, and commands that are switched off in a server
 - **Events**: only those that a handler needs are requested and parsed
 - **A cache** in which you choose the resources, their fields, how many and for how long, in memory or in Redis
 - **The REST API**: all of its 250 operations, listed in the [coverage table](https://kido.h4sib.pro/docs/coverage), and a raw client for whatever Discord adds
