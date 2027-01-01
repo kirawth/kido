@@ -9,6 +9,7 @@
 //! - [`http`] and [`gateway`] talk to Discord, [`model`] has its types. None of the three knows about
 //!   the framework above.
 
+mod access;
 pub mod cache;
 pub mod client;
 pub mod cluster;

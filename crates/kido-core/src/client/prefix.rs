@@ -11,10 +11,10 @@ use serde_json::Value;
 use super::Client;
 use super::dispatch::{Dispatch, full_name};
 use super::routes::CommandRoute;
-use crate::cache::Caches;
+use crate::access;
 use crate::context::{BaseContext, Origin};
 use crate::handler::State;
-use crate::http::{Http, HttpError};
+use crate::http::HttpError;
 use crate::model::body::{AllowedMentions, CreateMessage};
 use crate::model::event::MessageCreate;
 use crate::model::*;
@@ -80,7 +80,7 @@ async fn read<S>(
     message: &Message,
     text: &str,
 ) -> Result<CommandData, Refusal> {
-    allowed(client.http(), &route.definition, message).await?;
+    allowed(client, &route.definition, message).await?;
     let mut words = Words(text);
     let mut path = route.definition.name.clone();
     let mut chosen = Vec::new();
@@ -96,13 +96,8 @@ async fn read<S>(
         options = &subcommand.options;
     }
 
-    let mut reader = Reader {
-        http: client.http(),
-        cache: client.cache(),
-        message,
-        resolved: ResolvedData::default(),
-        attachments: message.attachments.iter(),
-    };
+    let mut reader =
+        Reader { client, message, resolved: ResolvedData::default(), attachments: message.attachments.iter() };
     let mut values = Vec::new();
     for (index, option) in options.iter().enumerate() {
         let problem = |problem: &str| {
@@ -149,36 +144,38 @@ fn is_subcommand(option: &CommandOption) -> bool {
 }
 
 /// Makes the checks Discord makes before it offers a slash command.
-async fn allowed(http: &Http, command: &ApplicationCommand, message: &Message) -> Result<(), Refusal> {
+async fn allowed<S>(client: &Client<S>, command: &ApplicationCommand, message: &Message) -> Result<(), Refusal> {
     let refuse = |text: &str| Err(Refusal::Tell(text.to_owned()));
     let place = if message.guild_id.is_some() { InteractionContext::Guild } else { InteractionContext::BotDm };
     if command.contexts.as_ref().is_some_and(|contexts| !contexts.contains(&place)) {
         return refuse("This command cannot be used here.");
     }
-    if let (Some(needed), Some(_)) = (command.default_member_permissions, message.guild_id) {
-        let has = http.get_channel_member_permissions(message.channel_id, message.author.id).await?.permissions;
+    if let (Some(needed), Some(guild)) = (command.default_member_permissions, message.guild_id) {
+        let (user, member) = (message.author.id, message.member.as_ref());
+        let has = access::permissions(client, guild, message.channel_id, user, member).await?;
         // No permissions listed means only administrators, as with slash commands.
         let enough = !needed.is_empty() && has.contains(needed);
         if !enough && !has.contains(Permissions::ADMINISTRATOR) {
             return refuse("You do not have the permissions for this command.");
         }
     }
-    if command.nsfw && !http.get_channel(message.channel_id).await?.nsfw {
+    if let Some(guild) = message.guild_id.filter(|_| command.nsfw)
+        && !access::nsfw(client, guild, message.channel_id).await?
+    {
         return refuse("This command only works in age-restricted channels.");
     }
     Ok(())
 }
 
 /// Looks up what the words mean: first in the message, then in the cache, then at Discord.
-struct Reader<'a> {
-    http: &'a Http,
-    cache: &'a Caches,
+struct Reader<'a, S> {
+    client: &'a Client<S>,
     message: &'a Message,
     resolved: ResolvedData,
     attachments: std::slice::Iter<'a, Attachment>,
 }
 
-impl Reader<'_> {
+impl<S> Reader<'_, S> {
     /// Reads one option. The inner error says what is wrong with it.
     async fn value(
         &mut self,
@@ -220,13 +217,13 @@ impl Reader<'_> {
         let id = UserId::new(id);
         let found = match (self.known_user(id).await, self.message.guild_id) {
             (Some(known), _) => Some(known),
-            (None, Some(guild)) => missing_is_none(self.http.get_guild_member(guild, id).await)?
+            (None, Some(guild)) => missing_is_none(self.client.http().get_guild_member(guild, id).await)?
                 .and_then(|mut member| Some((member.user.take()?, Some(member)))),
             (None, None) => None,
         };
         let (user, member) = match found {
             Some(found) => found,
-            None => match missing_is_none(self.http.get_user(id).await)? {
+            None => match missing_is_none(self.client.http().get_user(id).await)? {
                 Some(user) => (user, None),
                 None => return Ok(None),
             },
@@ -242,7 +239,7 @@ impl Reader<'_> {
             let here = self.message.mentions.iter().map(|mentioned| &mentioned.user).chain([&self.message.author]);
             let user = match here.into_iter().find(|user| user.id == id) {
                 Some(user) => user.clone(),
-                None => self.cache.find(id).await?,
+                None => self.client.cache().find(id).await?,
             };
             return Some((user, None));
         };
@@ -254,15 +251,15 @@ impl Reader<'_> {
         if let Some(member) = self.message.member.as_ref().filter(|_| self.message.author.id == id) {
             return Some((self.message.author.clone(), Some(member.clone())));
         }
-        let mut member = self.cache.find::<Member>((guild, id)).await?;
+        let mut member = self.client.cache().find::<Member>((guild, id)).await?;
         Some((member.user.take()?, Some(member)))
     }
 
     async fn role(&mut self, id: u64) -> Result<Option<String>, HttpError> {
         let Some(guild) = self.message.guild_id else { return Ok(None) };
-        let role = match self.cache.find::<Role>((guild, RoleId::new(id))).await {
+        let role = match self.client.cache().find::<Role>((guild, RoleId::new(id))).await {
             Some(role) => Some(role),
-            None => missing_is_none(self.http.get_guild_role(guild, RoleId::new(id)).await)?,
+            None => missing_is_none(self.client.http().get_guild_role(guild, RoleId::new(id)).await)?,
         };
         Ok(role.map(|role| {
             self.resolved.roles.insert(role.id, role);
@@ -272,10 +269,10 @@ impl Reader<'_> {
 
     async fn channel(&mut self, id: u64, kinds: &[ChannelType]) -> Result<Option<String>, HttpError> {
         let Some(guild) = self.message.guild_id else { return Ok(None) };
-        let channel = match self.cache.find::<Channel>((guild, ChannelId::new(id))).await {
+        let channel = match self.client.cache().find::<Channel>((guild, ChannelId::new(id))).await {
             // Discord leaves the guild out where a channel arrives as a part of it.
             Some(channel) => Some(Channel { guild_id: Some(guild), ..channel }),
-            None => missing_is_none(self.http.get_channel(ChannelId::new(id)).await)?,
+            None => missing_is_none(self.client.http().get_channel(ChannelId::new(id)).await)?,
         };
         // The bot may know channels of other guilds, which the user must not reach from here.
         let fits =
@@ -288,8 +285,9 @@ impl Reader<'_> {
             _ => Permissions::VIEW_CHANNEL,
         };
         let visible = channel.id == self.message.channel_id || {
-            let asked = self.http.get_channel_member_permissions(channel.id, self.message.author.id).await;
-            let has = missing_is_none(asked)?.map(|result| result.permissions).unwrap_or_default();
+            let (user, member) = (self.message.author.id, self.message.member.as_ref());
+            let has = missing_is_none(access::permissions(self.client, guild, channel.id, user, member).await)?;
+            let has = has.unwrap_or_default();
             has.contains(needed) || has.contains(Permissions::ADMINISTRATOR)
         };
         Ok(visible.then(|| {

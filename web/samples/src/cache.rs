@@ -18,6 +18,12 @@ fn bot(token: &str) -> ClientBuilder<()> {
     // #endregion
 }
 
+fn permissions(token: &str) -> ClientBuilder<()> {
+    // #region permissions
+    Client::builder(token).cache(Caching::new(InMemory).keep_permissions())
+    // #endregion
+}
+
 async fn read<S: State>(
     ctx: Context<S>,
     guild_id: GuildId,

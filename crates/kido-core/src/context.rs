@@ -5,6 +5,7 @@ use std::marker::PhantomData;
 use std::ops::Deref;
 use std::sync::Arc;
 
+use crate::access;
 use crate::cache::Caches;
 use crate::client::Client;
 use crate::command::{Autocomplete, Options};
@@ -174,16 +175,33 @@ impl<S> BaseContext<S> {
 
     /// The user's permissions in this channel. Empty outside guilds.
     ///
-    /// Interactions carry them. A prefix command has to ask Discord.
+    /// Interactions carry them. For a prefix command, they come from the cache, and from Discord if something
+    /// is missing there. See [`Caching::keep_permissions`](crate::cache::Caching::keep_permissions).
     pub async fn permissions(&self) -> Result<Permissions> {
         match &self.0.origin {
             Origin::Interaction(interaction) => {
                 Ok(interaction.member.as_ref().and_then(|member| member.permissions).unwrap_or_default())
             }
-            Origin::Message { message, .. } if message.guild_id.is_some() => {
-                Ok(self.http().get_channel_member_permissions(message.channel_id, message.author.id).await?.permissions)
+            Origin::Message { message, .. } => match message.guild_id {
+                Some(guild) => {
+                    let (user, member) = (message.author.id, message.member.as_ref());
+                    Ok(access::permissions(self.client(), guild, message.channel_id, user, member).await?)
+                }
+                None => Ok(Permissions::empty()),
+            },
+        }
+    }
+
+    /// The bot's permissions in this channel. Empty outside guilds.
+    ///
+    /// Like those of the user, they come with interactions, and from the cache or Discord for a prefix command.
+    pub async fn bot_permissions(&self) -> Result<Permissions> {
+        match (&self.0.origin, self.guild_id()) {
+            (_, None) => Ok(Permissions::empty()),
+            (Origin::Interaction(interaction), _) => Ok(interaction.app_permissions),
+            (Origin::Message { message, .. }, Some(guild)) => {
+                Ok(self.client().permissions(guild, message.channel_id, self.client().user_id()).await?)
             }
-            Origin::Message { .. } => Ok(Permissions::empty()),
         }
     }
 

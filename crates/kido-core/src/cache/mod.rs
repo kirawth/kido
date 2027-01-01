@@ -41,7 +41,7 @@ use std::any::{Any, TypeId};
 use std::collections::HashMap;
 use std::fmt;
 use std::panic::AssertUnwindSafe;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use futures_util::FutureExt;
@@ -50,9 +50,10 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::BoxFuture;
+use crate::access::{ChannelAccess, GuildAccess, MemberAccess, RoleAccess};
 use crate::gateway::{Decode, Incoming, Wanted};
-use crate::model::Intents;
 use crate::model::event::EventKind;
+use crate::model::{Intents, UserId};
 pub use memory::{InMemory, MemoryStore};
 use resource::Change;
 pub use resource::Resource;
@@ -194,6 +195,7 @@ impl<P: Projection> Store<P> for NoCache {
 pub struct Caching<C> {
     cache: C,
     kept: Vec<Kept>,
+    bot: Arc<OnceLock<UserId>>,
 }
 
 impl<C> fmt::Debug for Caching<C> {
@@ -205,7 +207,7 @@ impl<C> fmt::Debug for Caching<C> {
 impl<C: Cache> Caching<C> {
     /// Keeps nothing yet.
     pub fn new(cache: C) -> Self {
-        Self { cache, kept: Vec::new() }
+        Self { cache, kept: Vec::new(), bot: Arc::default() }
     }
 
     /// Keeps a resource. `P` is either the resource itself, such as `Guild`, or a type of your own that
@@ -219,11 +221,36 @@ impl<C: Cache> Caching<C> {
             name: std::any::type_name::<P>(),
             resource: P::Of::NAME,
             store: Box::new(store.clone()),
-            keeper: Arc::new(Keeper { store, keep_deleted: policy.keep_deleted }),
+            keeper: Arc::new(Keeper { store, keep_deleted: policy.keep_deleted, only: None }),
             events: P::Of::events(),
             intents: P::Of::INTENTS,
         });
         self
+    }
+
+    /// Keeps what permissions depend on: the owner of each guild, the permissions of its roles, the
+    /// overwrites of its channels and the roles of the bot.
+    ///
+    /// [`BaseContext::permissions`](crate::context::BaseContext::permissions) and the checks of prefix
+    /// commands then work without asking Discord. You do not need this if you keep `Guild`, `Role`,
+    /// `Channel` and `Member` as a whole.
+    pub fn keep_permissions(self) -> Self {
+        let mut caching = self
+            .keep::<GuildAccess>(Policy::new())
+            .keep::<RoleAccess>(Policy::new())
+            .keep::<ChannelAccess>(Policy::new());
+        let store: Arc<dyn ErasedStore<MemberAccess>> = Arc::new(caching.cache.open(Policy::new()));
+        caching.kept.push(Kept {
+            projection: TypeId::of::<MemberAccess>(),
+            name: std::any::type_name::<MemberAccess>(),
+            resource: <MemberAccess as Projection>::Of::NAME,
+            store: Box::new(store.clone()),
+            keeper: Arc::new(Keeper { store, keep_deleted: false, only: Some(caching.bot.clone()) }),
+            events: <MemberAccess as Projection>::Of::events(),
+            // Discord sends changes of the bot itself without the intent for members.
+            intents: Intents::GUILDS,
+        });
+        caching
     }
 }
 
@@ -243,6 +270,7 @@ struct Kept {
 #[derive(Default)]
 pub struct Caches {
     kept: HashMap<TypeId, Kept>,
+    bots: Vec<Arc<OnceLock<UserId>>>,
 }
 
 impl fmt::Debug for Caches {
@@ -261,7 +289,15 @@ impl Caches {
                 return Err(format!("the cache keeps `{name}` twice"));
             }
         }
+        self.bots.push(caching.bot);
         Ok(())
+    }
+
+    /// Says who the bot is, before the first event.
+    pub(crate) fn set_bot(&self, bot: UserId) {
+        for cell in &self.bots {
+            cell.get_or_init(|| bot);
+        }
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -474,6 +510,8 @@ trait Update: Send + Sync {
 struct Keeper<P> {
     store: Arc<dyn ErasedStore<P>>,
     keep_deleted: bool,
+    /// The only user whose entries are kept.
+    only: Option<Arc<OnceLock<UserId>>>,
 }
 
 impl<P: Projection> Update for Keeper<P> {
@@ -482,7 +520,11 @@ impl<P: Projection> Update for Keeper<P> {
             entries.into_iter().map(|(key, resource)| (key, P::project(resource))).collect()
         }
 
-        match P::Of::change(incoming.kind, &*incoming.event)? {
+        let mut change = P::Of::change(incoming.kind, &*incoming.event)?;
+        if let (Some(only), Change::Set(entries)) = (&self.only, &mut change) {
+            entries.retain(|(key, _)| only.get().is_some_and(|user| user.get() == key.id));
+        }
+        match change {
             Change::Set(entries) if entries.is_empty() => None,
             Change::Set(entries) => Some(self.store.set(project(entries))),
             Change::Remove(_) | Change::Clear(_) if self.keep_deleted => None,

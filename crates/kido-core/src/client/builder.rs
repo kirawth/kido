@@ -502,11 +502,13 @@ impl<S: State> ClientBuilder<S> {
         events.push(received);
         let intake = Intake::new(&requests, wanted);
 
+        let user_id = application.bot.as_ref().map_or(UserId::new(application.id.get()), |bot| bot.id);
+        self.caches.set_bot(user_id);
         let client = Client(Arc::new(Shared {
             http,
             shards,
             application_id: application.id,
-            user_id: application.bot.as_ref().map_or(UserId::new(application.id.get()), |bot| bot.id),
+            user_id,
             owners: application.owners().into(),
             state: self.state,
             intents: self.intents,

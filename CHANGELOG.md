@@ -6,6 +6,11 @@ All crates in this repository share one version. The format follows [Keep a Chan
 
 What a bot with many servers and prefix commands needs. The [guide](https://kido.h4sib.pro/docs/migrating/version-4) shows what to change.
 
+New:
+
+- `Caching::keep_permissions` keeps the few fields that permissions depend on. `ctx.permissions()` and the checks of prefix commands then need no requests
+- `ctx.bot_permissions()` and `client.permissions(guild, channel, user)`
+
 Changed:
 
 - `Message::mentions` holds `MentionedUser`, which has the member data that Discord sends along. It dereferences to `User`
@@ -13,6 +18,11 @@ Changed:
 Faster:
 
 - Prefix commands take users, members, roles and channels from the message and the cache. They only ask Discord for what is in neither
+
+Fixed:
+
+- Prefix commands with `nsfw` work in threads of age-restricted channels
+- Prefix commands with `nsfw` work in direct messages
 
 ## 3.0.0
 

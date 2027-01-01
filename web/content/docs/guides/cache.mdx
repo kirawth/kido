@@ -29,6 +29,14 @@ Most bots read two or three fields of a type with thirty. A projection keeps jus
 
 Keep and read it like the others, with `.keep::<ChannelName>(..)` and `.get::<ChannelName>(..)`. You can keep several projections of the same thing.
 
+## Permissions
+
+`keep_permissions` keeps what permissions depend on, and nothing else: the owner of each server, the permissions of its roles, the overwrites of its channels and the roles of the bot.
+
+<include cwd>samples/src/cache.rs#permissions</include>
+
+`ctx.permissions()`, `ctx.bot_permissions()` and the checks of prefix commands then work without a request. What is missing is still asked from Discord, so the answer is the same with and without it.
+
 ## Somewhere else
 
 `InMemory` is one place to keep things. [Redis](/docs/guides/redis) is another, and `NoCache` keeps nothing. Implement the trait [`Cache`](https://docs.rs/kido/latest/kido/cache/trait.Cache.html) for a place of your own.

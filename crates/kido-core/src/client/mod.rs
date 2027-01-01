@@ -24,6 +24,7 @@ pub use routes::RouteInfo;
 pub use routes::run_subcommand;
 pub(crate) use routes::{parse_component, parse_modal};
 
+use crate::access;
 use crate::cache::Caches;
 use crate::cluster::{HubError, Peers};
 use crate::collector::Collectors;
@@ -32,7 +33,7 @@ use crate::endpoint::{Endpoint, PublicKey};
 use crate::gateway::{GatewayError, Shards};
 use crate::http::{Http, HttpError, Raw};
 use crate::middleware::{Cooldowns, MiddlewareInfo};
-use crate::model::{ApplicationId, GuildId, Intents, UserId};
+use crate::model::{ApplicationId, ChannelId, GuildId, Intents, Permissions, UserId};
 use crate::{BoxFuture, Error};
 use routes::Routes;
 use webhook::Intake;
@@ -133,6 +134,19 @@ impl<S> Client<S> {
     /// The owner of the application, or the members of its team who may change it, as of the start.
     pub fn owners(&self) -> &[UserId] {
         &self.0.owners
+    }
+
+    /// What a member may do in a channel, from the cache, or from Discord if something is missing there.
+    ///
+    /// [`Caching::keep_permissions`](crate::cache::Caching::keep_permissions) keeps what this needs. Members other
+    /// than the bot are only known if the bot keeps [`Member`](crate::model::Member).
+    pub async fn permissions(
+        &self,
+        guild: GuildId,
+        channel: ChannelId,
+        user: UserId,
+    ) -> Result<Permissions, HttpError> {
+        access::permissions(self, guild, channel, user, None).await
     }
 
     /// Every registered command, component and modal.
