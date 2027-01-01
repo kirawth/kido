@@ -10,6 +10,12 @@ impl Permissions {
         if total.contains(Self::ADMINISTRATOR) { Self::from_bits_retain(!0) } else { total }
     }
 
+    /// Which of these permissions are not here. Administrators have all of them.
+    #[must_use]
+    pub fn missing(self, needed: Self) -> Self {
+        if self.contains(Self::ADMINISTRATOR) { Self::empty() } else { needed - self }
+    }
+
     /// Applies a channel's overwrites to a member's guild permissions, in the order Discord does.
     #[must_use]
     pub fn in_channel(

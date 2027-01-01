@@ -21,6 +21,7 @@ pub mod config;
 pub mod context;
 #[doc(hidden)]
 pub mod custom_id;
+pub mod denied;
 pub mod endpoint;
 pub mod gateway;
 pub mod handler;

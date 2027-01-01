@@ -8,8 +8,9 @@ use tokio::time::Instant;
 
 use crate::Result;
 use crate::context::BaseContext;
+use crate::denied::Denied;
 use crate::handler::State;
-use crate::model::{CreateMessage, Permissions};
+use crate::model::Permissions;
 
 /// Runs before a handler.
 ///
@@ -30,8 +31,7 @@ use crate::model::{CreateMessage, Permissions};
 ///         if ctx.member().is_some_and(|member| member.roles.contains(&role)) {
 ///             return Ok(Flow::Continue(role));
 ///         }
-///         ctx.reply("You need the helper role.").await?;
-///         Ok(Flow::Stop)
+///         ctx.deny("You need the helper role.").await
 ///     }
 /// }
 /// ```
@@ -43,7 +43,7 @@ pub trait Middleware<S>: 'static {
     /// What the handler gets from [`Context::middleware`](crate::context::Context::middleware).
     type Output: Send + Sync + 'static;
 
-    /// Decides whether the handler runs. Whoever stops it should tell the user why.
+    /// Decides whether the handler runs. Whoever stops it should tell the user why, with [`BaseContext::deny`].
     fn call(ctx: &BaseContext<S>) -> impl Future<Output = Result<Flow<Self::Output>>> + Send;
 
     /// Calls it and tells observers about the result.
@@ -148,11 +148,6 @@ tuples! {
     (A a, B b, C c, D d, E e, F f)
 }
 
-async fn refuse<S, T>(ctx: &BaseContext<S>, reason: impl Into<String>) -> Result<Flow<T>> {
-    ctx.reply(CreateMessage::new().content(reason.into()).ephemeral()).await?;
-    Ok(Flow::Stop)
-}
-
 /// Only runs in guilds.
 #[derive(Debug)]
 pub struct GuildOnly;
@@ -163,7 +158,7 @@ impl<S: State> Middleware<S> for GuildOnly {
     async fn call(ctx: &BaseContext<S>) -> Result<Flow<Self::Output>> {
         match ctx.guild_id() {
             Some(guild) => Ok(Flow::Continue(guild)),
-            None => refuse(ctx, "This only works in a server.").await,
+            None => ctx.deny(Denied::GuildOnly).await,
         }
     }
 }
@@ -179,7 +174,7 @@ impl<S: State> Middleware<S> for OwnerOnly {
         if ctx.client().owners().contains(&ctx.user().id) {
             return Ok(Flow::Continue(()));
         }
-        refuse(ctx, "Only the owner of this bot can do that.").await
+        ctx.deny(Denied::OwnerOnly).await
     }
 }
 
@@ -194,12 +189,8 @@ impl<S: State, const BITS: u64> Middleware<S> for RequirePermissions<BITS> {
 
     async fn call(ctx: &BaseContext<S>) -> Result<Flow<Permissions>> {
         let has = ctx.permissions().await?;
-        let missing = Permissions::from_bits_retain(BITS) - has;
-        if missing.is_empty() || has.contains(Permissions::ADMINISTRATOR) {
-            return Ok(Flow::Continue(has));
-        }
-        let names: Vec<_> = missing.iter_names().map(|(name, _)| name.replace('_', " ").to_lowercase()).collect();
-        refuse(ctx, format!("You need these permissions: {}.", names.join(", "))).await
+        let missing = has.missing(Permissions::from_bits_retain(BITS));
+        if missing.is_empty() { Ok(Flow::Continue(has)) } else { ctx.deny(Denied::UserPermissions(missing)).await }
     }
 }
 
@@ -217,7 +208,7 @@ impl<S: State, const SECONDS: u64, const USES: u32> Middleware<S> for Cooldown<S
         (ctx.name(), ctx.user().id, SECONDS, USES).hash(&mut key);
         match ctx.client().cooldowns().take(key.finish(), USES, Duration::from_secs(SECONDS)) {
             None => Ok(Flow::Continue(())),
-            Some(wait) => refuse(ctx, format!("Try again in {} seconds.", wait.as_secs_f64().ceil())).await,
+            Some(wait) => ctx.deny(Denied::Cooldown(wait)).await,
         }
     }
 }

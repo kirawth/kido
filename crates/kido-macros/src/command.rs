@@ -318,6 +318,21 @@ fn subcommands(input: &DeriveInput, data: &DataEnum, set: &Settings, errors: &mu
                     <#types as ::kido::handler::Handler>::Middleware: ::kido::middleware::Middleware<S>,
                 )*
             {
+                async fn guard(
+                    ctx: &::kido::context::BaseContext<S>,
+                    options: ::kido::command::Options<'_>,
+                ) -> ::kido::Result<::kido::middleware::Flow> {
+                    if ::kido::__private::guard::<S, Self>(ctx).await? == ::kido::middleware::Flow::Stop {
+                        return ::core::result::Result::Ok(::kido::middleware::Flow::Stop);
+                    }
+                    match options.subcommand() {
+                        #(::core::option::Option::Some((name, options)) if name == <#types as ::kido::command::Command>::NAME => {
+                            <#types as ::kido::handler::Run<S>>::guard(ctx, options).await
+                        })*
+                        _ => ::core::result::Result::Ok(::kido::middleware::Flow::Continue(())),
+                    }
+                }
+
                 async fn run(self, ctx: ::kido::Context<S, #middleware>) -> ::kido::Result {
                     match self {
                         #(Self::#variants(command) => ::kido::__private::run_subcommand(command, ctx).await,)*

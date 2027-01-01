@@ -72,7 +72,7 @@ async fn kept_permissions_need_no_requests() {
     // Members in a timeout can only look.
     let timed_out = json!({ "roles": ["20"], "communication_disabled_until": "2999-01-01T00:00:00+00:00" });
     bot.gateway.dispatch("MESSAGE_CREATE", said("6", CHANNEL, timed_out)).await;
-    assert_eq!(bot.sent_message().await["content"], "You do not have the permissions for this command.");
+    assert_eq!(bot.sent_message().await["content"], "You need these permissions: kick members.");
     // The other channel is not age-restricted.
     bot.gateway.dispatch("MESSAGE_CREATE", said("7", "61", json!({ "roles": ["21"] }))).await;
     let sent = bot.discord.rest.take("POST", "/channels/61/messages").await.json();
@@ -115,5 +115,121 @@ async fn changes_of_roles_channels_and_the_bot_arrive() {
         .await;
     bot.gateway.dispatch("MESSAGE_CREATE", said("5", CHANNEL, json!({ "roles": ["20"] }))).await;
     assert_eq!(bot.sent_message().await["content"], format!("{} {}", VIEW | SEND | KICK | 1, VIEW | SEND));
+    bot.stop().await;
+}
+
+struct NoTrouble;
+
+impl<S: State> Middleware<S> for NoTrouble {
+    type Output = String;
+
+    async fn call(ctx: &BaseContext<S>) -> kido::Result<Flow<String>> {
+        if ctx.command_message().is_some_and(|message| message.content.contains("trouble")) {
+            return ctx.deny("No trouble.").await;
+        }
+        Ok(Flow::Continue(ctx.name().to_owned()))
+    }
+}
+
+/// Moderate
+#[derive(Command)]
+#[command(name = "mod", prefix, middleware = NoTrouble)]
+enum Moderate {
+    Warn(Warn),
+}
+
+/// Warn somebody
+#[derive(Command)]
+#[command(middleware = (NoTrouble, GuildOnly), defer)]
+struct Warn {
+    /// Who
+    user: User,
+    /// Why
+    reason: Option<String>,
+}
+
+impl<S: State> Run<S> for Warn {
+    async fn check(&self, ctx: &Context<S, (NoTrouble, GuildOnly)>) -> kido::Result<Flow> {
+        if self.user.id == ctx.user().id {
+            return ctx.deny("Not yourself.").await;
+        }
+        Ok(Flow::Continue(()))
+    }
+
+    async fn run(self, ctx: Context<S, (NoTrouble, GuildOnly)>) -> kido::Result {
+        let (name, guild) = ctx.middleware();
+        let reason = self.reason.unwrap_or_default();
+        ctx.reply(format!("{name} in {guild}: {} {reason}", self.user.username)).await?;
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn checks_come_before_lookups() {
+    let mut bot = start(Client::builder(token()).command::<Moderate>().prefix("!")).await;
+    bot.discord.rest.always("GET", "/guilds/50/members/9", Reply::json(member("9")));
+
+    bot.say("!mod warn <@9> trouble").await;
+    assert_eq!(bot.sent_message().await["content"], "No trouble.");
+    bot.say("!mod").await;
+    assert_eq!(bot.sent_message().await["content"], "Use one of these: `mod warn`.");
+    bot.quiet("GET", "/members/9").await;
+    bot.quiet("POST", "/typing").await;
+
+    bot.say("!mod WARN <@9> spam").await;
+    assert_eq!(bot.sent_message().await["content"], "mod warn in 50: user9 spam");
+    bot.discord.rest.take("POST", "/typing").await;
+    bot.say(&format!("!mod warn <@{MIA}>")).await;
+    assert_eq!(bot.sent_message().await["content"], "Not yourself.");
+
+    // The same as a slash command.
+    let warn = |id: &str| {
+        let options = json!([{ "name": "warn", "type": 1, "options": [{ "name": "user", "type": 6, "value": id }] }]);
+        json!({ "id": "1", "name": "mod", "type": 1, "options": options, "resolved": { "users": { id: user(id) } } })
+    };
+    for (who, answer) in [("9", "mod warn in 50: user9 "), (MIA, "Not yourself.")] {
+        let id = bot.interaction(2, warn(who), member(MIA)).await;
+        assert_eq!(bot.response(&id).await["type"], 5);
+        let edit = bot.discord.rest.take("PATCH", &format!("/token{id}/messages/@original")).await;
+        assert_eq!(edit.json()["content"], answer);
+    }
+    bot.stop().await;
+}
+
+/// Look at a page
+#[derive(Component)]
+#[component("page:{page}")]
+struct Page {
+    page: u32,
+}
+
+impl<S: State> Run<S> for Page {
+    async fn run(self, ctx: ComponentContext<S>) -> kido::Result {
+        ctx.reply(self.page.to_string()).await?;
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn one_hook_words_every_refusal() {
+    let mut bot = start(Client::builder(token()).command::<Moderate>().component::<Page>().prefix("!").on_denied(
+        async |ctx, denied| {
+            let text = match &denied {
+                Denied::Custom(reason) => format!("Nein: {reason}"),
+                Denied::BadOption { option, usage, .. } => format!("{option} fehlt: {usage}"),
+                Denied::Expired => "Zu alt".to_owned(),
+                other => other.to_string(),
+            };
+            ctx.reply(text).await?;
+            Ok(())
+        },
+    ))
+    .await;
+    bot.say("!mod warn <@9> trouble").await;
+    assert_eq!(bot.sent_message().await["content"], "Nein: No trouble.");
+    bot.say("!mod warn").await;
+    assert_eq!(bot.sent_message().await["content"], "user fehlt: mod warn <user> [reason]");
+    let id = bot.click("page:many").await;
+    assert_eq!(bot.answer(&id).await, "Zu alt");
     bot.stop().await;
 }

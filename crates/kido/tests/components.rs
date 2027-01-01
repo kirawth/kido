@@ -67,8 +67,7 @@ async fn a_button_carries_its_values_back() {
 async fn forged_custom_ids_are_refused() {
     let mut bot = start(Client::builder(token()).component::<CloseTicket>()).await;
     let id = bot.click("ticket:abc:close").await;
-    let response = bot.response(&id).await;
-    assert_eq!(response["data"], json!({ "content": "Something went wrong.", "flags": 64 }));
+    assert_eq!(bot.answer(&id).await, "This is from an older version of the bot and no longer works.");
     bot.click("ticket:12:open").await;
     bot.click("").await;
     bot.quiet("POST", "/callback").await;

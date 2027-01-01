@@ -351,7 +351,7 @@ async fn prefix_commands_use_the_same_struct() {
 async fn prefix_commands_check_permissions_and_place() {
     let mut denied = start_with(guild_with("2").await, bot().command::<Greet>().prefix("!")).await;
     denied.say("!greet <@9>").await;
-    assert_eq!(denied.sent_message().await["content"], "You do not have the permissions for this command.");
+    assert_eq!(denied.sent_message().await["content"], "You need these permissions: ban members.");
     // The command is limited to guilds.
     denied.gateway.dispatch("MESSAGE_CREATE", message("5", MIA, "!greet <@9>")).await;
     assert_eq!(denied.sent_message().await["content"], "This command cannot be used here.");

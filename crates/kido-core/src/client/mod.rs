@@ -21,7 +21,7 @@ use tokio::time::timeout;
 pub use builder::ClientBuilder;
 pub use routes::RouteInfo;
 #[doc(hidden)]
-pub use routes::run_subcommand;
+pub use routes::{guard, run_subcommand};
 pub(crate) use routes::{parse_component, parse_modal};
 
 use crate::access;
@@ -29,6 +29,7 @@ use crate::cache::Caches;
 use crate::cluster::{HubError, Peers};
 use crate::collector::Collectors;
 use crate::context::BaseContext;
+use crate::denied::Denied;
 use crate::endpoint::{Endpoint, PublicKey};
 use crate::gateway::{GatewayError, Shards};
 use crate::http::{Http, HttpError, Raw};
@@ -62,6 +63,7 @@ pub(crate) struct Shared<S> {
     dev_guild: Option<GuildId>,
     extensions: Extensions,
     cooldowns: Cooldowns,
+    on_denied: DeniedHook<S>,
     middleware_observers: Vec<MiddlewareObserver>,
     stop: watch::Sender<bool>,
 }
@@ -69,6 +71,7 @@ pub(crate) struct Shared<S> {
 /// What plugins share with their handlers, one value per type.
 type Extensions = HashMap<TypeId, Box<dyn Any + Send + Sync>>;
 type MiddlewareObserver = Box<dyn Fn(&MiddlewareInfo<'_>) + Send + Sync>;
+type DeniedHook<S> = Box<dyn Fn(BaseContext<S>, Denied) -> BoxFuture<'static, crate::Result> + Send + Sync>;
 type Hook<S> = Box<dyn FnOnce(Client<S>) -> BoxFuture<'static, crate::Result> + Send>;
 
 impl<S> Clone for Client<S> {
@@ -188,6 +191,11 @@ impl<S> Client<S> {
 
     pub(crate) fn cooldowns(&self) -> &Cooldowns {
         &self.0.cooldowns
+    }
+
+    /// Tells the user why something did not run.
+    pub(crate) async fn explain(&self, ctx: BaseContext<S>, denied: Denied) -> crate::Result {
+        (self.0.on_denied)(ctx, denied).await
     }
 
     pub(crate) fn observe_middleware(&self, info: &MiddlewareInfo<'_>) {

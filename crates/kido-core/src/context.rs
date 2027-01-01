@@ -1,18 +1,20 @@
 //! What handlers get besides their input.
 
+use std::any::{Any, TypeId};
 use std::fmt;
 use std::marker::PhantomData;
 use std::ops::Deref;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use crate::access;
 use crate::cache::Caches;
 use crate::client::Client;
 use crate::command::{Autocomplete, Options};
 use crate::component::SelectValue;
+use crate::denied::Denied;
 use crate::handler::{State, kind};
 use crate::http::Http;
-use crate::middleware::Middleware;
+use crate::middleware::{Flow, Middleware};
 use crate::model::event::{InteractionCreate, MessageCreate};
 use crate::model::*;
 use crate::reply::{Phase, Place, Reply, Responder};
@@ -82,20 +84,25 @@ pub(crate) struct Call<S> {
     pub origin: Origin,
     pub name: Box<str>,
     pub responder: Responder,
+    /// What middleware returned, by the handler it belongs to.
+    outputs: Mutex<Vec<(TypeId, Box<dyn Any + Send>)>>,
 }
 
 pub(crate) enum Origin {
     Interaction(Arc<InteractionCreate>),
-    /// A prefix command, with its arguments in the form of a slash command.
+    /// A prefix command, in the form of a slash command.
     Message {
         message: Arc<MessageCreate>,
-        data: Box<CommandData>,
+        /// The chosen subcommand, without options.
+        chosen: Box<CommandData>,
+        /// The same with the options, once they were looked up.
+        data: OnceLock<Box<CommandData>>,
     },
 }
 
 impl<S> BaseContext<S> {
     pub(crate) fn new(client: Client<S>, origin: Origin, name: Box<str>) -> Self {
-        Self(Arc::new(Call { client, origin, name, responder: Responder::default() }))
+        Self(Arc::new(Call { client, origin, name, responder: Responder::default(), outputs: Mutex::default() }))
     }
 
     /// The bot.
@@ -244,6 +251,35 @@ impl<S> BaseContext<S> {
         }
     }
 
+    /// Tells the user why this does not run, and stops. For middleware and [`Run::check`](crate::handler::Run::check).
+    ///
+    /// The reason can be a text of your own. What the user sees is up to
+    /// [`ClientBuilder::on_denied`](crate::client::ClientBuilder::on_denied).
+    pub async fn deny<T>(&self, reason: impl Into<Denied>) -> Result<Flow<T>> {
+        self.tell(reason.into()).await?;
+        Ok(Flow::Stop)
+    }
+
+    /// Like [`deny`](Self::deny), without an answer for a middleware. Not reaching the user is no error.
+    pub(crate) async fn tell(&self, denied: Denied) -> Result {
+        if let Err(error) = self.client().explain(self.clone(), denied).await {
+            tracing::warn!(handler = self.name(), %error, "could not tell the user why this did not run");
+        }
+        Ok(())
+    }
+
+    pub(crate) fn keep_output<H: 'static>(&self, output: Box<dyn Any + Send>) {
+        let mut outputs = self.0.outputs.lock().unwrap_or_else(PoisonError::into_inner);
+        outputs.push((TypeId::of::<H>(), output));
+    }
+
+    pub(crate) fn take_output<H: 'static, T: 'static>(&self) -> Option<T> {
+        let mut outputs = self.0.outputs.lock().unwrap_or_else(PoisonError::into_inner);
+        let index = outputs.iter().position(|(handler, _)| *handler == TypeId::of::<H>())?;
+        let (_, output) = outputs.swap_remove(index);
+        output.downcast().ok().map(|output| *output)
+    }
+
     /// Shows "thinking" until [`reply`](Self::reply) is called, which may then take up to 15 minutes.
     ///
     /// Does nothing if something was already answered. A prefix command shows "typing" instead.
@@ -316,7 +352,7 @@ impl<S> BaseContext<S> {
                 InteractionData::Command(data) | InteractionData::Autocomplete(data) => Ok(Options::new(data)),
                 _ => Err(ResponseError::NoCommand.into()),
             },
-            Origin::Message { data, .. } => Ok(Options::new(data)),
+            Origin::Message { chosen, data, .. } => Ok(Options::new(data.get().unwrap_or(chosen))),
         }
     }
 }

@@ -24,7 +24,7 @@ Several run in order, and the first one that stops the handler answers the user.
 
 `Output` is what the handler gets from `ctx.middleware()`. The name of the middleware is part of the context's type, so a handler cannot forget to declare the check it depends on.
 
-Whoever stops a handler should tell the user why. Otherwise Discord only says that the application did not respond.
+Whoever stops a handler should tell the user why, with `ctx.deny(..)`. Otherwise Discord only says that the application did not respond.
 
 With several middlewares, name the tuple: `Context<S, (GuildOnly, Booster)>`. The result is a tuple too.
 
@@ -33,3 +33,27 @@ With several middlewares, name the tuple: `Context<S, (GuildOnly, Booster)>`. Th
 <include cwd>samples/src/middleware.rs#global</include>
 
 What it returns with `Flow::Continue` is not kept here. Handlers that need the value declare the middleware themselves.
+
+## With the options
+
+Middleware runs before the options are read. A check that needs them goes into `check`, next to `run`:
+
+<include cwd>samples/src/middleware.rs#check</include>
+
+## In your words
+
+Kido explains a refusal in English. `on_denied` replaces that in one place, for other words, another language or an embed. It gets every refusal: missing permissions, cooldowns, wrong arguments of prefix commands, and your own.
+
+<include cwd>samples/src/middleware.rs#denied</include>
+
+The reasons are listed in [`Denied`](https://docs.rs/kido/latest/kido/denied/enum.Denied.html). When a handler fails, the reason is `Denied::Failed`, unless you replaced [`on_error`](/docs/guides/errors).
+
+## The order
+
+1. Middleware for everything
+2. For a prefix command: the place, and the permissions of the user. For slash commands, Discord has done that
+3. Middleware of the command, then of each subcommand
+4. The options are read. For a prefix command, this is when users, roles and channels are looked up
+5. `check`, then `run`
+
+So somebody who may not use a command costs no lookups.

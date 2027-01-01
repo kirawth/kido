@@ -4,7 +4,7 @@
 //! checks slash commands before sending them. Here those checks have to be made: permissions, the
 //! kind of channel, limits and choices.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use serde_json::Value;
 
@@ -13,9 +13,10 @@ use super::dispatch::{Dispatch, full_name};
 use super::routes::CommandRoute;
 use crate::access;
 use crate::context::{BaseContext, Origin};
+use crate::denied::{Denied, Problem};
 use crate::handler::State;
 use crate::http::HttpError;
-use crate::model::body::{AllowedMentions, CreateMessage};
+use crate::middleware::Flow;
 use crate::model::event::MessageCreate;
 use crate::model::*;
 use crate::{BoxFuture, Result};
@@ -36,107 +37,89 @@ pub(super) fn command<S: State>(
     if route.guild.is_some() && route.guild != message.guild_id {
         return None;
     }
-    let rest = words.0.to_owned();
-    let (client, dispatch, name) = (client.clone(), dispatch.clone(), *name);
-    Some(Box::pin(async move {
-        let Some(route) = client.shared().routes.commands.get(&(CommandType::Chat, name)) else { return };
-        let read = read(&client, route, &message, &rest).await;
-        let data = match read {
-            Ok(data) => data,
-            Err(Refusal::Tell(text)) => {
-                let answer =
-                    CreateMessage::new().content(text).allowed_mentions(AllowedMentions::none()).reply_to(message.id);
-                if let Err(error) = client.http().create_message(message.channel_id, answer).await {
-                    tracing::warn!(%error, "could not explain a mistake in a prefix command");
-                }
-                return;
-            }
-            Err(Refusal::Failed(error)) => {
-                tracing::warn!(command = name, %error, "could not look up the arguments of a prefix command");
-                return;
-            }
-        };
-        let name = full_name(&data).into();
-        let ctx = BaseContext::new(client.clone(), Origin::Message { message, data: Box::new(data) }, name);
-        dispatch.call(ctx, route.invoke).await;
-    }))
+    let chosen = walk(&route.definition, || words.next());
+    let data = Box::new(command_data(route, &message, &chosen, Vec::new(), ResolvedData::default()));
+    let (rest, name) = (words.0.to_owned(), full_name(&data).into());
+    let ctx = BaseContext::new(client.clone(), Origin::Message { message, chosen: data, data: OnceLock::new() }, name);
+    let command = route.name;
+    Some(dispatch.call(ctx, async move |ctx| run(ctx, command, &rest).await))
 }
 
-enum Refusal {
-    /// A mistake to tell the user about.
-    Tell(String),
-    Failed(HttpError),
-}
-
-impl From<HttpError> for Refusal {
-    fn from(error: HttpError) -> Self {
-        Self::Failed(error)
+/// Makes the checks first, so that nothing is looked up for somebody who may not use the command.
+async fn run<S: State>(ctx: BaseContext<S>, command: &'static str, rest: &str) -> Result {
+    let client = ctx.client().clone();
+    let Some(route) = client.shared().routes.commands.get(&(CommandType::Chat, command)) else { return Ok(()) };
+    let Origin::Message { message, data, .. } = &ctx.0.origin else { return Ok(()) };
+    if let Some(denied) = refuse(&client, &route.definition, message).await? {
+        return ctx.tell(denied).await;
     }
+    let mut names = ctx.name().split(' ').skip(1);
+    let chosen = walk(&route.definition, || names.next().map(str::to_owned));
+    let options = chosen.last().map_or(&route.definition.options, |subcommand| &subcommand.options);
+    if options.first().is_some_and(is_subcommand) {
+        let names = options.iter().map(|option| format!("{} {}", ctx.name(), option.name)).collect();
+        return ctx.tell(Denied::UnknownSubcommand(names)).await;
+    }
+    if (route.guard)(&ctx).await? == Flow::Stop {
+        return Ok(());
+    }
+    let mut reader =
+        Reader { client: &client, message, resolved: ResolvedData::default(), attachments: message.attachments.iter() };
+    let values = match reader.values(options, rest).await? {
+        Ok(values) => values,
+        Err((option, problem)) => {
+            let (usage, option) = (usage(ctx.name(), options), option.name.clone());
+            return ctx.tell(Denied::BadOption { usage, option, problem }).await;
+        }
+    };
+    let filled = command_data(route, message, &chosen, values, reader.resolved);
+    data.get_or_init(|| Box::new(filled));
+    (route.invoke)(ctx).await
 }
 
-async fn read<S>(
-    client: &Client<S>,
-    route: &CommandRoute<S>,
-    message: &Message,
-    text: &str,
-) -> Result<CommandData, Refusal> {
-    allowed(client, &route.definition, message).await?;
-    let mut words = Words(text);
-    let mut path = route.definition.name.clone();
-    let mut chosen = Vec::new();
-    let mut options = &route.definition.options;
-    while options.first().is_some_and(is_subcommand) {
-        let word = words.next().unwrap_or_default().to_lowercase();
-        let Some(subcommand) = options.iter().find(|option| option.name == word) else {
-            let names: Vec<_> = options.iter().map(|option| format!("`{path} {}`", option.name)).collect();
-            return Err(Refusal::Tell(format!("Use one of these: {}.", names.join(", "))));
-        };
-        path = format!("{path} {word}");
+/// The subcommands that the names lead to.
+fn walk(definition: &ApplicationCommand, mut next: impl FnMut() -> Option<String>) -> Vec<&CommandOption> {
+    let (mut options, mut chosen) = (&definition.options, Vec::new());
+    while options.first().is_some_and(is_subcommand)
+        && let Some(name) = next().map(|name| name.to_lowercase())
+        && let Some(subcommand) = options.iter().find(|option| option.name == name)
+    {
         chosen.push(subcommand);
         options = &subcommand.options;
     }
+    chosen
+}
 
-    let mut reader =
-        Reader { client, message, resolved: ResolvedData::default(), attachments: message.attachments.iter() };
-    let mut values = Vec::new();
-    for (index, option) in options.iter().enumerate() {
-        let problem = |problem: &str| {
-            let list: Vec<_> = options
-                .iter()
-                .map(|option| if option.required { format!("<{}>", option.name) } else { format!("[{}]", option.name) })
-                .collect();
-            Refusal::Tell(format!("`{}` {problem}.\nUsage: `{path} {}`", option.name, list.join(" ")))
-        };
-        // The last text takes everything that is left, so it needs no quotes.
-        let word = match option.kind {
-            CommandOptionType::Attachment => None,
-            CommandOptionType::String if index + 1 == options.len() => words.rest(),
-            _ => words.next(),
-        };
-        match reader.value(option, word).await? {
-            Ok(Some(value)) => values.push(CommandDataOption {
-                name: option.name.clone(),
-                kind: option.kind,
-                value: Some(value),
-                ..Default::default()
-            }),
-            Ok(None) if option.required => return Err(problem("is missing")),
-            Ok(None) => {}
-            Err(text) => return Err(problem(&text)),
-        }
-    }
-    for subcommand in chosen.into_iter().rev() {
+/// What Discord would send for the slash command.
+fn command_data<S>(
+    route: &CommandRoute<S>,
+    message: &Message,
+    chosen: &[&CommandOption],
+    mut options: Vec<CommandDataOption>,
+    resolved: ResolvedData,
+) -> CommandData {
+    for subcommand in chosen.iter().rev() {
         let (name, kind) = (subcommand.name.clone(), subcommand.kind);
-        values = vec![CommandDataOption { name, kind, options: values, ..Default::default() }];
+        options = vec![CommandDataOption { name, kind, options, ..Default::default() }];
     }
-    Ok(CommandData {
-        name: route.definition.name.clone(),
+    CommandData {
+        name: route.name.to_owned(),
         kind: CommandType::Chat,
-        options: values,
-        resolved: reader.resolved,
+        options,
+        resolved,
         guild_id: message.guild_id,
         ..Default::default()
-    })
+    }
+}
+
+/// How to use a command, such as `ban <user> [reason]`.
+fn usage(name: &str, options: &[CommandOption]) -> String {
+    let mut usage = name.to_owned();
+    for option in options {
+        let (open, close) = if option.required { ('<', '>') } else { ('[', ']') };
+        usage.extend([" ", open.encode_utf8(&mut [0; 4]), &option.name, close.encode_utf8(&mut [0; 4])]);
+    }
+    usage
 }
 
 fn is_subcommand(option: &CommandOption) -> bool {
@@ -144,27 +127,27 @@ fn is_subcommand(option: &CommandOption) -> bool {
 }
 
 /// Makes the checks Discord makes before it offers a slash command.
-async fn allowed<S>(client: &Client<S>, command: &ApplicationCommand, message: &Message) -> Result<(), Refusal> {
-    let refuse = |text: &str| Err(Refusal::Tell(text.to_owned()));
+async fn refuse<S>(
+    client: &Client<S>,
+    command: &ApplicationCommand,
+    message: &Message,
+) -> Result<Option<Denied>, HttpError> {
     let place = if message.guild_id.is_some() { InteractionContext::Guild } else { InteractionContext::BotDm };
     if command.contexts.as_ref().is_some_and(|contexts| !contexts.contains(&place)) {
-        return refuse("This command cannot be used here.");
+        return Ok(Some(Denied::WrongPlace));
     }
-    if let (Some(needed), Some(guild)) = (command.default_member_permissions, message.guild_id) {
-        let (user, member) = (message.author.id, message.member.as_ref());
-        let has = access::permissions(client, guild, message.channel_id, user, member).await?;
+    let Some(guild) = message.guild_id else { return Ok(None) };
+    if let Some(needed) = command.default_member_permissions {
         // No permissions listed means only administrators, as with slash commands.
-        let enough = !needed.is_empty() && has.contains(needed);
-        if !enough && !has.contains(Permissions::ADMINISTRATOR) {
-            return refuse("You do not have the permissions for this command.");
+        let needed = if needed.is_empty() { Permissions::ADMINISTRATOR } else { needed };
+        let (user, member) = (message.author.id, message.member.as_ref());
+        let missing = access::permissions(client, guild, message.channel_id, user, member).await?.missing(needed);
+        if !missing.is_empty() {
+            return Ok(Some(Denied::UserPermissions(missing)));
         }
     }
-    if let Some(guild) = message.guild_id.filter(|_| command.nsfw)
-        && !access::nsfw(client, guild, message.channel_id).await?
-    {
-        return refuse("This command only works in age-restricted channels.");
-    }
-    Ok(())
+    let refused = command.nsfw && !access::nsfw(client, guild, message.channel_id).await?;
+    Ok(refused.then_some(Denied::AgeRestricted))
 }
 
 /// Looks up what the words mean: first in the message, then in the cache, then at Discord.
@@ -176,12 +159,37 @@ struct Reader<'a, S> {
 }
 
 impl<S> Reader<'_, S> {
+    /// Reads the options. The inner error says which one is wrong.
+    async fn values<'o>(
+        &mut self,
+        options: &'o [CommandOption],
+        text: &str,
+    ) -> Result<Result<Vec<CommandDataOption>, (&'o CommandOption, Problem)>, HttpError> {
+        let (mut words, mut values) = (Words(text), Vec::new());
+        for (index, option) in options.iter().enumerate() {
+            // The last text takes everything that is left, so it needs no quotes.
+            let word = match option.kind {
+                CommandOptionType::Attachment => None,
+                CommandOptionType::String if index + 1 == options.len() => words.rest(),
+                _ => words.next(),
+            };
+            let (name, kind) = (option.name.clone(), option.kind);
+            match self.value(option, word).await? {
+                Ok(None) if option.required => return Ok(Err((option, Problem::Missing))),
+                Ok(None) => {}
+                Ok(value) => values.push(CommandDataOption { name, kind, value, ..Default::default() }),
+                Err(problem) => return Ok(Err((option, problem))),
+            }
+        }
+        Ok(Ok(values))
+    }
+
     /// Reads one option. The inner error says what is wrong with it.
     async fn value(
         &mut self,
         option: &CommandOption,
         word: Option<String>,
-    ) -> Result<Result<Option<Value>, String>, HttpError> {
+    ) -> Result<Result<Option<Value>, Problem>, HttpError> {
         if option.kind == CommandOptionType::Attachment {
             return Ok(Ok(self.attachments.next().map(|attachment| {
                 self.resolved.attachments.insert(attachment.id, attachment.clone());
@@ -193,24 +201,24 @@ impl<S> Reader<'_, S> {
         let found = match option.kind {
             CommandOptionType::User => match id(&["@!", "@"]) {
                 Some(id) => self.user(id).await?,
-                None => return Ok(Err("has to be a user".into())),
+                None => return Ok(Err(Problem::NotAUser)),
             },
             CommandOptionType::Role => match id(&["@&"]) {
                 Some(id) => self.role(id).await?,
-                None => return Ok(Err("has to be a role".into())),
+                None => return Ok(Err(Problem::NotARole)),
             },
             CommandOptionType::Channel => match id(&["#"]) {
                 Some(id) => self.channel(id, &option.channel_types).await?,
-                None => return Ok(Err("has to be a channel".into())),
+                None => return Ok(Err(Problem::NotAChannel)),
             },
             CommandOptionType::Mentionable => match (id(&["@&"]), id(&["@!", "@"])) {
                 (Some(id), _) if self.role(id).await?.is_some() => Some(id.to_string()),
                 (_, Some(id)) => self.user(id).await?,
-                _ => return Ok(Err("has to be a user or role".into())),
+                _ => return Ok(Err(Problem::NotMentionable)),
             },
             _ => return Ok(plain(option, &word).map(Some)),
         };
-        Ok(found.map(|id| Some(Value::from(id))).ok_or_else(|| "was not found".to_owned()))
+        Ok(found.map(|id| Some(Value::from(id))).ok_or(Problem::NotFound))
     }
 
     async fn user(&mut self, id: u64) -> Result<Option<String>, HttpError> {
@@ -316,7 +324,7 @@ fn mentioned(word: &str, prefixes: &[&str]) -> Option<u64> {
 }
 
 /// Reads text, numbers and booleans, with their limits and choices.
-fn plain(option: &CommandOption, word: &str) -> Result<Value, String> {
+fn plain(option: &CommandOption, word: &str) -> Result<Value, Problem> {
     if !option.choices.is_empty() {
         let chosen = option.choices.iter().find(|choice| {
             let value = match &choice.value {
@@ -326,43 +334,45 @@ fn plain(option: &CommandOption, word: &str) -> Result<Value, String> {
             };
             choice.name.to_lowercase() == word.to_lowercase() || value == word
         });
-        let names = || option.choices.iter().map(|choice| choice.name.as_str()).collect::<Vec<_>>().join(", ");
+        let names = || option.choices.iter().map(|choice| choice.name.clone()).collect();
         return chosen
             .and_then(|choice| serde_json::to_value(&choice.value).ok())
-            .ok_or_else(|| format!("has to be one of: {}", names()));
+            .ok_or_else(|| Problem::NotAChoice(names()));
     }
     let limits = |value: f64| {
-        let limit = |number: Number| match number {
-            Number::Integer(number) => number as f64,
-            Number::Float(number) => number,
+        let beyond = |limit: Option<Number>, wrong: fn(&f64, &f64) -> bool| {
+            limit.filter(|limit| match *limit {
+                Number::Integer(limit) => wrong(&value, &(limit as f64)),
+                Number::Float(limit) => wrong(&value, &limit),
+            })
         };
-        match (option.min_value.map(limit), option.max_value.map(limit)) {
-            (Some(min), _) if value < min => Err(format!("has to be at least {min}")),
-            (_, Some(max)) if value > max => Err(format!("has to be at most {max}")),
+        match (beyond(option.min_value, f64::lt), beyond(option.max_value, f64::gt)) {
+            (Some(min), _) => Err(Problem::TooSmall(min)),
+            (_, Some(max)) => Err(Problem::TooLarge(max)),
             _ => Ok(()),
         }
     };
     match option.kind {
         CommandOptionType::Integer => {
-            let value: i64 = word.parse().map_err(|_| "has to be a whole number")?;
+            let value: i64 = word.parse().map_err(|_| Problem::NotAnInteger)?;
             limits(value as f64)?;
             Ok(value.into())
         }
         CommandOptionType::Number => {
-            let value: f64 = word.parse().ok().filter(|value: &f64| value.is_finite()).ok_or("has to be a number")?;
+            let value = word.parse().ok().filter(|value: &f64| value.is_finite()).ok_or(Problem::NotANumber)?;
             limits(value)?;
             Ok(value.into())
         }
         CommandOptionType::Boolean => match word.to_lowercase().as_str() {
             "true" | "yes" | "on" => Ok(true.into()),
             "false" | "no" | "off" => Ok(false.into()),
-            _ => Err("has to be yes or no".into()),
+            _ => Err(Problem::NotABool),
         },
         _ => {
             let length = word.chars().count() as u32;
             match (option.min_length, option.max_length) {
-                (Some(min), _) if length < min => Err(format!("needs at least {min} characters")),
-                (_, Some(max)) if length > max => Err(format!("can have at most {max} characters")),
+                (Some(min), _) if length < min => Err(Problem::TooShort(min)),
+                (_, Some(max)) if length > max => Err(Problem::TooLong(max)),
                 _ => Ok(word.into()),
             }
         }
@@ -430,8 +440,8 @@ mod tests {
             ..option(CommandOptionType::Integer)
         };
         assert_eq!(plain(&number, "3"), Ok(3.into()));
-        assert_eq!(plain(&number, "6").unwrap_err(), "has to be at most 5");
-        assert_eq!(plain(&number, "3.5").unwrap_err(), "has to be a whole number");
+        assert_eq!(plain(&number, "6").unwrap_err().to_string(), "has to be at most 5");
+        assert_eq!(plain(&number, "3.5"), Err(Problem::NotAnInteger));
         assert!(plain(&option(CommandOptionType::Number), "NaN").is_err());
         let text = CommandOption { max_length: Some(2), ..option(CommandOptionType::String) };
         assert!(plain(&text, "éé").is_ok());
@@ -439,7 +449,7 @@ mod tests {
         let choice =
             CommandOption { choices: vec![CommandChoice::new("Dark Red", 1)], ..option(CommandOptionType::Integer) };
         assert_eq!(plain(&choice, "dark red"), Ok(1.into()));
-        assert_eq!(plain(&choice, "blue").unwrap_err(), "has to be one of: Dark Red");
+        assert_eq!(plain(&choice, "blue").unwrap_err().to_string(), "has to be one of: Dark Red");
         assert_eq!(plain(&option(CommandOptionType::Boolean), "Yes"), Ok(true.into()));
     }
 }

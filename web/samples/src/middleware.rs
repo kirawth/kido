@@ -31,13 +31,7 @@ impl<S: State> Middleware<S> for Booster {
         {
             return Ok(Flow::Continue(since));
         }
-        ctx.reply(
-            CreateMessage::new()
-                .content("This is for server boosters.")
-                .ephemeral(),
-        )
-        .await?;
-        Ok(Flow::Stop)
+        ctx.deny("This is for server boosters.").await
     }
 }
 
@@ -62,5 +56,48 @@ fn bot(token: &str) -> ClientBuilder<()> {
     // #region global
     // Runs before every command, component and modal.
     Client::builder(token).middleware::<GuildOnly>().command::<Thanks>()
+    // #endregion
+}
+
+// #region check
+/// Warn a member
+#[derive(Command)]
+struct Warn {
+    /// Who to warn
+    user: User,
+}
+
+impl<S: State> Run<S> for Warn {
+    async fn check(&self, ctx: &Context<S>) -> kido::Result<Flow> {
+        if self.user.bot {
+            return ctx.deny("Bots do not read warnings.").await;
+        }
+        Ok(Flow::Continue(()))
+    }
+
+    async fn run(self, ctx: Context<S>) -> kido::Result {
+        ctx.reply(format!("{} was warned.", self.user.mention())).await?;
+        Ok(())
+    }
+}
+// #endregion
+
+fn words(token: &str) -> ClientBuilder<()> {
+    // #region denied
+    Client::builder(token).on_denied(async |ctx, denied| {
+        let german = ctx.locale() == Some(&Locale::from("de"));
+        let text = match &denied {
+            Denied::OwnerOnly if german => {
+                "Das darf nur der Besitzer.".into()
+            }
+            Denied::Cooldown(wait) if german => {
+                format!("Versuche es in {} Sekunden.", wait.as_secs() + 1)
+            }
+            // As text, a reason is what Kido says by default.
+            other => other.to_string(),
+        };
+        ctx.reply(CreateMessage::new().content(text).ephemeral()).await?;
+        Ok(())
+    })
     // #endregion
 }

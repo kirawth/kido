@@ -1,22 +1,27 @@
+use std::any::TypeId;
 use std::collections::HashMap;
 
 use crate::command::{Command, Complete, OptionError};
 use crate::component::Component;
 use crate::context::{AutocompleteContext, BaseContext, Context};
 use crate::custom_id::{self, Captures};
-use crate::handler::{Defer, Run, State};
+use crate::denied::Denied;
+use crate::handler::{Defer, Handler, Run, State, kind};
 use crate::middleware::{Flow, Middleware};
 use crate::modal::{Inputs, Modal};
 use crate::model::*;
 use crate::reply::Phase;
 use crate::{BoxFuture, Result};
 
+type Guard<S> = for<'a> fn(&'a BaseContext<S>) -> BoxFuture<'a, Result<Flow>>;
 /// Runs a handler for a context.
 pub(super) type Invoke<S> = fn(BaseContext<S>) -> BoxFuture<'static, Result>;
 type Suggest<S> = fn(BaseContext<S>) -> BoxFuture<'static, Result<Vec<CommandChoice>>>;
 
 pub(super) struct CommandRoute<S> {
     pub name: &'static str,
+    /// Makes the checks that do not need the options. Has to run before `invoke`.
+    pub guard: Guard<S>,
     pub invoke: Invoke<S>,
     pub suggest: Suggest<S>,
     pub definition: ApplicationCommand,
@@ -125,7 +130,13 @@ impl<S: State> Routes<S> {
         let kind = definition.kind;
         let route = CommandRoute {
             name: C::NAME,
-            invoke: invoke_command::<S, C>,
+            guard: |ctx| Box::pin(async { C::guard(ctx, ctx.options()?).await }),
+            invoke: |ctx| {
+                Box::pin(async {
+                    let input = C::parse(ctx.options()?)?;
+                    execute(input, ctx).await
+                })
+            },
             suggest: |ctx| Box::pin(C::complete(AutocompleteContext::new(ctx))),
             definition,
             guild,
@@ -163,35 +174,55 @@ impl<S: State> Routes<S> {
     }
 }
 
-/// Runs the middleware of a handler, then the handler with its input.
-async fn invoke<S, H>(ctx: BaseContext<S>, parse: impl FnOnce(&BaseContext<S>) -> Result<H> + Send) -> Result
+/// Makes the checks of one handler. What its middleware returns waits in the context.
+#[doc(hidden)]
+pub async fn guard<S, H>(ctx: &BaseContext<S>) -> Result<Flow>
 where
     S: State,
     H: Run<S>,
     H::Middleware: Middleware<S>,
 {
-    let updates = std::any::TypeId::of::<H::Kind>() != std::any::TypeId::of::<crate::handler::kind::Command>();
-    match H::DEFER {
-        Defer::No => {}
-        Defer::Yes if updates => ctx.defer_as(InteractionResponse::DeferUpdate, Phase::Updated).await?,
-        Defer::Yes => ctx.defer().await?,
-        Defer::Ephemeral => ctx.defer_ephemeral().await?,
+    if ctx.interaction().is_some() {
+        // Discord waits 3 seconds, and the checks may need some of them.
+        defer::<S, H>(ctx).await?;
     }
-    let Flow::Continue(output) = <H::Middleware as Middleware<S>>::observed(&ctx).await? else { return Ok(()) };
-    let input = parse(&ctx)?;
-    input.run(Context::new(ctx, output)).await
+    let Flow::Continue(output) = <H::Middleware as Middleware<S>>::observed(ctx).await? else {
+        return Ok(Flow::Stop);
+    };
+    ctx.keep_output::<H>(Box::new(output));
+    Ok(Flow::Continue(()))
 }
 
-fn invoke_command<S, C>(ctx: BaseContext<S>) -> BoxFuture<'static, Result>
+async fn defer<S: State, H: Handler>(ctx: &BaseContext<S>) -> Result {
+    let updates = TypeId::of::<H::Kind>() != TypeId::of::<kind::Command>();
+    match H::DEFER {
+        Defer::No => Ok(()),
+        Defer::Yes if updates => ctx.defer_as(InteractionResponse::DeferUpdate, Phase::Updated).await,
+        Defer::Yes => ctx.defer().await,
+        Defer::Ephemeral => ctx.defer_ephemeral().await,
+    }
+}
+
+/// Runs a handler whose [`guard`] let it through.
+async fn execute<S, H>(input: H, ctx: BaseContext<S>) -> Result
 where
     S: State,
-    C: Command + Run<S>,
-    C::Middleware: Middleware<S>,
+    H: Run<S>,
+    H::Middleware: Middleware<S>,
 {
-    Box::pin(invoke::<S, C>(ctx, |ctx| Ok(C::parse(ctx.options()?)?)))
+    let output = ctx.take_output::<H, <H::Middleware as Middleware<S>>::Output>();
+    let output = output.ok_or("the middleware did not run before the handler")?;
+    if ctx.command_message().is_some() {
+        defer::<S, H>(&ctx).await?;
+    }
+    let ctx = Context::new(ctx, output);
+    match input.check(&ctx).await? {
+        Flow::Continue(()) => input.run(ctx).await,
+        Flow::Stop => Ok(()),
+    }
 }
 
-/// Runs the chosen subcommand with its own middleware. Used by `#[derive(Command)]` on enums.
+/// Runs the chosen subcommand. Used by `#[derive(Command)]` on enums.
 #[doc(hidden)]
 pub async fn run_subcommand<S, C, M, K>(command: C, ctx: Context<S, M, K>) -> Result
 where
@@ -200,13 +231,8 @@ where
     C::Middleware: Middleware<S>,
     M: Middleware<S>,
 {
-    invoke::<S, C>(ctx.base().clone(), |_| Ok(command)).await
+    execute(command, ctx.base().clone()).await
 }
-
-/// The custom ID was made by hand or by an older version of the bot.
-#[derive(Debug, thiserror::Error)]
-#[error("a custom ID does not fit its pattern `{0}`")]
-struct CustomIdError(&'static str);
 
 fn invoke_component<S, C>(ctx: BaseContext<S>) -> BoxFuture<'static, Result>
 where
@@ -214,7 +240,15 @@ where
     C: Component + Run<S>,
     C::Middleware: Middleware<S>,
 {
-    Box::pin(invoke::<S, C>(ctx, |ctx| Ok(parse_component(ctx).ok_or(CustomIdError(C::PATTERN))?)))
+    Box::pin(async move {
+        if guard::<S, C>(&ctx).await? == Flow::Stop {
+            return Ok(());
+        }
+        match parse_component::<S, C>(&ctx) {
+            Some(input) => execute(input, ctx).await,
+            None => ctx.tell(Denied::Expired).await,
+        }
+    })
 }
 
 pub(crate) fn parse_component<S, C: Component>(ctx: &BaseContext<S>) -> Option<C> {
@@ -232,7 +266,15 @@ where
     M: Modal + Run<S>,
     M::Middleware: Middleware<S>,
 {
-    Box::pin(invoke::<S, M>(ctx, |ctx| Ok(parse_modal(ctx).ok_or(CustomIdError(M::PATTERN))??)))
+    Box::pin(async move {
+        if guard::<S, M>(&ctx).await? == Flow::Stop {
+            return Ok(());
+        }
+        match parse_modal::<S, M>(&ctx) {
+            Some(input) => execute(input?, ctx).await,
+            None => ctx.tell(Denied::Expired).await,
+        }
+    })
 }
 
 pub(crate) fn parse_modal<S, M: Modal>(ctx: &BaseContext<S>) -> Option<Result<M, OptionError>> {

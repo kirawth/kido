@@ -17,6 +17,8 @@ A command can now return `Err(Told("You have no tickets left.").into())`.
 
 The hook is also called for event handlers and autocomplete. Nobody is waiting for an answer there, and `context` is `None`.
 
+To change only the words "Something went wrong.", use [`on_denied`](/docs/guides/middleware#in-your-words).
+
 ## Errors from Discord
 
 `HttpError` says why a request failed. If Discord refused it, `error.discord()` has the code, the message and what was wrong with each field. The numbers are listed in [Discord's documentation](https://docs.discord.com/developers/topics/opcodes-and-status-codes#json).

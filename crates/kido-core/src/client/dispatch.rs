@@ -108,8 +108,12 @@ impl<S: State> Dispatch<S> {
         }
     }
 
-    /// Runs a command, component or modal with the global middleware.
-    pub fn call(self: &Arc<Self>, ctx: BaseContext<S>, invoke: super::routes::Invoke<S>) -> BoxFuture<'static, ()> {
+    /// Runs the global middleware, then a command, component or modal.
+    pub fn call<Fut: Future<Output = Result> + Send + 'static>(
+        self: &Arc<Self>,
+        ctx: BaseContext<S>,
+        invoke: impl FnOnce(BaseContext<S>) -> Fut + Send + 'static,
+    ) -> BoxFuture<'static, ()> {
         let dispatch = self.clone();
         Box::pin(async move {
             let run = async {
@@ -140,7 +144,10 @@ impl<S: State> Dispatch<S> {
                     tracing::warn!(command = data.name, "Discord knows a command that this bot does not have");
                     return None;
                 };
-                Some(self.call(context(&full_name(data)), route.invoke))
+                let (guard, invoke) = (route.guard, route.invoke);
+                Some(self.call(context(&full_name(data)), async move |ctx| {
+                    if guard(&ctx).await? == Flow::Stop { Ok(()) } else { invoke(ctx).await }
+                }))
             }
             InteractionData::Autocomplete(data) => {
                 let suggest = routes.commands.get(&(data.kind, data.name.as_str()))?.suggest;

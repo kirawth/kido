@@ -24,3 +24,28 @@ let first: Option<&User> = message.mentions.first().map(|mentioned| &mentioned.u
 ```
 
 `mentioned.member` has their nickname and roles.
+
+### Commands have to be `Sync`
+
+A command, component or modal with a `Cell` or `RefCell` inside no longer compiles. Options are never like that, so this is rare.
+
+## What works differently
+
+### The order of checks
+
+A prefix command now makes its checks first and looks up its arguments last. Middleware added with `ClientBuilder::middleware` runs before everything else, so it also sees commands that are refused afterwards because of a missing permission. [The whole order](/docs/guides/middleware#the-order)
+
+### Texts
+
+Some default texts are different. "You do not have the permissions for this command." now says which ones are missing. If you compare these texts in tests, or want your own, use [`on_denied`](/docs/guides/middleware#in-your-words):
+
+```rust
+// 3.0: each middleware answers on its own
+ctx.reply(CreateMessage::new().content("Not now.").ephemeral()).await?;
+Ok(Flow::Stop)
+
+// 4.0: `on_denied` decides what it looks like
+ctx.deny("Not now.").await
+```
+
+The old way still works.

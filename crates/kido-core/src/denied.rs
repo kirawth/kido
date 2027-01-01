@@ -1,0 +1,140 @@
+//! Why a command, component or modal did not run.
+//!
+//! The user is told in English. [`ClientBuilder::on_denied`](crate::client::ClientBuilder::on_denied) replaces
+//! that, for other words, another language or another look.
+
+use std::fmt;
+use std::time::Duration;
+
+use crate::model::{Number, Permissions};
+
+/// Why something did not run. As text, it is what users see by default.
+///
+/// Middleware gives a reason with [`BaseContext::deny`](crate::context::BaseContext::deny).
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum Denied {
+    /// It only works in servers.
+    GuildOnly,
+    /// It is for the owners of the bot.
+    OwnerOnly,
+    /// The command does not exist in this kind of place, such as direct messages.
+    WrongPlace,
+    /// The command needs an age-restricted channel.
+    AgeRestricted,
+    /// The user does not have these permissions.
+    UserPermissions(Permissions),
+    /// It was used too often. This is how long to wait.
+    Cooldown(Duration),
+    /// A prefix command was used without one of its subcommands. These are the full names.
+    UnknownSubcommand(Vec<String>),
+    /// An argument of a prefix command does not fit.
+    BadOption {
+        /// How to use the command, such as `ban <user> [reason]`.
+        usage: String,
+        /// The name of the option.
+        option: String,
+        /// What is wrong with it.
+        problem: Problem,
+    },
+    /// The button, menu or form is from an older version of the bot.
+    Expired,
+    /// The handler failed. [`ClientBuilder::on_error`](crate::client::ClientBuilder::on_error) has the error.
+    Failed,
+    /// A reason of your own.
+    Custom(String),
+}
+
+/// What is wrong with an argument of a prefix command.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum Problem {
+    /// It was left out.
+    Missing,
+    /// There is no such user, role or channel here, or the user cannot see it.
+    NotFound,
+    /// It is not a user.
+    NotAUser,
+    /// It is not a role.
+    NotARole,
+    /// It is not a channel.
+    NotAChannel,
+    /// It is neither a user nor a role.
+    NotMentionable,
+    /// It is not a whole number.
+    NotAnInteger,
+    /// It is not a number.
+    NotANumber,
+    /// It is not yes or no.
+    NotABool,
+    /// It is not one of these choices.
+    NotAChoice(Vec<String>),
+    /// The number is less than this.
+    TooSmall(Number),
+    /// The number is greater than this.
+    TooLarge(Number),
+    /// The text has fewer characters than this.
+    TooShort(u32),
+    /// The text has more characters than this.
+    TooLong(u32),
+}
+
+impl fmt::Display for Denied {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::GuildOnly => f.write_str("This only works in a server."),
+            Self::OwnerOnly => f.write_str("Only the owner of this bot can do that."),
+            Self::WrongPlace => f.write_str("This command cannot be used here."),
+            Self::AgeRestricted => f.write_str("This command only works in age-restricted channels."),
+            Self::UserPermissions(missing) => write!(f, "You need these permissions: {}.", names(*missing)),
+            Self::Cooldown(wait) => match wait.as_secs_f64().ceil() {
+                1.0 => f.write_str("Try again in 1 second."),
+                seconds => write!(f, "Try again in {seconds} seconds."),
+            },
+            Self::UnknownSubcommand(names) => write!(f, "Use one of these: `{}`.", names.join("`, `")),
+            Self::BadOption { usage, option, problem } => write!(f, "`{option}` {problem}.\nUsage: `{usage}`"),
+            Self::Expired => f.write_str("This is from an older version of the bot and no longer works."),
+            Self::Failed => f.write_str("Something went wrong."),
+            Self::Custom(reason) => f.write_str(reason),
+        }
+    }
+}
+
+impl fmt::Display for Problem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Missing => f.write_str("is missing"),
+            Self::NotFound => f.write_str("was not found"),
+            Self::NotAUser => f.write_str("has to be a user"),
+            Self::NotARole => f.write_str("has to be a role"),
+            Self::NotAChannel => f.write_str("has to be a channel"),
+            Self::NotMentionable => f.write_str("has to be a user or role"),
+            Self::NotAnInteger => f.write_str("has to be a whole number"),
+            Self::NotANumber => f.write_str("has to be a number"),
+            Self::NotABool => f.write_str("has to be yes or no"),
+            Self::NotAChoice(choices) => write!(f, "has to be one of: {}", choices.join(", ")),
+            Self::TooSmall(min) => write!(f, "has to be at least {min}"),
+            Self::TooLarge(max) => write!(f, "has to be at most {max}"),
+            Self::TooShort(min) => write!(f, "needs at least {min} characters"),
+            Self::TooLong(max) => write!(f, "can have at most {max} characters"),
+        }
+    }
+}
+
+impl From<String> for Denied {
+    fn from(reason: String) -> Self {
+        Self::Custom(reason)
+    }
+}
+
+impl From<&str> for Denied {
+    fn from(reason: &str) -> Self {
+        Self::Custom(reason.to_owned())
+    }
+}
+
+/// Names of permissions as users know them, such as `ban members, kick members`.
+fn names(permissions: Permissions) -> String {
+    let names: Vec<_> = permissions.iter_names().map(|(name, _)| name.replace('_', " ").to_lowercase()).collect();
+    names.join(", ")
+}

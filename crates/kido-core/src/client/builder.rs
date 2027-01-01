@@ -9,18 +9,22 @@ use super::dispatch::{self, Dispatch, ErrorHook, EventHandler, GlobalMiddleware}
 use super::peers::{Question, Questions};
 use super::routes::Routes;
 use super::webhook::Intake;
-use super::{Client, ClientError, ErrorContext, Extensions, Hook, MiddlewareObserver, Running, Shared, register};
+use super::{
+    Client, ClientError, DeniedHook, ErrorContext, Extensions, Hook, MiddlewareObserver, Running, Shared, register,
+};
 use crate::cache::{Caches, Caching};
 use crate::cluster::{Cluster, Peers, Seal};
 use crate::collector::Collectors;
 use crate::command::Complete;
 use crate::component::Component;
 use crate::context::BaseContext;
+use crate::denied::Denied;
 use crate::gateway::{self, EVENT_QUEUE, RawEvent, Settings, Shards, Started, Wanted};
 use crate::handler::{Run, State};
 use crate::http::{Http, RequestInfo};
 use crate::middleware::{Cooldowns, Flow, Middleware, MiddlewareInfo};
 use crate::modal::Modal;
+use crate::model::body::AllowedMentions;
 use crate::model::event::{Event, EventKind, InteractionCreate, MessageCreate};
 use crate::model::presence::UpdatePresence;
 use crate::model::*;
@@ -42,6 +46,7 @@ pub struct ClientBuilder<S> {
     events: Vec<Vec<EventHandler<S>>>,
     middleware: Vec<GlobalMiddleware<S>>,
     on_error: ErrorHook<S>,
+    on_denied: DeniedHook<S>,
     prefixes: Vec<String>,
     wanted: Wanted,
     caches: Caches,
@@ -114,6 +119,7 @@ impl<S: State> ClientBuilder<S> {
             events: Vec::new(),
             middleware: Vec::new(),
             on_error: Box::new(|ctx, error| Box::pin(default_error_hook(ctx, error))),
+            on_denied: Box::new(|ctx, denied| Box::pin(default_denied_hook(ctx, denied))),
             prefixes: Vec::new(),
             wanted: Wanted::default(),
             caches: Caches::default(),
@@ -227,6 +233,19 @@ impl<S: State> ClientBuilder<S> {
         Fut: Future<Output = ()> + Send + 'static,
     {
         self.on_error = Box::new(move |ctx, error| Box::pin(hook(ctx, error)));
+        self
+    }
+
+    /// Replaces how users are told that something did not run: a missing permission, a cooldown, a wrong
+    /// argument and the others in [`Denied`].
+    ///
+    /// Without it, they get a short English text that only they can see.
+    pub fn on_denied<F, Fut>(mut self, hook: F) -> Self
+    where
+        F: Fn(BaseContext<S>, Denied) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result> + Send + 'static,
+    {
+        self.on_denied = Box::new(move |ctx, denied| Box::pin(hook(ctx, denied)));
         self
     }
 
@@ -520,6 +539,7 @@ impl<S: State> ClientBuilder<S> {
             dev_guild: self.dev_guild,
             extensions: self.extensions,
             cooldowns: Cooldowns::default(),
+            on_denied: self.on_denied,
             middleware_observers: self.middleware_observers,
             stop,
         }));
@@ -560,9 +580,13 @@ async fn default_error_hook<S: State>(ctx: ErrorContext<S>, error: Error) {
     }
     tracing::error!(handler = ctx.name, "{error}{causes}");
     if let Some(ctx) = ctx.context {
-        let message = CreateMessage::new().content("Something went wrong.").ephemeral();
-        if let Err(error) = ctx.reply(message).await {
-            tracing::debug!(%error, "could not tell the user about an error");
-        }
+        // Problems with the answer itself are logged there.
+        let _ = ctx.tell(Denied::Failed).await;
     }
+}
+
+async fn default_denied_hook<S: State>(ctx: BaseContext<S>, denied: Denied) -> Result {
+    let message = CreateMessage::new().content(denied.to_string()).ephemeral();
+    ctx.reply(message.allowed_mentions(AllowedMentions::none())).await?;
+    Ok(())
 }

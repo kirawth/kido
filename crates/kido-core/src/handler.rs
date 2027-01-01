@@ -1,8 +1,9 @@
 //! What commands, components and modals have in common.
 
 use crate::Result;
-use crate::context::Context;
-use crate::middleware::Middleware;
+use crate::command::Options;
+use crate::context::{BaseContext, Context};
+use crate::middleware::{Flow, Middleware};
 
 /// What every bot state can do. Implemented for every type that fits.
 pub trait State: Send + Sync + 'static {}
@@ -23,7 +24,7 @@ pub mod kind {
 }
 
 /// What commands, components and modals have in common. Written by their derives.
-pub trait Handler: Sized + Send + 'static {
+pub trait Handler: Sized + Send + Sync + 'static {
     /// Middleware that runs first. `()` for none, a tuple for several.
     type Middleware;
     /// What triggers it, from [`kind`].
@@ -56,6 +57,26 @@ pub trait Run<S>: Handler
 where
     Self::Middleware: Middleware<S>,
 {
+    /// Decides with the parsed input whether [`run`](Self::run) is called. This is for checks that need
+    /// the options, such as whether the user may moderate the one they picked. Middleware runs before the
+    /// options are read.
+    ///
+    /// Whoever stops should tell the user why, with [`BaseContext::deny`].
+    fn check(&self, ctx: &Context<S, Self::Middleware, Self::Kind>) -> impl Future<Output = Result<Flow>> + Send {
+        let _ = ctx;
+        async { Ok(Flow::Continue(())) }
+    }
+
+    /// Makes the checks that do not need the options. Commands with subcommands go on with the chosen one.
+    #[doc(hidden)]
+    fn guard(ctx: &BaseContext<S>, options: Options<'_>) -> impl Future<Output = Result<Flow>> + Send
+    where
+        S: State,
+    {
+        let _ = options;
+        crate::client::guard::<S, Self>(ctx)
+    }
+
     /// Runs with the parsed input.
     fn run(self, ctx: Context<S, Self::Middleware, Self::Kind>) -> impl Future<Output = Result> + Send;
 }

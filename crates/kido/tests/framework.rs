@@ -136,7 +136,8 @@ async fn built_in_middleware_refuses_and_explains() {
     let mut by = member(MIA);
     let id = bot.interaction(2, data.clone(), by.clone()).await;
     let refusal = bot.response(&id).await;
-    assert_eq!(refusal["data"], json!({ "content": "You need these permissions: ban members.", "flags": 64 }));
+    assert_eq!(refusal["data"]["content"], "You need these permissions: ban members.");
+    assert_eq!(refusal["data"]["flags"], 64);
 
     by["permissions"] = "4".into();
     let id = bot.interaction(2, data.clone(), by).await;
