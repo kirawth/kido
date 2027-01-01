@@ -263,7 +263,7 @@ pub enum Mentionable {
 impl Mentionable {
     pub(crate) fn find(id: AnyId, resolved: &ResolvedData) -> Option<Self> {
         let user = resolved.users.get(&UserId::new(id.get())).map(|user| {
-            let member = resolved.members.get(&user.id).cloned().map(Box::new);
+            let member = resolved.member(user.id).map(Box::new);
             Self::User(Box::new(user.clone()), member)
         });
         let role = || resolved.roles.get(&RoleId::new(id.get())).cloned().map(Box::new).map(Self::Role);

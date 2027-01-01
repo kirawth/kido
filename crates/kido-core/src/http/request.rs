@@ -59,6 +59,11 @@ pub(super) struct Content {
 }
 
 impl<T, Q> Request<T, Q> {
+    /// Fails without being sent.
+    pub(super) fn failed(self, reason: &str) -> Self {
+        Self { parts: Err(HttpError::InvalidRoute(reason.to_owned())), ..self }
+    }
+
     /// Shown in the guild's audit log, up to 512 characters.
     pub fn reason(mut self, reason: &str) -> Self {
         if let Ok(parts) = &mut self.parts {

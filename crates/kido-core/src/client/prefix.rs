@@ -298,7 +298,8 @@ impl<S> Reader<'_, S> {
                 None => return Ok(None),
             },
         };
-        self.resolved.members.extend(member.map(|member| (id, member)));
+        let guild_id = self.message.guild_id;
+        self.resolved.members.extend(member.map(|member| (id, Member { guild_id, ..member })));
         self.resolved.users.insert(id, user);
         Ok(Some(id.to_string()))
     }

@@ -69,6 +69,12 @@ pub trait Projection: Clone + Serialize + DeserializeOwned + Send + Sync + 'stat
 
     /// Takes the fields to keep.
     fn project(resource: &Self::Of) -> Self;
+
+    /// Adds what only the key says.
+    #[doc(hidden)]
+    fn at(self, _: Key) -> Self {
+        self
+    }
 }
 
 /// How much to keep and for how long. Without limits, things stay until Discord says they are gone.
@@ -408,7 +414,8 @@ impl Caches {
     /// Writes an entry, for example after asking Discord for something that was not in the cache.
     pub async fn insert<P: Projection>(&self, key: impl Into<KeyOf<P>>, resource: &P::Of) {
         if let Some(store) = self.store::<P>() {
-            store.set(vec![(key.into().into(), P::project(resource))]).await;
+            let key = key.into().into();
+            store.set(vec![(key, P::project(resource).at(key))]).await;
         }
     }
 
@@ -585,7 +592,7 @@ struct Keeper<P> {
 impl<P: Projection> Update for Keeper<P> {
     fn update(&self, incoming: &Incoming) -> Option<BoxFuture<'_, ()>> {
         fn project<P: Projection>(entries: Vec<(Key, &P::Of)>) -> Vec<(Key, P)> {
-            entries.into_iter().map(|(key, resource)| (key, P::project(resource))).collect()
+            entries.into_iter().map(|(key, resource)| (key, P::project(resource).at(key))).collect()
         }
 
         let mut change = P::Of::change(incoming.kind, &*incoming.event)?;

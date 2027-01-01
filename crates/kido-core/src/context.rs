@@ -74,6 +74,18 @@ impl<S> Clone for BaseContext<S> {
     }
 }
 
+impl<S> AsRef<Http> for BaseContext<S> {
+    fn as_ref(&self) -> &Http {
+        self.http()
+    }
+}
+
+impl<S, M: Middleware<S>, K> AsRef<Http> for Context<S, M, K> {
+    fn as_ref(&self) -> &Http {
+        self.http()
+    }
+}
+
 impl<S> fmt::Debug for BaseContext<S> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("BaseContext").field("name", &self.0.name).finish_non_exhaustive()

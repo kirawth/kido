@@ -8,6 +8,7 @@
 
 mod api;
 mod error;
+mod objects;
 mod ratelimit;
 mod raw;
 mod request;

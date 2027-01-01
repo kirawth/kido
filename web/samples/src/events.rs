@@ -14,13 +14,8 @@ async fn welcome<S: State>(
     };
     let guild = client.http().get_guild(guild).await?;
     if let Some(channel) = guild.system_channel_id {
-        client
-            .http()
-            .create_message(
-                channel,
-                format!("Welcome, {}!", user.mention()),
-            )
-            .await?;
+        let text = format!("Welcome, {}!", user.mention());
+        channel.send(&client, text).await?;
     }
     Ok(())
 }
@@ -61,7 +56,7 @@ mod old {
         if old.content != new.content {
             let text =
                 format!("Before: {}\nAfter: {}", old.content, new.content);
-            client.http().create_message(LOG, text).await?;
+            LOG.send(&client, text).await?;
         }
         Ok(())
     }

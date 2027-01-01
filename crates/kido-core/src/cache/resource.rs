@@ -312,6 +312,19 @@ impl Projection for Guild {
     }
 }
 
+impl Projection for Member {
+    type Of = Self;
+
+    fn project(member: &Self) -> Self {
+        member.clone()
+    }
+
+    /// Discord leaves out the guild when it sends many members at once.
+    fn at(self, key: Key) -> Self {
+        Self { guild_id: Some(GuildId::new(key.scope)), ..self }
+    }
+}
+
 macro_rules! whole_projections {
     ($($resource:ident)*) => {$(
         /// Keeps every field.
@@ -326,5 +339,5 @@ macro_rules! whole_projections {
 }
 
 whole_projections! {
-    Channel Role Emoji Sticker SoundboardSound Member User Presence VoiceState StageInstance ScheduledEvent Message
+    Channel Role Emoji Sticker SoundboardSound User Presence VoiceState StageInstance ScheduledEvent Message
 }

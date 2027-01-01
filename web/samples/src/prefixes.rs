@@ -118,11 +118,7 @@ async fn on_unknown<S: State>(
 ) -> kido::Result {
     if let Some(name) = unknown.suggestions.first() {
         let text = format!("Did you mean `{}{name}`?", unknown.prefix);
-        let answer = CreateMessage::from(text).reply_to(unknown.message.id);
-        client
-            .http()
-            .create_message(unknown.message.channel_id, answer)
-            .await?;
+        unknown.message.reply(&client, text).await?;
     }
     Ok(())
 }

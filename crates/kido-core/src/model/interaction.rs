@@ -249,7 +249,7 @@ impl<'de> Deserialize<'de> for Interaction {
 
         let raw = Raw::deserialize(deserializer)?;
         let data = raw.data.as_deref();
-        Ok(Self {
+        let mut interaction = Self {
             data: match raw.kind {
                 InteractionType::Ping => InteractionData::Ping,
                 InteractionType::ApplicationCommand => InteractionData::Command(read(data)?),
@@ -276,7 +276,18 @@ impl<'de> Deserialize<'de> for Interaction {
             authorizing_integration_owners: raw.authorizing_integration_owners,
             context: raw.context,
             attachment_size_limit: raw.attachment_size_limit,
-        })
+        };
+        // Discord only says once which guild all of this is from.
+        let members = match &mut interaction.data {
+            InteractionData::Command(data) | InteractionData::Autocomplete(data) => Some(&mut data.resolved.members),
+            InteractionData::Component(data) => Some(&mut data.resolved.members),
+            InteractionData::Modal(data) => Some(&mut data.resolved.members),
+            _ => None,
+        };
+        for member in members.into_iter().flat_map(HashMap::values_mut).chain(&mut interaction.member) {
+            member.guild_id = interaction.guild_id;
+        }
+        Ok(interaction)
     }
 }
 

@@ -10,6 +10,8 @@ New:
 
 - `Caching::keep_permissions` keeps the few fields that permissions depend on. `ctx.permissions()` and the checks of prefix commands then need no requests
 - `#[command(data = …)]` puts values of your own on a command. `ctx.command()` and `client.commands()` read them, together with the new `category`, `examples`, `long_description` and `hidden`
+- Short ways such as `member.ban(&ctx)`, `member.timeout(..)`, `message.reply(..)`, `message.react(..)`, `channel.send(..)` and `user.dm(..)`. They take the context, the client or an `Http`
+- `message.author_member()` and `message.link()`
 - `kido::text` writes bold text, code, quotes, lists, headings, links and so on. `text::escape` shows what a user typed without its markup
 - The plugin `Switches` switches commands off everywhere, in a server or in a channel, and remembers it in memory or Redis. `ClientBuilder::command_switch` is the hook behind it
 - `ctx.can_moderate(user)`, `ctx.bot_can_moderate(user)` and `client.can_moderate(..)` compare the roles of two members, as Discord does
@@ -37,6 +39,8 @@ Changed:
 - `RouteInfo::Command` has the field `slash` and is `#[non_exhaustive]`
 - `Handler` requires `Sync`
 - `Cooldown` moved to the module `cooldown`. `middleware::Cooldown` still works
+
+- Members from options, menus, forms and the cache have `guild_id`. The member in `Mentionable::User` has its `user`
 
 Faster:
 

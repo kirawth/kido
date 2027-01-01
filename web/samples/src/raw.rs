@@ -3,6 +3,24 @@
 use kido::http::Http;
 use kido::prelude::*;
 
+async fn short<S: State>(
+    ctx: Context<S>,
+    member: Member,
+    message: Message,
+    log: ChannelId,
+) -> kido::Result {
+    // #region short
+    use std::time::Duration;
+
+    message.react(&ctx, "👀").await?;
+    message.delete(&ctx).await?;
+    member.timeout(&ctx, Duration::from_secs(600)).reason("Spam").await?;
+    member.dm(&ctx, "Please stop that.").await?;
+    log.send(&ctx, format!("{} was warned", member.display_name())).await?;
+    // #endregion
+    Ok(())
+}
+
 async fn typed(http: &Http, guild: GuildId, user: UserId) -> kido::Result {
     // #region typed
     use kido::model::body::CreateGuildBan;

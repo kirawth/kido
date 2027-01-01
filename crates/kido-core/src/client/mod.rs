@@ -85,6 +85,12 @@ impl<S> Clone for Client<S> {
     }
 }
 
+impl<S> AsRef<Http> for Client<S> {
+    fn as_ref(&self) -> &Http {
+        self.http()
+    }
+}
+
 impl<S> fmt::Debug for Client<S> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Client").field("application_id", &self.0.application_id).finish_non_exhaustive()
