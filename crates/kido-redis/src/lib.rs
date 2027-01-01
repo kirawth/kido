@@ -29,9 +29,12 @@
 //! # }
 //! ```
 //!
+//! It can also count [cooldowns](kido_core::cooldown), with
+//! [`ClientBuilder::cooldowns`](kido_core::client::ClientBuilder::cooldowns).
+//!
 //! # When Redis is gone
 //!
-//! The bot goes on. Nothing is found in the cache until Redis is back, and a warning says so in the
+//! The bot goes on, without cooldowns. Nothing is found in the cache until Redis is back, and a warning says so in the
 //! log. Changes that could not be written would leave old entries behind, so the guilds and channels
 //! they belong to are cleared once Redis answers again.
 //!
@@ -45,6 +48,7 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+mod cooldown;
 mod hub;
 mod link;
 mod store;

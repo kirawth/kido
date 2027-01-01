@@ -8,7 +8,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use kido_core::cache::conformance::{self, Note};
 use kido_core::cache::{Cache, Key, Policy, Projection, Store};
-use kido_core::cluster;
+use kido_core::{cluster, cooldown};
 use kido_redis::{Redis, RedisStore};
 use redis::AsyncCommands;
 use tokio::net::{TcpListener, TcpStream};
@@ -49,6 +49,16 @@ impl Cache for Fresh {
 async fn passes_the_shared_tests() {
     let Some(address) = address() else { return };
     conformance::check(&Fresh(Redis::connect(&address).await.unwrap())).await;
+}
+
+#[tokio::test]
+async fn counts_cooldowns() {
+    let Some(address) = address() else { return };
+    let prefix = prefix();
+    let redis = Redis::connect(&address).await.unwrap().prefix(prefix.as_str());
+    cooldown::conformance::check(&redis).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(keys(&address, &prefix).await, [""; 0], "everything runs out");
 }
 
 #[tokio::test]

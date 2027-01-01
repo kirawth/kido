@@ -69,8 +69,8 @@ pub use kido_core::config;
 pub use kido_core::voice;
 #[doc(inline)]
 pub use kido_core::{
-    Error, Reply, Result, cache, client, cluster, collector, command, component, context, denied, endpoint, gateway,
-    handler, http, middleware, modal, model, oauth2, plugin,
+    Error, Reply, Result, cache, client, cluster, collector, command, component, context, cooldown, denied, endpoint,
+    gateway, handler, http, middleware, modal, model, oauth2, plugin,
 };
 pub use kido_core::{client::Client, context::Context};
 pub use kido_macros::{Choice, Command, Component, Modal};
@@ -84,9 +84,10 @@ pub mod prelude {
     pub use kido_core::command::{Autocomplete, Choice, Command, Mentionable};
     pub use kido_core::component::Component;
     pub use kido_core::context::{AutocompleteContext, BaseContext, ComponentContext, Context, ModalContext};
+    pub use kido_core::cooldown::{Cooldown, CooldownBy, CooldownRule};
     pub use kido_core::denied::Denied;
     pub use kido_core::handler::{Run, State};
-    pub use kido_core::middleware::{Cooldown, Flow, GuildOnly, Middleware, OwnerOnly, RequirePermissions};
+    pub use kido_core::middleware::{Flow, GuildOnly, Middleware, OwnerOnly, RequirePermissions};
     pub use kido_core::modal::Modal;
     pub use kido_core::model::component::*;
     pub use kido_core::model::event::*;

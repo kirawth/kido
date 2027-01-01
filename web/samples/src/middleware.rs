@@ -35,6 +35,46 @@ mod needs {
     // #endregion
 }
 
+mod cooldowns {
+    use kido::prelude::*;
+
+    // #region cooldown
+    use std::time::Duration;
+
+    use kido::cooldown::{Limit, Scope};
+
+    /// Three songs in ten minutes, or ten for server boosters.
+    struct Songs;
+
+    impl<S: State> CooldownRule<S> for Songs {
+        async fn limit(
+            ctx: &BaseContext<S>,
+        ) -> kido::Result<Option<Limit>> {
+            if ctx.client().owners().contains(&ctx.user().id) {
+                return Ok(None);
+            }
+            let booster = ctx
+                .member()
+                .is_some_and(|member| member.premium_since.is_some());
+            let uses = if booster { 10 } else { 3 };
+            let limit = Limit::new(uses, Duration::from_secs(600))
+                .scope(Scope::Member)
+                .refill()
+                .unless_failed();
+            Ok(Some(limit))
+        }
+    }
+
+    /// Play a song
+    #[derive(Command)]
+    #[command(middleware = CooldownBy<Songs>)]
+    struct Play {
+        /// What to play
+        song: String,
+    }
+    // #endregion
+}
+
 // #region middleware
 /// Lets only server boosters through, and passes on since when.
 struct Booster;

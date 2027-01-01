@@ -78,3 +78,13 @@ async fn redis(token: &str) -> kido::Result<ClientBuilder<()>> {
     // #endregion
     Ok(bot)
 }
+
+async fn cooldowns(token: &str) -> kido::Result<ClientBuilder<()>> {
+    // #region redis-cooldowns
+    let redis = kido::redis::Redis::connect("redis://127.0.0.1")
+        .await?
+        .prefix("my-bot");
+    let bot = Client::builder(token).cooldowns(redis);
+    // #endregion
+    Ok(bot)
+}

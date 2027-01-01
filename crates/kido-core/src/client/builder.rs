@@ -18,11 +18,12 @@ use crate::collector::Collectors;
 use crate::command::Complete;
 use crate::component::Component;
 use crate::context::BaseContext;
+use crate::cooldown::{AnyCooldowns, CooldownStore, InMemoryCooldowns};
 use crate::denied::Denied;
 use crate::gateway::{self, EVENT_QUEUE, RawEvent, Settings, Shards, Started, Wanted};
 use crate::handler::{Run, State};
 use crate::http::{Http, RequestInfo};
-use crate::middleware::{Cooldowns, Flow, Middleware, MiddlewareInfo};
+use crate::middleware::{Flow, Middleware, MiddlewareInfo};
 use crate::modal::Modal;
 use crate::model::body::AllowedMentions;
 use crate::model::event::{Event, EventKind, InteractionCreate, MessageCreate};
@@ -51,6 +52,7 @@ pub struct ClientBuilder<S> {
     prefixes: Vec<String>,
     wanted: Wanted,
     caches: Caches,
+    cooldowns: Box<dyn AnyCooldowns>,
     extensions: Extensions,
     intents: Intents,
     presence: Option<UpdatePresence>,
@@ -97,6 +99,7 @@ impl ClientBuilder<()> {
         builder.api_url = self.api_url;
         builder.mentions = self.mentions;
         builder.caches = self.caches;
+        builder.cooldowns = self.cooldowns;
         builder.extensions = self.extensions;
         builder.prefixes = self.prefixes;
         builder.intents = self.intents;
@@ -126,6 +129,7 @@ impl<S: State> ClientBuilder<S> {
             prefixes: Vec::new(),
             wanted: Wanted::default(),
             caches: Caches::default(),
+            cooldowns: Box::new(InMemoryCooldowns::default()),
             extensions: Extensions::new(),
             intents: Intents::empty(),
             presence: None,
@@ -267,6 +271,14 @@ impl<S: State> ClientBuilder<S> {
     pub fn cache<C>(mut self, caching: Caching<C>) -> Self {
         let result = self.caches.add(caching);
         self.check(result);
+        self
+    }
+
+    /// Counts [`cooldowns`](crate::cooldown) somewhere else than in memory, such as in Redis.
+    ///
+    /// If the place does not answer, commands run without a cooldown.
+    pub fn cooldowns(mut self, store: impl CooldownStore) -> Self {
+        self.cooldowns = Box::new(store);
         self
     }
 
@@ -549,7 +561,7 @@ impl<S: State> ClientBuilder<S> {
             peers,
             dev_guild: self.dev_guild,
             extensions: self.extensions,
-            cooldowns: Cooldowns::default(),
+            cooldowns: self.cooldowns,
             on_denied: self.on_denied,
             middleware_observers: self.middleware_observers,
             stop,

@@ -11,6 +11,7 @@ use crate::cache::Caches;
 use crate::client::Client;
 use crate::command::{Autocomplete, Options};
 use crate::component::SelectValue;
+use crate::cooldown::{self, Taken};
 use crate::denied::Denied;
 use crate::handler::{State, kind};
 use crate::http::Http;
@@ -86,6 +87,8 @@ pub(crate) struct Call<S> {
     pub responder: Responder,
     /// What middleware returned, by the handler it belongs to.
     outputs: Mutex<Vec<(TypeId, Box<dyn Any + Send>)>>,
+    /// Uses of cooldowns that are given back unless the handler runs.
+    uses: Mutex<Vec<Taken>>,
 }
 
 pub(crate) enum Origin {
@@ -102,7 +105,14 @@ pub(crate) enum Origin {
 
 impl<S> BaseContext<S> {
     pub(crate) fn new(client: Client<S>, origin: Origin, name: Box<str>) -> Self {
-        Self(Arc::new(Call { client, origin, name, responder: Responder::default(), outputs: Mutex::default() }))
+        Self(Arc::new(Call {
+            client,
+            origin,
+            name,
+            responder: Responder::default(),
+            outputs: Mutex::default(),
+            uses: Mutex::default(),
+        }))
     }
 
     /// The bot.
@@ -262,6 +272,8 @@ impl<S> BaseContext<S> {
 
     /// Like [`deny`](Self::deny), without an answer for a middleware. Not reaching the user is no error.
     pub(crate) async fn tell(&self, denied: Denied) -> Result {
+        // Before the answer, because the user may try again at once.
+        cooldown::settle(self).await;
         if let Err(error) = self.client().explain(self.clone(), denied).await {
             tracing::warn!(handler = self.name(), %error, "could not tell the user why this did not run");
         }
@@ -278,6 +290,16 @@ impl<S> BaseContext<S> {
         let index = outputs.iter().position(|(handler, _)| *handler == TypeId::of::<H>())?;
         let (_, output) = outputs.swap_remove(index);
         output.downcast().ok().map(|output| *output)
+    }
+
+    pub(crate) fn keep_use(&self, taken: Taken) {
+        self.0.uses.lock().unwrap_or_else(PoisonError::into_inner).push(taken);
+    }
+
+    /// Takes out the uses that fit.
+    pub(crate) fn take_uses(&self, fits: impl Fn(&Taken) -> bool) -> Vec<Taken> {
+        let mut uses = self.0.uses.lock().unwrap_or_else(PoisonError::into_inner);
+        uses.extract_if(.., |taken| fits(taken)).collect()
     }
 
     /// Shows "thinking" until [`reply`](Self::reply) is called, which may then take up to 15 minutes.

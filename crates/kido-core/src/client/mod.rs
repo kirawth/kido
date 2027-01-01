@@ -29,11 +29,12 @@ use crate::cache::Caches;
 use crate::cluster::{HubError, Peers};
 use crate::collector::Collectors;
 use crate::context::BaseContext;
+use crate::cooldown::AnyCooldowns;
 use crate::denied::Denied;
 use crate::endpoint::{Endpoint, PublicKey};
 use crate::gateway::{GatewayError, Shards};
 use crate::http::{Http, HttpError, Raw};
-use crate::middleware::{Cooldowns, MiddlewareInfo};
+use crate::middleware::MiddlewareInfo;
 use crate::model::{ApplicationId, ChannelId, GuildId, Intents, Permissions, UserId};
 use crate::{BoxFuture, Error};
 use routes::Routes;
@@ -62,7 +63,7 @@ pub(crate) struct Shared<S> {
     peers: Option<Peers>,
     dev_guild: Option<GuildId>,
     extensions: Extensions,
-    cooldowns: Cooldowns,
+    cooldowns: Box<dyn AnyCooldowns>,
     on_denied: DeniedHook<S>,
     middleware_observers: Vec<MiddlewareObserver>,
     stop: watch::Sender<bool>,
@@ -189,8 +190,8 @@ impl<S> Client<S> {
         &self.0
     }
 
-    pub(crate) fn cooldowns(&self) -> &Cooldowns {
-        &self.0.cooldowns
+    pub(crate) fn cooldowns(&self) -> &dyn AnyCooldowns {
+        &*self.0.cooldowns
     }
 
     /// Tells the user why something did not run.

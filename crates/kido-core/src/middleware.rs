@@ -1,13 +1,13 @@
 //! Checks that run before a handler and can pass data to it.
 
 use std::any::type_name;
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::time::Duration;
 
 use tokio::time::Instant;
 
 use crate::Result;
 use crate::context::BaseContext;
+pub use crate::cooldown::Cooldown;
 use crate::denied::Denied;
 use crate::handler::State;
 use crate::model::Permissions;
@@ -191,78 +191,5 @@ impl<S: State, const BITS: u64> Middleware<S> for RequirePermissions<BITS> {
         let has = ctx.permissions().await?;
         let missing = has.missing(Permissions::from_bits_retain(BITS));
         if missing.is_empty() { Ok(Flow::Continue(has)) } else { ctx.deny(Denied::UserPermissions(missing)).await }
-    }
-}
-
-/// Lets each user run a handler `USES` times per `SECONDS`.
-///
-/// The count is kept in memory, so it starts over when the bot restarts.
-#[derive(Debug)]
-pub struct Cooldown<const SECONDS: u64, const USES: u32 = 1>;
-
-impl<S: State, const SECONDS: u64, const USES: u32> Middleware<S> for Cooldown<SECONDS, USES> {
-    type Output = ();
-
-    async fn call(ctx: &BaseContext<S>) -> Result<Flow> {
-        let mut key = DefaultHasher::new();
-        (ctx.name(), ctx.user().id, SECONDS, USES).hash(&mut key);
-        match ctx.client().cooldowns().take(key.finish(), USES, Duration::from_secs(SECONDS)) {
-            None => Ok(Flow::Continue(())),
-            Some(wait) => ctx.deny(Denied::Cooldown(wait)).await,
-        }
-    }
-}
-
-/// Uses of handlers with a cooldown.
-#[derive(Default)]
-pub(crate) struct Cooldowns(std::sync::Mutex<CooldownMap>);
-
-#[derive(Default)]
-struct CooldownMap {
-    entries: std::collections::HashMap<u64, (Instant, u32)>,
-    sweep_at: usize,
-}
-
-impl Cooldowns {
-    /// Counts one use. Returns how long to wait if there were too many.
-    fn take(&self, key: u64, uses: u32, window: Duration) -> Option<Duration> {
-        let now = Instant::now();
-        let mut map = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if map.entries.len() >= map.sweep_at {
-            map.entries.retain(|_, (ends, _)| *ends > now);
-            map.sweep_at = (map.entries.len() * 2).max(1024);
-        }
-        let (ends, used) = map.entries.entry(key).or_insert((now + window, 0));
-        if *ends <= now {
-            (*ends, *used) = (now + window, 0);
-        }
-        if *used >= uses {
-            return Some(*ends - now);
-        }
-        *used += 1;
-        None
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test(start_paused = true)]
-    async fn cooldowns_count_per_window_and_forget() {
-        let cooldowns = Cooldowns::default();
-        let window = Duration::from_secs(5);
-        assert_eq!(cooldowns.take(1, 2, window), None);
-        tokio::time::advance(Duration::from_secs(1)).await;
-        assert_eq!(cooldowns.take(1, 2, window), None);
-        assert_eq!(cooldowns.take(1, 2, window), Some(Duration::from_secs(4)));
-        assert_eq!(cooldowns.take(2, 2, window), None);
-        tokio::time::advance(window).await;
-        assert_eq!(cooldowns.take(1, 2, window), None);
-        for key in 10..50_000 {
-            cooldowns.take(key, 1, Duration::from_millis(1));
-            tokio::time::advance(Duration::from_micros(10)).await;
-        }
-        assert!(cooldowns.0.lock().unwrap().entries.len() < 3_000);
     }
 }

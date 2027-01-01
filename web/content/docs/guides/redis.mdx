@@ -1,6 +1,6 @@
 ---
 title: Redis
-description: A cache that survives a restart.
+description: A cache and cooldowns that survive a restart.
 ---
 
 Turn on the feature `redis`. With `redis-tls`, connections to `rediss://` addresses are encrypted.
@@ -19,9 +19,15 @@ Events that happen while the bot is offline never reach it. What was deleted in 
 
 When a server becomes available again, Discord sends its channels, roles and emojis. Kido replaces what was stored with them.
 
+## Cooldowns
+
+<include cwd>samples/src/cache.rs#redis-cooldowns</include>
+
+All [cooldowns](/docs/guides/middleware#cooldowns) are then counted in Redis. They survive a restart, and several processes count together.
+
 ## If Redis is away
 
-The bot goes on without its cache: reads find nothing, and a warning is in the log. Kido connects again on its own and removes what may have become outdated in between.
+The bot goes on without its cache and without cooldowns: reads find nothing, and a warning is in the log. Kido connects again on its own and removes what may have become outdated in between.
 
 ## Limits
 

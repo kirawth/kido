@@ -87,14 +87,14 @@ local settled = redis.call('GET', KEYS[1]) or ARGV[1]
 redis.call('SET', KEYS[1], settled, 'PX', ARGV[2])
 return settled";
 
-fn script(code: &str, keys: &[String]) -> Cmd {
+pub(crate) fn script(code: &str, keys: &[String]) -> Cmd {
     let mut command = cmd("EVAL");
     command.arg(code).arg(keys.len()).arg(keys);
     command
 }
 
 /// Redis refuses an expiry of zero.
-fn millis(time: Duration) -> u64 {
+pub(crate) fn millis(time: Duration) -> u64 {
     (time.as_micros().div_ceil(1000) as u64).max(1)
 }
 
@@ -112,7 +112,7 @@ impl Redis {
         format!("{}:hub:messages", self.prefix)
     }
 
-    async fn run<T: FromRedisValue>(&self, command: Cmd) -> Result<T, HubError> {
+    pub(crate) async fn run<T: FromRedisValue>(&self, command: Cmd) -> Result<T, HubError> {
         let results = self.link.ask(vec![command]).await.ok_or_else(|| HubError("Redis does not answer".into()))?;
         let result = results.into_iter().next().unwrap_or(Value::Nil);
         let result = result.extract_error().map_err(|error| HubError(error.to_string()))?;

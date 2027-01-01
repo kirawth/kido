@@ -10,6 +10,8 @@ New:
 
 - `Caching::keep_permissions` keeps the few fields that permissions depend on. `ctx.permissions()` and the checks of prefix commands then need no requests
 - `ClientBuilder::on_denied` words every refusal in one place. The reasons are in `Denied`, and `ctx.deny(..)` gives one of your own
+- `CooldownBy` asks a rule of your own each time: limits per user, member, server, channel, role or for everyone, all at once or one by one, and none for some people
+- Cooldowns can be counted in Redis with `ClientBuilder::cooldowns`, so they outlive a restart and count for all processes
 - `bot_permissions = …` on commands, components and modals says what the bot itself needs
 - `Run::check` decides with the options whether a command runs
 - `ctx.bot_permissions()` and `client.permissions(guild, channel, user)`
@@ -19,9 +21,11 @@ Changed:
 - `@everyone` and `@here` notify nobody unless the message allows it with `AllowedMentions::all()`. `ClientBuilder::allowed_mentions` changes what applies to all messages
 - `Message::mentions` holds `MentionedUser`, which has the member data that Discord sends along. It dereferences to `User`
 - Prefix commands make all checks before they look anything up, and before they show "typing". Middleware for everything now also runs before the checks of permissions
+- A use of a cooldown only counts if the command ran. It is given back after wrong options or another refusal
 - If Discord cannot be asked about an argument of a prefix command, `on_error` is called. Before, the user got no answer
 - Refusals say which permissions are missing
 - `Handler` requires `Sync`
+- `Cooldown` moved to the module `cooldown`. `middleware::Cooldown` still works
 
 Faster:
 

@@ -16,7 +16,23 @@ Middleware runs before a command, component or modal. It can stop the handler, o
 | `RequirePermissions<{ … }>` | Members with these permissions in the channel |
 | `Cooldown<30>`, `Cooldown<60, 3>` | Once in 30 seconds, or three times in 60, for each user |
 
-Several run in order, and the first one that stops the handler answers the user. Cooldowns are kept in memory and start over with the bot.
+Several run in order, and the first one that stops the handler answers the user.
+
+## Cooldowns
+
+`Cooldown<60, 3>` is enough for a fixed number per user. `CooldownBy` asks a rule of your own each time:
+
+<include cwd>samples/src/middleware.rs#cooldown</include>
+
+| Setting | Meaning |
+|---|---|
+| `.scope(..)` | Who shares the uses: `User`, `Member`, `Guild`, `Channel`, `Role(id)` or `Global` |
+| `.refill()` | Uses come back one by one instead of all at once |
+| `.unless_failed()` | A use does not count if the command returns an error |
+
+A use only counts if the command ran. Wrong options or another refusal do not use it up.
+
+Cooldowns are counted in memory and start over with the bot. With [Redis](/docs/guides/redis#cooldowns), they outlive a restart and count for all processes together.
 
 ## What the bot needs
 

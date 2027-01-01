@@ -134,7 +134,7 @@ impl<S: State> Routes<S> {
             invoke: |ctx| {
                 Box::pin(async {
                     let input = C::parse(ctx.options()?)?;
-                    execute(input, ctx).await
+                    execute(input, ctx, C::DEPTH > 0).await
                 })
             },
             suggest: |ctx| Box::pin(C::complete(AutocompleteContext::new(ctx))),
@@ -211,7 +211,9 @@ async fn defer<S: State, H: Handler>(ctx: &BaseContext<S>) -> Result {
 }
 
 /// Runs a handler whose [`guard`] let it through.
-async fn execute<S, H>(input: H, ctx: BaseContext<S>) -> Result
+///
+/// `group` is for commands that only pass on to a subcommand, which is what counts.
+async fn execute<S, H>(input: H, ctx: BaseContext<S>, group: bool) -> Result
 where
     S: State,
     H: Run<S>,
@@ -223,10 +225,18 @@ where
         defer::<S, H>(&ctx).await?;
     }
     let ctx = Context::new(ctx, output);
-    match input.check(&ctx).await? {
-        Flow::Continue(()) => input.run(ctx).await,
-        Flow::Stop => Ok(()),
+    if input.check(&ctx).await? == Flow::Stop {
+        return Ok(());
     }
+    let base = ctx.base().clone();
+    if !group {
+        base.take_uses(|taken| !taken.unless_failed);
+    }
+    let result = input.run(ctx).await;
+    if !group && result.is_ok() {
+        base.take_uses(|_| true);
+    }
+    result
 }
 
 /// Runs the chosen subcommand. Used by `#[derive(Command)]` on enums.
@@ -238,7 +248,7 @@ where
     C::Middleware: Middleware<S>,
     M: Middleware<S>,
 {
-    execute(command, ctx.base().clone()).await
+    execute(command, ctx.base().clone(), C::DEPTH > 0).await
 }
 
 fn invoke_component<S, C>(ctx: BaseContext<S>) -> BoxFuture<'static, Result>
@@ -252,7 +262,7 @@ where
             return Ok(());
         }
         match parse_component::<S, C>(&ctx) {
-            Some(input) => execute(input, ctx).await,
+            Some(input) => execute(input, ctx, false).await,
             None => ctx.tell(Denied::Expired).await,
         }
     })
@@ -278,7 +288,7 @@ where
             return Ok(());
         }
         match parse_modal::<S, M>(&ctx) {
-            Some(input) => execute(input?, ctx).await,
+            Some(input) => execute(input?, ctx, false).await,
             None => ctx.tell(Denied::Expired).await,
         }
     })

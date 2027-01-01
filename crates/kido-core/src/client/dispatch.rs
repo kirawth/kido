@@ -8,6 +8,7 @@ use tokio::time::timeout;
 
 use super::{Client, ErrorContext, GRACE, prefix};
 use crate::context::{BaseContext, Origin};
+use crate::cooldown;
 use crate::gateway::{AnyEvent, Incoming};
 use crate::handler::State;
 use crate::middleware::Flow;
@@ -125,6 +126,7 @@ impl<S: State> Dispatch<S> {
                 invoke(ctx.clone()).await
             };
             let result = catch_panic(run).await;
+            cooldown::settle(&ctx).await;
             dispatch.report(ctx.client().clone(), Some(ctx.clone()), ctx.name(), result).await;
         })
     }
