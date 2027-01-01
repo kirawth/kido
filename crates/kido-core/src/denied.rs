@@ -90,8 +90,8 @@ impl fmt::Display for Denied {
             Self::OwnerOnly => f.write_str("Only the owner of this bot can do that."),
             Self::WrongPlace => f.write_str("This command cannot be used here."),
             Self::AgeRestricted => f.write_str("This command only works in age-restricted channels."),
-            Self::UserPermissions(missing) => write!(f, "You need these permissions: {}.", names(*missing)),
-            Self::BotPermissions(missing) => write!(f, "I need these permissions: {}.", names(*missing)),
+            Self::UserPermissions(missing) => write!(f, "You need these permissions: {}.", missing.names()),
+            Self::BotPermissions(missing) => write!(f, "I need these permissions: {}.", missing.names()),
             Self::Cooldown(wait) => match wait.as_secs_f64().ceil() {
                 1.0 => f.write_str("Try again in 1 second."),
                 seconds => write!(f, "Try again in {seconds} seconds."),
@@ -137,10 +137,4 @@ impl From<&str> for Denied {
     fn from(reason: &str) -> Self {
         Self::Custom(reason.to_owned())
     }
-}
-
-/// Names of permissions as users know them, such as `ban members, kick members`.
-fn names(permissions: Permissions) -> String {
-    let names: Vec<_> = permissions.iter_names().map(|(name, _)| name.replace('_', " ").to_lowercase()).collect();
-    names.join(", ")
 }

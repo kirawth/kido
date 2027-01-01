@@ -32,6 +32,7 @@
 //! - [`middleware`] runs checks first and passes data to handlers.
 //! - [`ClientBuilder::event`](client::ClientBuilder::event) handles gateway events from
 //!   [`model::event`].
+//! - [`help`] is a ready command that explains the others.
 //! - [`cache`] keeps what Discord sends, only as much as you choose.
 //! - [`cluster`] spreads a bot over several processes.
 //! - [`collector`] waits for clicks, forms and messages inside a handler.
@@ -61,6 +62,11 @@
 //! values are kept. New ones arrive in minor releases.
 
 #![forbid(unsafe_code)]
+
+// The derives write `::kido`, also in here.
+extern crate self as kido;
+
+pub mod help;
 
 #[cfg(feature = "config")]
 #[doc(inline)]

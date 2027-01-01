@@ -12,6 +12,7 @@ mod config;
 mod console;
 mod errors;
 mod events;
+mod help;
 mod http;
 mod landing;
 mod middleware;

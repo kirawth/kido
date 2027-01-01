@@ -10,6 +10,12 @@ impl Permissions {
         if total.contains(Self::ADMINISTRATOR) { Self::from_bits_retain(!0) } else { total }
     }
 
+    /// The names as users know them, such as `ban members, kick members`.
+    pub fn names(self) -> String {
+        let names: Vec<_> = self.iter_names().map(|(name, _)| name.replace('_', " ").to_lowercase()).collect();
+        names.join(", ")
+    }
+
     /// Which of these permissions are not here. Administrators have all of them.
     #[must_use]
     pub fn missing(self, needed: Self) -> Self {

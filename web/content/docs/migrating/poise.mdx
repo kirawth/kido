@@ -37,6 +37,7 @@ There are no intents to list and no commands to register, because Kido takes bot
 | `guild_cooldown`, `channel_cooldown` | [`CooldownBy`](/docs/guides/middleware#cooldowns) |
 | `required_bot_permissions` | `bot_permissions` |
 | `dynamic_prefix`, `mention_as_prefix` | [`.prefixes(…)`, `.mention_prefix()`](/docs/guides/prefix-commands) |
+| `poise::builtins::help` | The plugin [`Help`](/docs/guides/help) |
 | `ctx.say(…)`, `ctx.send(…)` | `ctx.reply(…)` |
 | `ctx.defer()` | `ctx.defer()`, or `defer` on the command |
 | `on_error` in `FrameworkOptions` | `on_error` on the builder |
@@ -47,5 +48,4 @@ There are no intents to list and no commands to register, because Kido takes bot
 
 ## What Kido does not have
 
-- **Commands from edited messages.** A prefix command runs once.
-- **A built-in help command.** Discord shows slash commands and their descriptions itself. `client.routes()` lists everything if you want to write one.
+Commands from edited messages. A prefix command runs once, when the message is sent.

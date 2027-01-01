@@ -10,6 +10,7 @@ New:
 
 - `Caching::keep_permissions` keeps the few fields that permissions depend on. `ctx.permissions()` and the checks of prefix commands then need no requests
 - `#[command(data = …)]` puts values of your own on a command. `ctx.command()` and `client.commands()` read them, together with the new `category`, `examples`, `long_description` and `hidden`
+- The plugin `Help` adds a help command: categories, search, pages, and a page for each command with its usage, options, examples and permissions. It leaves out what a user cannot use, and every text and the whole look can be changed
 - Short ways such as `member.ban(&ctx)`, `member.timeout(..)`, `message.reply(..)`, `message.react(..)`, `channel.send(..)` and `user.dm(..)`. They take the context, the client or an `Http`
 - `message.author_member()` and `message.link()`
 - `kido::text` writes bold text, code, quotes, lists, headings, links and so on. `text::escape` shows what a user typed without its markup
