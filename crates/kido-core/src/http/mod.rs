@@ -9,6 +9,7 @@
 mod api;
 mod error;
 mod objects;
+mod paged;
 mod ratelimit;
 mod raw;
 mod request;
@@ -31,6 +32,7 @@ use hyper_util::rt::{TokioExecutor, TokioTimer};
 pub use hyper::{Method, StatusCode};
 
 pub use error::{DiscordError, FieldError, HttpError};
+pub use paged::Paged;
 pub use raw::{Raw, RawRequest};
 pub use request::{Request, Search};
 pub use user::UserHttp;

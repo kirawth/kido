@@ -1,3 +1,5 @@
+use std::any::TypeId;
+use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -6,11 +8,12 @@ use std::time::Duration;
 use futures_util::FutureExt;
 use tokio::sync::{Semaphore, mpsc};
 use tokio::task::JoinSet;
-use tokio::time::{Instant, sleep, timeout};
+use tokio::time::{Instant, sleep, timeout, timeout_at};
 
 use super::answers::SHOW;
 use super::prefixes::UnknownHook;
-use super::{Client, ErrorContext, GRACE, prefix};
+use super::{Client, ErrorContext, GRACE, Task, prefix};
+use crate::app_event::{Emitted, GuildWatch};
 use crate::cache::{Old, Projection};
 use crate::context::{BaseContext, Origin, ResponseError};
 use crate::cooldown;
@@ -18,7 +21,7 @@ use crate::denied::Denied;
 use crate::gateway::{AnyEvent, Incoming};
 use crate::handler::State;
 use crate::middleware::Flow;
-use crate::model::event::{Event, EventKind, InteractionCreate, MessageCreate};
+use crate::model::event::{Event, EventKind, GuildAuditLogEntryCreate, InteractionCreate, MessageCreate};
 use crate::model::*;
 use crate::signature::{self, Verdict};
 use crate::{BoxFuture, Error, Result};
@@ -38,6 +41,8 @@ pub(super) type OtherHook<S> = Arc<dyn Fn(BaseContext<S>) -> BoxFuture<'static, 
 
 /// Discord waits 3 seconds for the first answer. The rest is for the way there.
 const SLOW: Duration = Duration::from_secs(2);
+/// How long the next guild may take while a shard starts. Others have an outage.
+const LOADING: Duration = Duration::from_secs(10);
 
 /// How a command, component or modal ended, for [`ClientBuilder::on_finish`](super::ClientBuilder::on_finish).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,6 +75,8 @@ pub(super) struct Dispatch<S> {
     pub events: Vec<Vec<EventHandler<S>>>,
     /// The same for handlers that want to know what was there before.
     pub with_old: Vec<Vec<OldHandler<S>>>,
+    /// Handlers for events of the bot itself, by type.
+    pub app_events: HashMap<TypeId, Vec<EventHandler<S>>>,
     pub middleware: Vec<GlobalMiddleware<S>>,
     /// What decides whether a command is on.
     pub switches: Vec<Switch<S>>,
@@ -93,12 +100,18 @@ pub(super) struct Dispatch<S> {
 /// Turns a typed handler into one for any event.
 pub(super) fn erase<S, E, F, Fut>(handler: F) -> EventHandler<S>
 where
+    S: State,
     E: Event,
     F: Fn(Client<S>, Arc<E>) -> Fut + Send + Sync + 'static,
     Fut: Future<Output = Result> + Send + 'static,
 {
+    let handler = Arc::new(handler);
     Arc::new(move |client, event| match event.downcast::<E>() {
-        Ok(event) => Box::pin(handler(client, event)),
+        Ok(event) => {
+            let handler = handler.clone();
+            // This runs in the task that hands out events, so even the first part of the handler has to wait.
+            Box::pin(async move { handler(client, event).await })
+        }
         Err(_) => Box::pin(async { Ok(()) }),
     })
 }
@@ -128,15 +141,47 @@ where
 }
 
 /// Handles the events of one shard in order. Handlers run on their own, so a slow one blocks nothing.
-pub(super) async fn run<S: State>(client: Client<S>, dispatch: Arc<Dispatch<S>>, mut events: mpsc::Receiver<Incoming>) {
+pub(super) async fn run<S: State>(
+    client: Client<S>,
+    dispatch: Arc<Dispatch<S>>,
+    shard: u32,
+    mut events: mpsc::Receiver<Incoming>,
+) {
     let mut running = JoinSet::new();
-    while let Some(incoming) = events.recv().await {
+    let (mut guilds, mut loaded_by) = (GuildWatch::default(), None);
+    loop {
+        let incoming = match loaded_by.filter(|_| guilds.is_loading()) {
+            None => events.recv().await,
+            Some(until) => match timeout_at(until, events.recv()).await {
+                Ok(incoming) => incoming,
+                Err(_) => {
+                    // Guilds with an outage do not come at all.
+                    let loaded = client.loaded(shard, guilds.give_up());
+                    dispatch.emitted(&client, &mut running, loaded).await;
+                    continue;
+                }
+            },
+        };
+        let Some(incoming) = incoming else { break };
         let mut with_old = Vec::new();
         for handler in dispatch.with_old.get(incoming.kind as usize).into_iter().flatten() {
             with_old.push(handler(&client, &incoming).await);
         }
         client.cache().update(&incoming).await;
         let Incoming { kind, event } = incoming;
+        let (meaning, loaded) = guilds.read(kind, &event);
+        if guilds.is_loading() {
+            loaded_by = Some(Instant::now() + LOADING);
+        }
+        if let Some(meaning) = meaning {
+            dispatch.emitted(&client, &mut running, meaning).await;
+        }
+        if loaded {
+            dispatch.emitted(&client, &mut running, client.loaded(shard, Vec::new())).await;
+        }
+        if let Some(entry) = event.downcast_ref::<GuildAuditLogEntryCreate>() {
+            client.shared().trail.add(entry);
+        }
         let collectors = &client.shared().collectors;
         if collectors.collecting.has(kind) {
             collectors.events.offer_all(&(kind, event.clone()));
@@ -157,12 +202,11 @@ pub(super) async fn run<S: State>(client: Client<S>, dispatch: Arc<Dispatch<S>>,
             dispatch.spawn(&mut running, task).await;
         }
         for handler in dispatch.events.get(kind as usize).into_iter().flatten() {
-            let (for_handler, handler, event) = (client.clone(), handler.clone(), event.clone());
-            let task = dispatch.handle(&client, kind, async move { handler(for_handler, event).await });
-            dispatch.spawn(&mut running, task).await;
+            let handled = handler(client.clone(), event.clone());
+            dispatch.spawn(&mut running, dispatch.handle(&client, kind.name(), handled)).await;
         }
         for handler in with_old {
-            dispatch.spawn(&mut running, dispatch.handle(&client, kind, async move { handler().await })).await;
+            dispatch.spawn(&mut running, dispatch.handle(&client, kind.name(), async move { handler().await })).await;
         }
         while running.try_join_next().is_some() {}
     }
@@ -175,19 +219,22 @@ pub(super) async fn run<S: State>(client: Client<S>, dispatch: Arc<Dispatch<S>>,
 pub(super) async fn run_tasks<S: State>(
     client: Client<S>,
     dispatch: Arc<Dispatch<S>>,
-    mut tasks: mpsc::UnboundedReceiver<super::Task>,
+    mut tasks: mpsc::UnboundedReceiver<Task>,
 ) {
     let mut running = JoinSet::new();
     loop {
         tokio::select! {
             () = client.stopping() => break,
-            Some((name, task)) = tasks.recv() => {
-                let (client, dispatch) = (client.clone(), dispatch.clone());
-                running.spawn(async move {
-                    let result = catch_panic(task).await;
-                    dispatch.report(client, None, &name, result).await;
-                });
-            }
+            Some(task) = tasks.recv() => match task {
+                Task::Work(name, work) => {
+                    let (client, dispatch) = (client.clone(), dispatch.clone());
+                    running.spawn(async move {
+                        let result = catch_panic(work).await;
+                        dispatch.report(client, None, &name, result).await;
+                    });
+                }
+                Task::Event(event) => dispatch.emitted(&client, &mut running, event).await,
+            },
             Some(_) = running.join_next() => {}
         }
     }
@@ -216,17 +263,26 @@ impl<S: State> Dispatch<S> {
         });
     }
 
+    /// Runs the handlers for an event of the bot itself.
+    async fn emitted(self: &Arc<Self>, client: &Client<S>, running: &mut JoinSet<()>, emitted: Emitted) {
+        for handler in self.app_events.get(&emitted.kind).into_iter().flatten() {
+            let (handler, event, to) = (handler.clone(), emitted.event.clone(), client.clone());
+            let task = self.handle(client, emitted.name, async move { handler(to, event).await });
+            self.spawn(running, task).await;
+        }
+    }
+
     /// Runs an event handler and reports its error.
     fn handle(
         self: &Arc<Self>,
         client: &Client<S>,
-        kind: EventKind,
+        name: &'static str,
         handler: impl Future<Output = Result> + Send + 'static,
     ) -> BoxFuture<'static, ()> {
         let (dispatch, client) = (self.clone(), client.clone());
         Box::pin(async move {
             let result = catch_panic(handler).await;
-            dispatch.report(client, None, kind.name(), result).await;
+            dispatch.report(client, None, name, result).await;
         })
     }
 

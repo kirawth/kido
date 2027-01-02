@@ -397,10 +397,58 @@ impl<'a> User<'a> {
         self.discord.change(|state| state.edit(message, &json!({ "content": text }))).expect("no such message");
     }
 
-    /// Deletes a message.
+    /// Deletes a message. For one of somebody else, the audit log says who did it.
     pub async fn deletes(&self, message: &str) {
         self.discord.connected().await;
-        self.discord.change(|state| state.delete(message)).expect("no such message");
+        self.discord.change(|state| state.delete_by(&self.id, message)).expect("no such message");
+    }
+
+    /// Bans another user, who leaves. The audit log says who did it and why.
+    pub async fn bans(&self, name: &str, reason: &str) {
+        self.discord.connected().await;
+        let banned = self.discord.change(|state| {
+            let user = state.find_user(name)?;
+            state.ban(&self.id, &user, Some(reason)).then_some(())
+        });
+        assert!(banned.is_some(), "there is no user `{name}`");
+    }
+
+    /// Makes an invite and returns its code.
+    pub async fn invites(&self, max_uses: u32) -> String {
+        self.discord.connected().await;
+        self.discord.change(|state| {
+            let code = format!("code{}", state.next_id());
+            let invite = json!({
+                "code": code, "inviter": state.users[&self.id], "uses": 0, "max_uses": max_uses, "max_age": 0,
+                "temporary": false, "created_at": "2024-01-01T00:00:00+00:00", "channel_id": self.channel,
+                "guild_id": state.guild,
+            });
+            state.invites.insert(code.clone(), invite.clone());
+            state.event("INVITE_CREATE", invite);
+            code
+        })
+    }
+
+    /// Leaves the server.
+    pub async fn leaves(&self) {
+        self.discord.connected().await;
+        self.discord.change(|state| state.leave(&self.id));
+    }
+
+    /// Joins the server again with an invite, which is deleted after its last use.
+    pub async fn joins_with(&self, code: &str) {
+        self.discord.connected().await;
+        self.discord.change(|state| {
+            let invite = state.invites.get_mut(code).expect("no such invite");
+            let uses = state::number(&invite["uses"]) + 1;
+            invite["uses"] = uses.into();
+            if state::number(&invite["max_uses"]) == uses {
+                state.invites.remove(code);
+                let gone = json!({ "code": code, "channel_id": self.channel, "guild_id": state.guild });
+                state.event("INVITE_DELETE", gone);
+            }
+            state.join(&self.id);
+        });
     }
 
     /// Makes this user a bot.

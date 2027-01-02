@@ -33,6 +33,49 @@ The cache is only read for handlers that ask for it. With a [projection](/docs/g
 
 ## Order
 
-Handlers run at the same time, up to 4096 of them. Two events may therefore finish in another order than they came. If that matters, send them through a channel to one task of your own.
+Handlers run at the same time, up to 4096 of them. Two events may therefore finish in another order than they came. Where that matters, `event_ordered` handles those with the same key one after the other. Here, that is everything one user does in voice channels:
+
+<include cwd>samples/src/events.rs#ordered</include>
+
+Some events come in crowds: 50 people join at once, or a moderator clears a channel. `event_grouped` collects those with the same key for some time and hands them over as one list:
+
+<include cwd>samples/src/events.rs#grouped</include>
 
 The [cache](/docs/guides/cache) is up to date with an event before its handlers run.
+
+## Who did it
+
+Discord says that somebody was banned, but not by whom. That is in the audit log, which `event_with_actor` searches for the right entry:
+
+<include cwd>samples/src/events.rs#actor</include>
+
+It works with bans, kicks, deleted messages, and changes of members, roles, channels, threads and the server. The bot needs the permission to view the audit log. The entry is `None` if there is none, for example because somebody deleted their own message. For deleted messages it is a good guess and no proof, because Discord counts them in groups and does not name the message.
+
+## Servers that come and go
+
+`GuildCreate` arrives when the bot joins a server, but also for every server after each start and after an outage. These events tell them apart, and are handled with `app_event`:
+
+| Event | When |
+|---|---|
+| `GuildsLoaded` | All servers of a shard have arrived after a start |
+| `GuildJoined` | The bot was added to a server |
+| `GuildLeft` | The bot was removed, or the server is gone |
+| `GuildOutage` and `GuildRecovered` | A server is not reachable for a while, because Discord has a problem |
+
+<include cwd>samples/src/events.rs#joined</include>
+
+## Which invite
+
+The plugin `InviteTracker` finds out with which invite somebody joined:
+
+<include cwd>samples/src/events.rs#invites</include>
+
+It compares how often each invite was used, so the bot needs the permission to manage the server and the intent for members. If several people join in the same moment, Kido says `Via::Unknown` rather than guess.
+
+## Events of your own
+
+One part of a bot can tell the others that something happened, without knowing who listens:
+
+<include cwd>samples/src/events.rs#own</include>
+
+A bot that runs as a [cluster](/docs/guides/scaling) reaches all its processes with `client.emit_everywhere(..)`. Such events have to be `Serialize` and `Deserialize`, and their handlers are added with `shared_event`.

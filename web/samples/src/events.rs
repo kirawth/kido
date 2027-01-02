@@ -71,3 +71,151 @@ mod old {
     }
     // #endregion
 }
+
+mod order {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use kido::client::ClientBuilder;
+    use kido::prelude::*;
+
+    async fn log_voice<S: State>(
+        _: Client<S>,
+        _: Arc<VoiceStateUpdate>,
+    ) -> kido::Result {
+        Ok(())
+    }
+
+    fn ordered(bot: ClientBuilder<()>) -> ClientBuilder<()> {
+        // #region ordered
+        bot.event_ordered(
+            |state: &VoiceStateUpdate| state.user_id,
+            log_voice,
+        )
+        // #endregion
+    }
+
+    // #region grouped
+    async fn welcome_all<S: State>(
+        client: Client<S>,
+        _: Option<GuildId>,
+        members: Vec<Arc<GuildMemberAdd>>,
+    ) -> kido::Result {
+        const LOBBY: ChannelId = ChannelId::new(123456789012345678);
+        let text = format!("Welcome to our {} new members!", members.len());
+        LOBBY.send(&client, text).await?;
+        Ok(())
+    }
+
+    fn grouped(bot: ClientBuilder<()>) -> ClientBuilder<()> {
+        let time = Duration::from_secs(10);
+        bot.event_grouped(
+            time,
+            |new: &GuildMemberAdd| new.guild_id,
+            welcome_all,
+        )
+    }
+    // #endregion
+}
+
+mod actor {
+    // #region actor
+    use std::sync::Arc;
+
+    use kido::prelude::*;
+
+    async fn banned<S: State>(
+        client: Client<S>,
+        ban: Arc<GuildBanAdd>,
+        entry: Option<AuditLogEntry>,
+    ) -> kido::Result {
+        const LOG: ChannelId = ChannelId::new(123456789012345678);
+        let by = entry.as_ref().and_then(|entry| entry.user_id);
+        let by = by.map_or("somebody".into(), |id| id.mention());
+        let text = format!("{} was banned by {by}", ban.user.mention());
+        LOG.send(&client, text).await?;
+        Ok(())
+    }
+
+    fn bot(token: &str) -> kido::client::ClientBuilder<()> {
+        Client::builder(token).event_with_actor(banned)
+    }
+    // #endregion
+}
+
+mod own {
+    // #region own
+    use std::sync::Arc;
+
+    use kido::app_event::AppEvent;
+    use kido::prelude::*;
+
+    struct LevelUp {
+        user: UserId,
+        level: u32,
+    }
+
+    impl AppEvent for LevelUp {
+        const NAME: &'static str = "level_up";
+    }
+
+    async fn congratulate<S: State>(
+        client: Client<S>,
+        event: Arc<LevelUp>,
+    ) -> kido::Result {
+        let text = format!("You reached level {}!", event.level);
+        event.user.dm(&client, text).await?;
+        Ok(())
+    }
+
+    fn bot(token: &str) -> kido::client::ClientBuilder<()> {
+        Client::builder(token).app_event(congratulate)
+    }
+
+    fn level_up<S: State>(client: &Client<S>, user: UserId) {
+        client.emit(LevelUp { user, level: 2 });
+    }
+    // #endregion
+}
+
+mod guilds {
+    // #region joined
+    use std::sync::Arc;
+
+    use kido::app_event::GuildJoined;
+    use kido::prelude::*;
+
+    async fn joined<S: State>(
+        client: Client<S>,
+        event: Arc<GuildJoined>,
+    ) -> kido::Result {
+        if let Some(channel) = event.guild.system_channel_id {
+            channel.send(&client, "Thanks for having me!").await?;
+        }
+        Ok(())
+    }
+    // #endregion
+}
+
+mod invites {
+    // #region invites
+    use std::sync::Arc;
+
+    use kido::invites::{InviteTracker, InviteUsed, Via};
+    use kido::prelude::*;
+
+    async fn came<S: State>(
+        _: Client<S>,
+        event: Arc<InviteUsed>,
+    ) -> kido::Result {
+        if let Via::Invite(invite) = &event.via {
+            println!("somebody came with {}", invite.code);
+        }
+        Ok(())
+    }
+
+    fn bot(token: &str) -> kido::client::ClientBuilder<()> {
+        Client::builder(token).plugin(InviteTracker).app_event(came)
+    }
+    // #endregion
+}

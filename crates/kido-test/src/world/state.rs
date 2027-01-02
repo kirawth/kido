@@ -61,6 +61,10 @@ pub(super) struct State {
     /// Messages of all channels. IDs grow with time.
     pub messages: BTreeMap<String, Value>,
     pub commands: Vec<Value>,
+    /// Invites by their code.
+    pub invites: BTreeMap<String, Value>,
+    /// The newest entry first.
+    pub audit_log: Vec<Value>,
     /// Interactions by their token: their ID, the user and the message with the component.
     pub interactions: BTreeMap<String, Interaction>,
     pub shown: Vec<Shown>,
@@ -129,11 +133,12 @@ impl State {
             let needed = match name.as_str() {
                 "INTERACTION_CREATE" => 0,
                 "GUILD_MEMBER_ADD" | "GUILD_MEMBER_UPDATE" | "GUILD_MEMBER_REMOVE" => GUILD_MEMBERS,
-                "GUILD_BAN_ADD" | "GUILD_BAN_REMOVE" => 1 << 2,
+                "GUILD_BAN_ADD" | "GUILD_BAN_REMOVE" | "GUILD_AUDIT_LOG_ENTRY_CREATE" => 1 << 2,
                 "MESSAGE_CREATE" | "MESSAGE_UPDATE" | "MESSAGE_DELETE" if private => 1 << 12,
                 "MESSAGE_CREATE" | "MESSAGE_UPDATE" | "MESSAGE_DELETE" | "MESSAGE_DELETE_BULK" => 1 << 9,
                 "MESSAGE_REACTION_ADD" | "MESSAGE_REACTION_REMOVE" if private => 1 << 13,
                 "MESSAGE_REACTION_ADD" | "MESSAGE_REACTION_REMOVE" => 1 << 10,
+                "INVITE_CREATE" | "INVITE_DELETE" => 1 << 6,
                 "VOICE_STATE_UPDATE" => 1 << 7,
                 _ => GUILDS,
             };
@@ -412,6 +417,47 @@ impl State {
         Ok(Value::Null)
     }
 
+    /// Writes down who did something, and tells the bot if it may know.
+    pub fn log(&mut self, action: u64, by: &str, target: &str, reason: Option<&str>, options: Value) {
+        let entry = json!({
+            "id": self.next_id(), "action_type": action, "user_id": by, "target_id": target, "reason": reason,
+            "options": options, "changes": [],
+        });
+        self.audit_log.insert(0, entry.clone());
+        self.guild_event("GUILD_AUDIT_LOG_ENTRY_CREATE", entry);
+    }
+
+    /// Returns `false` if there is no such user.
+    pub fn ban(&mut self, by: &str, user: &str, reason: Option<&str>) -> bool {
+        let Some(banned) = self.users.get(user).cloned() else { return false };
+        self.bans.insert(user.to_owned(), json!({ "user": banned, "reason": reason }));
+        self.leave(user);
+        self.guild_event("GUILD_BAN_ADD", json!({ "user": banned }));
+        self.log(22, by, user, reason, Value::Null);
+        true
+    }
+
+    /// Deletes a message of somebody. Discord counts several in one entry, and only reports the first.
+    pub fn delete_by(&mut self, by: &str, id: &str) -> Answer {
+        let message = self.messages.get(id).cloned().ok_or(missing(10008, "Unknown Message"))?;
+        self.delete(id)?;
+        let (author, channel) = (text(&message["author"]["id"]), message["channel_id"].clone());
+        if author == by || self.channels.get(&text(&channel)).is_some_and(|channel| channel["type"] == 1) {
+            return Ok(Value::Null);
+        }
+        let same = |entry: &&mut Value| {
+            entry["action_type"] == 72
+                && entry["user_id"] == by
+                && entry["target_id"] == *author
+                && entry["options"]["channel_id"] == channel
+        };
+        match self.audit_log.iter_mut().find(same) {
+            Some(entry) => entry["options"]["count"] = (number(&entry["options"]["count"]) + 1).to_string().into(),
+            None => self.log(72, by, &author, None, json!({ "channel_id": channel, "count": "1" })),
+        }
+        Ok(Value::Null)
+    }
+
     pub fn react(&mut self, message: &str, user: &str, emoji: &str, add: bool) -> Answer {
         let (name, id) = match emoji.split_once(':') {
             Some((name, id)) => (name, json!(id)),
@@ -556,14 +602,14 @@ impl State {
                     Err(missing(10007, "Unknown Member"))
                 }
             }
+            ("GET", ["invites"]) => Ok(self.invites.values().cloned().collect()),
+            ("GET", ["audit-logs"]) => Ok(json!({ "audit_log_entries": self.audit_log })),
             ("GET", ["bans"]) => Ok(self.bans.values().cloned().collect()),
             ("GET", ["bans", id]) => self.bans.get(*id).cloned().ok_or(missing(10026, "Unknown Ban")),
+            ("GET", ["vanity-url"]) => Err((403, 50001, "Missing Access")),
             ("PUT", ["bans", id]) => {
-                let Some(user) = self.users.get(*id).cloned() else { return Some(Err(missing(10013, "Unknown User"))) };
-                self.bans.insert((*id).to_owned(), json!({ "user": user, "reason": null }));
-                self.leave(id);
-                self.guild_event("GUILD_BAN_ADD", json!({ "user": user }));
-                Ok(Value::Null)
+                let bot = APPLICATION_ID.to_string();
+                if self.ban(&bot, id, None) { Ok(Value::Null) } else { Err(missing(10013, "Unknown User")) }
             }
             ("DELETE", ["bans", id]) => match self.bans.remove(*id) {
                 Some(ban) => {

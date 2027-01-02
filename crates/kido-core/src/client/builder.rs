@@ -1,11 +1,15 @@
 use std::any::TypeId;
+use std::collections::HashMap;
 use std::fmt;
+use std::hash::Hash;
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
+use serde::de::DeserializeOwned;
 use tokio::sync::{Semaphore, mpsc, watch};
 use tokio::task::JoinSet;
 
+use super::audit::Audited;
 use super::dispatch::{
     self, Dispatch, ErrorHook, EventHandler, FinishHook, Finished, GlobalMiddleware, OldHandler, OtherHook, Switch,
 };
@@ -16,8 +20,9 @@ use super::routes::Routes;
 use super::webhook::Intake;
 use super::{
     Client, ClientError, DeniedHook, ErrorContext, Extensions, Hook, MiddlewareObserver, PrivateAnswers, Running,
-    Shared, register,
+    SHARED, Shared, register, streams,
 };
+use crate::app_event::AppEvent;
 use crate::cache::{Caches, Caching, Old, Projection};
 use crate::cluster::{Cluster, Peers, Seal};
 use crate::collector::Collectors;
@@ -33,7 +38,8 @@ use crate::middleware::{Flow, Middleware, MiddlewareInfo};
 use crate::modal::Modal;
 use crate::model::body::AllowedMentions;
 use crate::model::event::{
-    Event, EventKind, InteractionCreate, MessageCreate, MessageDelete, MessageDeleteBulk, MessageUpdate,
+    Event, EventKind, GuildAuditLogEntryCreate, InteractionCreate, MessageCreate, MessageDelete, MessageDeleteBulk,
+    MessageUpdate,
 };
 use crate::model::presence::UpdatePresence;
 use crate::model::*;
@@ -58,6 +64,7 @@ pub struct ClientBuilder<S> {
     routes: Routes<S>,
     events: Vec<Vec<EventHandler<S>>>,
     with_old: Vec<Vec<OldHandler<S>>>,
+    app_events: HashMap<TypeId, Vec<EventHandler<S>>>,
     /// Checks of these handlers that need to know everything that is kept.
     old_checks: Vec<OldCheck>,
     middleware: Vec<GlobalMiddleware<S>>,
@@ -112,6 +119,7 @@ impl ClientBuilder<()> {
         if !self.routes.is_empty()
             || !self.events.is_empty()
             || !self.with_old.is_empty()
+            || !self.app_events.is_empty()
             || !self.middleware.is_empty()
             || !self.switches.is_empty()
             || !self.start_hooks.is_empty()
@@ -161,6 +169,7 @@ impl<S: State> ClientBuilder<S> {
             routes: Routes::default(),
             events: Vec::new(),
             with_old: Vec::new(),
+            app_events: HashMap::new(),
             old_checks: Vec::new(),
             middleware: Vec::new(),
             switches: Vec::new(),
@@ -247,16 +256,13 @@ impl<S: State> ClientBuilder<S> {
     /// Adds a handler for an event. The intents it needs are requested on their own.
     ///
     /// Several handlers for the same event run at the same time.
-    pub fn event<E, F, Fut>(mut self, handler: F) -> Self
+    pub fn event<E, F, Fut>(self, handler: F) -> Self
     where
         E: Event,
         F: Fn(Client<S>, Arc<E>) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result> + Send + 'static,
     {
-        at_kind(&mut self.events, E::KIND).push(dispatch::erase(handler));
-        self.wanted.add::<E>();
-        self.intents |= E::INTENTS;
-        self
+        self.add_event::<E>(dispatch::erase(handler))
     }
 
     /// Adds a handler that also gets what the [`cache`](Self::cache) knew before the event, such as the text
@@ -274,6 +280,113 @@ impl<S: State> ClientBuilder<S> {
     {
         at_kind(&mut self.with_old, E::KIND).push(dispatch::erase_with_old(handler));
         self.old_checks.push(|caches| caches.check_old::<P>(E::KIND));
+        self.wanted.add::<E>();
+        self.intents |= E::INTENTS;
+        self
+    }
+
+    /// Adds a handler that gets events with the same key one after the other, in the order they came. Other
+    /// handlers run at the same time, so somebody may leave before the handler for their joining is done.
+    ///
+    /// ```
+    /// # use std::sync::Arc;
+    /// # use kido_core::{Result, client::Client, model::event::VoiceStateUpdate};
+    /// # async fn log(_: Client, _: Arc<VoiceStateUpdate>) -> Result { Ok(()) }
+    /// let bot = Client::builder("token").event_ordered(|state: &VoiceStateUpdate| state.guild_id, log);
+    /// ```
+    pub fn event_ordered<E, K, F, Fut>(self, key: impl Fn(&E) -> K + Send + Sync + 'static, handler: F) -> Self
+    where
+        E: Event,
+        K: Eq + Hash + Clone + Send + 'static,
+        F: Fn(Client<S>, Arc<E>) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result> + Send + 'static,
+    {
+        self.add_event::<E>(streams::ordered(key, handler))
+    }
+
+    /// Adds a handler that gets events with the same key as one list: the first one, and all that come within
+    /// `time` after it. This is for things that come in crowds, such as 50 people who join within a second.
+    pub fn event_grouped<E, K, F, Fut>(
+        self,
+        time: Duration,
+        key: impl Fn(&E) -> K + Send + Sync + 'static,
+        handler: F,
+    ) -> Self
+    where
+        E: Event,
+        K: Eq + Hash + Clone + Send + 'static,
+        F: Fn(Client<S>, K, Vec<Arc<E>>) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result> + Send + 'static,
+    {
+        self.add_event::<E>(streams::grouped(time, key, handler))
+    }
+
+    /// Adds a handler that also gets the entry of the audit log: who did it and why, in
+    /// [`AuditLogEntry::user_id`] and [`AuditLogEntry::reason`].
+    ///
+    /// It waits up to three seconds for the entry. `None` means that there is none, for example because somebody
+    /// left without being kicked or deleted their own message, or that the bot may not view the audit log.
+    pub fn event_with_actor<E, F, Fut>(mut self, handler: F) -> Self
+    where
+        E: Audited,
+        F: Fn(Client<S>, Arc<E>, Option<AuditLogEntry>) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result> + Send + 'static,
+    {
+        self.wanted.add::<GuildAuditLogEntryCreate>();
+        self.intents |= GuildAuditLogEntryCreate::INTENTS;
+        let handler = Arc::new(handler);
+        self.event(move |client: Client<S>, event: Arc<E>| {
+            let handler = handler.clone();
+            async move {
+                let entry = match event.sought() {
+                    Some(sought) => client.actor_of(sought).await,
+                    None => None,
+                };
+                handler(client, event, entry).await
+            }
+        })
+    }
+
+    /// Adds a handler for an event of your own, or for one that Kido makes, such as
+    /// [`GuildJoined`](crate::app_event::GuildJoined).
+    pub fn app_event<E, F, Fut>(mut self, handler: F) -> Self
+    where
+        E: AppEvent,
+        F: Fn(Client<S>, Arc<E>) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result> + Send + 'static,
+    {
+        let (intents, events) = E::needs();
+        self.intents |= intents;
+        events.into_iter().for_each(|event| self.wanted.add_decoder(event));
+        let erased: EventHandler<S> = Arc::new(move |client, event| match event.downcast::<E>() {
+            Ok(event) => Box::pin(handler(client, event)),
+            Err(_) => Box::pin(async { Ok(()) }),
+        });
+        self.app_events.entry(TypeId::of::<E>()).or_default().push(erased);
+        self
+    }
+
+    /// Like [`app_event`](Self::app_event), for an event that may also come from another process of the
+    /// [`cluster`](crate::cluster), from [`Client::emit_everywhere`].
+    pub fn shared_event<E, F, Fut>(mut self, handler: F) -> Self
+    where
+        E: AppEvent + DeserializeOwned,
+        F: Fn(Client<S>, Arc<E>) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result> + Send + 'static,
+    {
+        let receive: Question<S> = Arc::new(|client, data| {
+            Box::pin(async move {
+                client.emit(serde_json::from_value::<E>(data)?);
+                Ok(serde_json::Value::Null)
+            })
+        });
+        // Several handlers for the same event share this.
+        self.questions.entry(format!("{SHARED}{}", E::NAME)).or_insert(receive);
+        self.app_event(handler)
+    }
+
+    fn add_event<E: Event>(mut self, handler: EventHandler<S>) -> Self {
+        at_kind(&mut self.events, E::KIND).push(handler);
         self.wanted.add::<E>();
         self.intents |= E::INTENTS;
         self
@@ -845,6 +958,8 @@ impl<S: State> ClientBuilder<S> {
             caches: self.caches,
             prefixes: self.prefixes,
             hidden: Arc::default(),
+            trail: Default::default(),
+            loaded: Default::default(),
             tasks: spawner,
             peers,
             target: self.target,
@@ -872,6 +987,7 @@ impl<S: State> ClientBuilder<S> {
             on_other: self.on_other,
             events: self.events,
             with_old: self.with_old,
+            app_events: self.app_events,
             middleware: self.middleware,
             switches: self.switches,
             on_error: self.on_error,
@@ -880,8 +996,8 @@ impl<S: State> ClientBuilder<S> {
         });
         dispatchers.spawn(super::peers::run(client.clone(), self.questions));
         dispatchers.spawn(dispatch::run_tasks(client.clone(), dispatch.clone(), spawned));
-        for events in events {
-            dispatchers.spawn(dispatch::run(client.clone(), dispatch.clone(), events));
+        for (shard, events) in (0..).zip(events) {
+            dispatchers.spawn(dispatch::run(client.clone(), dispatch.clone(), shard, events));
         }
         let stopping = client.clone();
         dispatchers.spawn(async move {

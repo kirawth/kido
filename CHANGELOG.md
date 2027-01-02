@@ -70,6 +70,13 @@ New:
 - `delete_answers` deletes the answers when the command is deleted, and `remove_command_messages` deletes the command once it ran
 - `allow_bots` lets chosen bots and webhooks use prefix commands
 - `client.spawn(name, ..)` runs work beside the handlers. Its errors go to `on_error`, and it ends with the bot
+- `event_ordered` handles events with the same key in the order they came, and `event_grouped` hands over those that come within some time as one list
+- `event_with_actor` also gets the entry of the audit log: who did it, and why
+- `AppEvent` is an event of your own, for `client.emit(..)`, or `client.emit_everywhere(..)` in all processes of a cluster
+- `GuildJoined`, `GuildLeft`, `GuildOutage`, `GuildRecovered` and `GuildsLoaded` tell a new server from one that is only loaded after a start
+- The plugin `InviteTracker` finds out which invite somebody used to join
+- `client.members(guild)` loads all members of a server through the gateway, finds them by name, or gets those with certain IDs
+- `http.all_guild_bans(..)`, `all_messages(..)`, `all_reactions(..)` and others go through lists of any length, page by page, as a `Stream` or one by one
 
 Changed:
 

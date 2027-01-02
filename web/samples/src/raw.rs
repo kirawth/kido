@@ -57,3 +57,35 @@ async fn raw<S: State>(
     ctx.reply(invite.code).await?;
     Ok(())
 }
+
+mod lists {
+    use kido::prelude::*;
+
+    // #region paged
+    async fn spammers<S: State>(
+        client: &Client<S>,
+        guild: GuildId,
+    ) -> kido::Result<usize> {
+        let mut bans = client.http().all_guild_bans(guild);
+        let mut found = 0;
+        while let Some(ban) = bans.next().await? {
+            if ban.reason.as_deref() == Some("spam") {
+                found += 1;
+            }
+        }
+        Ok(found)
+    }
+    // #endregion
+
+    // #region members
+    async fn members<S: State>(
+        client: &Client<S>,
+        guild: GuildId,
+    ) -> kido::Result {
+        let all = client.members(guild).all().await?;
+        let some = client.members(guild).named("mi", 10).await?;
+        println!("{} members, {} begin with mi", all.len(), some.len());
+        Ok(())
+    }
+    // #endregion
+}

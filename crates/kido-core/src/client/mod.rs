@@ -1,14 +1,17 @@
 //! The bot itself: settings, start and shutdown, and the handle that handlers use.
 
 mod answers;
+mod audit;
 mod builder;
 mod dispatch;
+mod members;
 mod peers;
 mod prefix;
 mod prefixes;
 mod reader;
 mod register;
 pub(crate) mod routes;
+mod streams;
 mod webhook;
 
 use std::any::{Any, TypeId};
@@ -17,14 +20,17 @@ use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::Duration;
 
+use serde::Serialize;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
 use tokio::time::timeout;
 
 pub use answers::PrivateAnswers;
 pub(crate) use answers::{Earlier, Hidden, apply};
+pub use audit::Audited;
 pub use builder::ClientBuilder;
 pub use dispatch::{Ending, Finished};
+pub use members::Members;
 pub use prefixes::{Prefixes, UnknownCommand};
 pub use register::CommandChanges;
 pub use routes::RouteInfo;
@@ -33,6 +39,7 @@ pub use routes::{guard, run_subcommand};
 pub(crate) use routes::{parse_component, parse_modal};
 
 use crate::access;
+use crate::app_event::{AppEvent, Emitted, GuildsLoaded};
 use crate::cache::Caches;
 use crate::cluster::{HubError, Peers};
 use crate::collector::Collectors;
@@ -42,7 +49,7 @@ use crate::context::BaseContext;
 use crate::cooldown::AnyCooldowns;
 use crate::denied::Denied;
 use crate::endpoint::{Endpoint, PublicKey};
-use crate::gateway::{GatewayError, Shards};
+use crate::gateway::{GatewayError, ShardInfo, ShardStatus, Shards};
 use crate::http::{Http, HttpError, Raw};
 use crate::middleware::MiddlewareInfo;
 use crate::model::{ApplicationId, ChannelId, CommandType, GuildId, Intents, Permissions, UserId};
@@ -54,6 +61,8 @@ use register::{CommandIds, Target};
 use routes::Routes;
 use webhook::Intake;
 
+/// Topic of events from other processes, followed by their name.
+const SHARED: &str = "kido.event.";
 /// How long handlers may finish their work when the bot stops.
 const GRACE: Duration = Duration::from_secs(10);
 
@@ -76,6 +85,9 @@ pub(crate) struct Shared<S> {
     prefixes: PrefixRules<S>,
     hidden: Arc<Hidden>,
     tasks: mpsc::UnboundedSender<Task>,
+    trail: audit::Trail,
+    /// Shards that have received their guilds.
+    loaded: Mutex<HashSet<u32>>,
     peers: Option<Peers>,
     target: Target,
     command_ids: RwLock<CommandIds>,
@@ -91,8 +103,12 @@ pub(crate) struct Shared<S> {
     stop: watch::Sender<bool>,
 }
 
-/// Work beside the handlers, with a name for errors.
-type Task = (String, BoxFuture<'static, crate::Result>);
+/// What runs beside the gateway's events.
+enum Task {
+    /// Some work, with a name for errors.
+    Work(String, BoxFuture<'static, crate::Result>),
+    Event(Emitted),
+}
 /// What plugins share with their handlers, one value per type.
 type Extensions = HashMap<TypeId, Box<dyn Any + Send + Sync>>;
 type MiddlewareObserver = Box<dyn Fn(&MiddlewareInfo<'_>) + Send + Sync>;
@@ -291,7 +307,24 @@ impl<S> Client<S> {
     /// [`ClientBuilder::on_stop`].
     pub fn spawn(&self, name: impl Into<String>, task: impl Future<Output = crate::Result> + Send + 'static) {
         // Nothing listens anymore once the bot stops.
-        let _ = self.0.tasks.send((name.into(), Box::pin(task)));
+        let _ = self.0.tasks.send(Task::Work(name.into(), Box::pin(task)));
+    }
+
+    /// Hands an event of your own to its handlers from [`ClientBuilder::app_event`] in this process. They run on
+    /// their own, so this does not wait for them.
+    pub fn emit<E: AppEvent>(&self, event: E) {
+        let _ = self.0.tasks.send(Task::Event(Emitted::new(event)));
+    }
+
+    /// Like [`emit`](Self::emit), and also hands it to the other processes of a [`cluster`](crate::cluster). Those
+    /// need a handler from [`ClientBuilder::shared_event`]. Nothing tells whether they got it.
+    pub async fn emit_everywhere<E: AppEvent + Serialize>(&self, event: E) -> Result<(), HubError> {
+        let data = serde_json::to_value(&event).map_err(|error| HubError(error.to_string()))?;
+        self.emit(event);
+        match &self.0.peers {
+            Some(peers) => peers.tell(&format!("{SHARED}{}", E::NAME), data).await,
+            None => Ok(()),
+        }
     }
 
     /// Waits until the bot begins to stop. Handlers that run for long can use this to finish in time.
@@ -303,6 +336,15 @@ impl<S> Client<S> {
     /// Stops the bot. Running handlers get 10 seconds to finish.
     pub fn stop(&self) {
         self.0.stop.send_replace(true);
+    }
+
+    /// Notes that a shard has its guilds, and tells whether all shards of this process do.
+    fn loaded(&self, shard: u32, missing: Vec<GuildId>) -> Emitted {
+        let mut loaded = self.0.loaded.lock().unwrap_or_else(PoisonError::into_inner);
+        loaded.insert(shard);
+        let here = |shard: &ShardInfo| !matches!(shard.status, ShardStatus::Elsewhere | ShardStatus::Stopped);
+        let all = self.0.shards.iter().filter(here).all(|shard| loaded.contains(&shard.id));
+        Emitted::new(GuildsLoaded { shard, all, missing })
     }
 
     pub(crate) fn shared(&self) -> &Shared<S> {

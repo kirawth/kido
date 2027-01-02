@@ -28,3 +28,17 @@ Always give values to `param` and never put them into the path yourself. `param`
 ## Without a bot
 
 `Http` works alone, for example in a script or a web server: `kido::http::Http::new(token)`.
+
+## Long lists
+
+Discord hands out bans, messages, reactions and other lists in pages. The methods of `client.http()` that begin with `all_` get one page after the other, only when it is needed:
+
+<include cwd>samples/src/raw.rs#paged</include>
+
+`.most(500)` stops after this many, `.all()` collects everything in a `Vec`, and the type is also a `Stream`.
+
+For the members of a server there is a faster way through the gateway:
+
+<include cwd>samples/src/raw.rs#members</include>
+
+`.all()` needs the intent for members. `.named(..)` and `.with_ids(..)` do not.

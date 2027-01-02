@@ -130,10 +130,16 @@ impl Connection {
 
     /// Starts a session.
     pub async fn ready(&mut self, session: &str, resume_url: &str, shard: &Value) {
+        self.ready_with(session, resume_url, shard, &[]).await;
+    }
+
+    /// The same for a bot that is in some guilds, which have to follow.
+    pub(crate) async fn ready_with(&mut self, session: &str, resume_url: &str, shard: &Value, guilds: &[Value]) {
+        let guilds: Vec<_> = guilds.iter().map(|id| json!({ "id": id, "unavailable": true })).collect();
         let data = json!({
             "v": 10,
             "user": { "id": APPLICATION_ID.to_string(), "username": "kido", "discriminator": "0", "bot": true },
-            "guilds": [],
+            "guilds": guilds,
             "session_id": session,
             "resume_gateway_url": resume_url,
             "shard": shard,

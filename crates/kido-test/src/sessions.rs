@@ -138,15 +138,20 @@ async fn client(mut connection: Connection, url: String, log: Arc<Log>, concurre
         Some(2) => {
             let shard = first["d"]["shard"][0].as_u64().unwrap();
             identified(&log, shard, concurrency);
-            let (id, number) = {
+            let (id, number, guilds) = {
                 let mut shards = lock(&log.shards);
                 let session = shards.entry(shard).or_default();
                 let number = session.connection + 1;
                 let (id, events) = (format!("{shard}-{number}"), (log.play.greet)(&first));
+                let guilds: Vec<_> = events
+                    .iter()
+                    .filter(|(name, _)| name == "GUILD_CREATE")
+                    .map(|(_, guild)| guild["id"].clone())
+                    .collect();
                 *session = Session { id, events, connection: number, ready: true };
-                (session.id.clone(), number)
+                (session.id.clone(), number, guilds)
             };
-            connection.ready(&id, &url, &first["d"]["shard"]).await;
+            connection.ready_with(&id, &url, &first["d"]["shard"], &guilds).await;
             (shard, number)
         }
         Some(6) => {

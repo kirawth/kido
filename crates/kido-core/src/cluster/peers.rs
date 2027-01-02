@@ -62,6 +62,11 @@ enum Body {
         topic: String,
         data: Value,
     },
+    /// Like a question without an answer.
+    Tell {
+        topic: String,
+        data: Value,
+    },
     Answer {
         to: String,
         number: u64,
@@ -72,7 +77,7 @@ enum Body {
 /// What the bot has to do because of a message.
 pub(crate) enum Task {
     Command { shard: u32, command: Box<GatewayCommand> },
-    Ask { topic: String, data: Value, reply: ReplyTo },
+    Ask { topic: String, data: Value, reply: Option<ReplyTo> },
 }
 
 /// Where an answer goes.
@@ -192,6 +197,12 @@ impl Peers {
         self.send(number, Body::Command { shard, command: Box::new(command) }).await
     }
 
+    /// Tells all other processes something.
+    pub(crate) async fn tell(&self, topic: &str, data: Value) -> Result<(), HubError> {
+        let number = self.0.number.fetch_add(1, Ordering::Relaxed);
+        self.send(number, Body::Tell { topic: topic.to_owned(), data }).await
+    }
+
     pub(crate) async fn answer(&self, reply: ReplyTo, result: Result<Value, String>) {
         let number = self.0.number.fetch_add(1, Ordering::Relaxed);
         if let Err(error) = self.send(number, Body::Answer { to: reply.to, number: reply.number, result }).await {
@@ -262,7 +273,10 @@ impl Listener {
         match letter.body {
             Body::Command { shard, command } => Some(Task::Command { shard, command }),
             Body::Ask { topic, data } => {
-                Some(Task::Ask { topic, data, reply: ReplyTo { to: letter.from, number: letter.number } })
+                Some(Task::Ask { topic, data, reply: Some(ReplyTo { to: letter.from, number: letter.number }) })
+            }
+            Body::Tell { topic, data } => {
+                (letter.from != self.peers.0.id).then_some(Task::Ask { topic, data, reply: None })
             }
             Body::Answer { to, number, result } => {
                 if to == self.peers.0.id

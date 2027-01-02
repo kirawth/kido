@@ -51,8 +51,8 @@ impl<T: Clone> Registry<T> {
         result
     }
 
-    fn add(&self, accept: Accept<T>) -> (u64, mpsc::Receiver<T>) {
-        let (sender, receiver) = mpsc::channel(QUEUE);
+    fn add(&self, accept: Accept<T>, queue: usize) -> (u64, mpsc::Receiver<T>) {
+        let (sender, receiver) = mpsc::channel(queue);
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         self.change(|entries| entries.push(Arc::new(Entry { id, accept, sender })));
         (id, receiver)
@@ -144,8 +144,9 @@ impl<S: State, T, R: Clone + 'static> Collector<S, T, R> {
         accept: Accept<R>,
         read: fn(R) -> Option<T>,
         time: Duration,
+        queue: usize,
     ) -> Self {
-        let (id, receiver) = registry(client).add(accept);
+        let (id, receiver) = registry(client).add(accept, queue);
         Self {
             client: client.clone(),
             registry,
@@ -247,6 +248,7 @@ impl<S: State> Client<S> {
             Box::new(move |ctx| parse_component::<S, C>(ctx).is_some_and(|component| filter(&component, ctx))),
             |ctx| Some((parse_component(&ctx)?, Context::new(ctx, ()))),
             time,
+            QUEUE,
         )
     }
 
@@ -269,6 +271,7 @@ impl<S: State> Client<S> {
             Box::new(move |ctx| is_click(ctx) && filter(&Context::new(ctx.clone(), ()))),
             |ctx| Some(Context::new(ctx, ())),
             time,
+            QUEUE,
         )
     }
 
@@ -278,7 +281,7 @@ impl<S: State> Client<S> {
         time: Duration,
         filter: impl Fn(&BaseContext<S>) -> bool + Send + Sync + 'static,
     ) -> Collector<S, BaseContext<S>> {
-        Collector::new(self, |client| &client.shared().collectors.interactions, Box::new(filter), Some, time)
+        Collector::new(self, |client| &client.shared().collectors.interactions, Box::new(filter), Some, time, QUEUE)
     }
 
     /// Collects submitted forms for some time. They no longer reach the modal's own handler, so it does
@@ -294,6 +297,7 @@ impl<S: State> Client<S> {
             Box::new(move |ctx| matches!(parse_modal::<S, M>(ctx), Some(Ok(form)) if filter(&form, ctx))),
             |ctx| Some((parse_modal(&ctx)?.ok()?, Context::new(ctx, ()))),
             time,
+            QUEUE,
         )
     }
 
@@ -318,6 +322,24 @@ impl<S: State> Client<S> {
         time: Duration,
         filter: impl Fn(&E) -> bool + Send + Sync + 'static,
     ) -> EventCollector<S, E> {
+        self.collect_with(time, filter, QUEUE)
+    }
+
+    /// Like [`collect`](Self::collect), for events that come in large numbers and must not get lost.
+    pub(crate) fn collect_many<E: Event>(
+        &self,
+        time: Duration,
+        filter: impl Fn(&E) -> bool + Send + Sync + 'static,
+    ) -> EventCollector<S, E> {
+        self.collect_with(time, filter, 4096)
+    }
+
+    fn collect_with<E: Event>(
+        &self,
+        time: Duration,
+        filter: impl Fn(&E) -> bool + Send + Sync + 'static,
+        queue: usize,
+    ) -> EventCollector<S, E> {
         if !E::INTENTS.is_empty() && !self.shared().intents.intersects(E::INTENTS) {
             tracing::warn!("collecting {} without an intent for it, so none will arrive", E::KIND.name());
         }
@@ -328,6 +350,7 @@ impl<S: State> Client<S> {
             Box::new(move |(kind, event): &Collected| *kind == E::KIND && event.downcast_ref().is_some_and(&filter)),
             |(_, event)| event.downcast().ok(),
             time,
+            queue,
         );
         collector.kind = Some(E::KIND);
         collector

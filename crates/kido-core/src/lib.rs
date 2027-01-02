@@ -11,6 +11,7 @@
 //!   the framework above.
 
 mod access;
+pub mod app_event;
 pub mod cache;
 pub mod client;
 pub mod cluster;
@@ -29,6 +30,7 @@ pub mod endpoint;
 pub mod gateway;
 pub mod handler;
 pub mod http;
+pub mod invites;
 pub mod middleware;
 pub mod modal;
 pub mod model;

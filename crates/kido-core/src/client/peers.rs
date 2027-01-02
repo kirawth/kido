@@ -87,7 +87,13 @@ pub(super) async fn run<S: State>(client: Client<S>, questions: Questions<S>) {
                 let (answer, peers) = (answer(client.clone(), data), peers.clone());
                 running.spawn(async move {
                     let result = catch_panic(answer).await.map_err(|error| error.to_string());
-                    peers.answer(reply, result).await;
+                    match (reply, result) {
+                        (Some(reply), result) => peers.answer(reply, result).await,
+                        (None, Err(error)) => {
+                            tracing::warn!(%error, topic, "could not handle a message of another process")
+                        }
+                        (None, Ok(_)) => {}
+                    }
                 });
             }
         }
