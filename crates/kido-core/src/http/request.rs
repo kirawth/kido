@@ -13,8 +13,9 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use super::route::{ESCAPED, Route};
+use super::upload::Payload;
 use super::{Http, HttpError};
-use crate::model::body::{AllowedMentions, MessageBody};
+use crate::model::body::{AllowedMentions, MessageBody, Source};
 use crate::model::{File, parse};
 
 type Decode<T> = fn(StatusCode, &Bytes) -> Result<T, serde_json::Error>;
@@ -63,7 +64,7 @@ pub(super) struct Content {
     pub query: String,
     pub reason: Option<HeaderValue>,
     pub content_type: Option<HeaderValue>,
-    pub body: Bytes,
+    pub body: Payload,
     /// Whether Discord does it only once, even if it gets the request twice.
     pub once: bool,
 }
@@ -260,7 +261,7 @@ impl Content {
             return self.json(&body);
         }
         let mut form = Form::new();
-        form.json("payload_json", &serde_json::to_vec(&body).map_err(HttpError::Serialize)?);
+        form.json("payload_json", serde_json::to_vec(&body).map_err(HttpError::Serialize)?);
         for (index, file) in files.iter().enumerate() {
             form.file(&format!("files[{index}]"), file);
         }
@@ -305,29 +306,38 @@ pub(crate) fn encode(object: &impl Serialize) -> Result<String, HttpError> {
 /// A `multipart/form-data` body.
 pub(super) struct Form {
     boundary: String,
-    body: Vec<u8>,
+    /// What is done, and then what is not in there yet.
+    parts: Payload,
+    text: Vec<u8>,
 }
 
 impl Form {
     pub fn new() -> Self {
         // 128 random bits cannot turn up inside a file by accident.
-        Self { boundary: format!("kido-{:032x}", fastrand::u128(..)), body: Vec::new() }
+        let boundary = format!("kido-{:032x}", fastrand::u128(..));
+        Self { boundary, parts: Payload::default(), text: Vec::new() }
     }
 
-    fn part(&mut self, name: &str, extra: impl Display, content: &[u8]) {
+    fn part(&mut self, name: &str, extra: impl Display, content: Source) {
         let head = format!("--{}\r\nContent-Disposition: form-data; name=\"{name}\"{extra}\r\n\r\n", self.boundary);
-        self.body.reserve(head.len() + content.len() + 2);
-        self.body.extend_from_slice(head.as_bytes());
-        self.body.extend_from_slice(content);
-        self.body.extend_from_slice(b"\r\n");
+        self.text.extend_from_slice(head.as_bytes());
+        match content {
+            // Not worth a piece of its own.
+            Source::Bytes(bytes) if bytes.len() < 4096 => self.text.extend_from_slice(&bytes),
+            content => {
+                self.parts.push(Source::Bytes(std::mem::take(&mut self.text).into()));
+                self.parts.push(content);
+            }
+        }
+        self.text.extend_from_slice(b"\r\n");
     }
 
     pub fn text(&mut self, name: &str, text: &str) {
-        self.part(name, "", text.as_bytes());
+        self.part(name, "", Source::Bytes(text.to_owned().into()));
     }
 
-    fn json(&mut self, name: &str, json: &[u8]) {
-        self.part(name, "\r\nContent-Type: application/json", json);
+    fn json(&mut self, name: &str, json: Vec<u8>) {
+        self.part(name, "\r\nContent-Type: application/json", Source::Bytes(json.into()));
     }
 
     pub fn file(&mut self, name: &str, file: &File) {
@@ -336,13 +346,14 @@ impl Form {
         self.part(
             name,
             format_args!("; filename=\"{filename}\"\r\nContent-Type: application/octet-stream"),
-            &file.bytes,
+            file.source.clone(),
         );
     }
 
-    fn finish(mut self) -> Bytes {
-        self.body.extend_from_slice(format!("--{}--\r\n", self.boundary).as_bytes());
-        self.body.into()
+    fn finish(mut self) -> Payload {
+        self.text.extend_from_slice(format!("--{}--\r\n", self.boundary).as_bytes());
+        self.parts.push(Source::Bytes(self.text.into()));
+        self.parts
     }
 }
 

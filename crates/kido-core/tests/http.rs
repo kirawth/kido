@@ -284,3 +284,24 @@ async fn the_observer_sees_every_attempt() {
     http.get_channel(CHANNEL).await.unwrap();
     assert_eq!(*seen.lock().unwrap(), ["GET /channels/{channel_id} Some(500)", "GET /channels/{channel_id} Some(200)"]);
 }
+
+#[tokio::test]
+async fn files_are_read_from_the_disk_and_read_again_after_an_error() {
+    let (discord, http) = start().await;
+    let path = std::env::temp_dir().join(format!("kido-upload-{}.bin", std::process::id()));
+    let content: Vec<u8> = (0..3_000_000_u32).map(|number| number as u8).collect();
+    std::fs::write(&path, &content).unwrap();
+    discord.rest.next(Reply::status(502));
+    discord.rest.always("POST", "/channels/5/messages", Reply::json(json!({ "id": "9", "channel_id": "5" })));
+
+    let message = CreateMessage::new().file(File::open(&path).await.unwrap().name("big.bin"));
+    http.create_message(CHANNEL, message).await.unwrap();
+    let requests = discord.rest.received("POST", "/channels/5/messages");
+    assert_eq!(requests.len(), 2);
+    for request in requests {
+        assert!(request.body.windows(content.len()).any(|part| part == content), "the whole file arrives");
+        assert_eq!(request.header("content-length"), Some(request.body.len().to_string().as_str()));
+    }
+    std::fs::remove_file(&path).unwrap();
+    assert!(File::open(&path).await.is_err(), "a missing file is an error at once");
+}

@@ -18,6 +18,7 @@ mod landing;
 mod languages;
 mod later;
 mod lavalink;
+mod messages;
 mod middleware;
 mod migrating;
 mod modals;

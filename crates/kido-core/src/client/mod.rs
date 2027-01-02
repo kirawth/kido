@@ -63,6 +63,7 @@ use crate::settings::SettingsCache;
 use crate::signature::Signer;
 use crate::stash::AnyStash;
 use crate::storage::AnyStorage;
+use crate::style::Style;
 use crate::{BoxFuture, Error, webhooks};
 use prefixes::PrefixRules;
 use register::{CommandIds, Target};
@@ -117,6 +118,7 @@ pub(crate) struct Shared<S> {
     pub signer: Signer,
     on_denied: DeniedHook<S>,
     pub language: Option<LanguageHook<S>>,
+    pub style: Option<Style>,
     pub premium_unlocked: bool,
     middleware_observers: Vec<MiddlewareObserver>,
     stop: watch::Sender<bool>,
@@ -398,6 +400,11 @@ impl<S> Client<S> {
 
     pub(crate) fn cooldowns(&self) -> &dyn AnyCooldowns {
         &*self.0.cooldowns
+    }
+
+    /// The style, if the bot has one of its own.
+    pub(crate) fn own_style(&self) -> Option<&Style> {
+        self.0.style.as_ref()
     }
 
     /// Tells the user why something did not run.

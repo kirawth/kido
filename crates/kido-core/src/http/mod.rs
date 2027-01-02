@@ -15,6 +15,7 @@ mod raw;
 mod request;
 mod route;
 mod together;
+mod upload;
 mod user;
 
 use std::fmt::Display;
@@ -22,7 +23,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use http_body_util::{BodyExt, Full, Limited};
+use http_body_util::{BodyExt, Limited};
 use hyper::HeaderMap;
 use hyper::header::{AUTHORIZATION, CONTENT_TYPE, HeaderValue, USER_AGENT};
 use hyper_rustls::HttpsConnector;
@@ -49,6 +50,7 @@ use request::Parts;
 pub(crate) use request::{Builder, encode};
 use route::Route;
 use together::Together;
+use upload::{Outgoing, Payload};
 
 const BASE_URL: &str = "https://discord.com/api/v10";
 const AGENT: &str = concat!("DiscordBot (https://github.com/kirawth/kido, ", env!("CARGO_PKG_VERSION"), ")");
@@ -61,7 +63,7 @@ const MAX_ANSWER: usize = 64 * 1024 * 1024;
 pub struct Http(Arc<Inner>);
 
 struct Inner {
-    client: Client<HttpsConnector<HttpConnector>, Full<Bytes>>,
+    client: Client<HttpsConnector<HttpConnector>, Outgoing>,
     limiter: RateLimiter,
     token: Option<HeaderValue>,
     base_url: Box<str>,
@@ -412,7 +414,8 @@ impl Http {
     }
 
     /// Sends a request to another service over the same connections, without the token of the bot.
-    pub(crate) async fn send_elsewhere(&self, request: hyper::Request<Full<Bytes>>) -> Result<StatusCode, HttpError> {
+    pub(crate) async fn send_elsewhere(&self, request: hyper::Request<Bytes>) -> Result<StatusCode, HttpError> {
+        let request = request.map(|body| Payload::from(body).to_body());
         let answer = tokio::time::timeout(self.0.timeout, self.0.client.request(request)).await;
         let answer = answer.map_err(|_| HttpError::Timeout)?;
         Ok(answer.map_err(|error| HttpError::Connection(error.into()))?.status())
@@ -434,7 +437,7 @@ impl Http {
         if let Some(reason) = &parts.content.reason {
             request = request.header("x-audit-log-reason", reason);
         }
-        let request = request.body(Full::new(parts.content.body.clone())).map_err(before_sending)?;
+        let request = request.body(parts.content.body.to_body()).map_err(before_sending)?;
 
         let exchange = async {
             let answer =
@@ -449,7 +452,7 @@ impl Http {
                 .map_err(|error| Failure { error: HttpError::Connection(error), sent: true })?;
             Ok((head.status, head.headers, body.to_bytes()))
         };
-        tokio::time::timeout(self.0.timeout, exchange)
+        tokio::time::timeout(self.0.timeout + parts.content.body.extra_time(), exchange)
             .await
             .unwrap_or(Err(Failure { error: HttpError::Timeout, sent: true }))
     }

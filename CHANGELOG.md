@@ -129,6 +129,9 @@ New:
 - Screens: a type that holds a value, draws a message from it and says what its buttons do. Kido stores it, so the buttons go on working after a restart. `ctx.show(..)`, `client.send_screen(..)` and `client.change_screen(..)`
 - `ctx.try_again(form, "…")` in a modal says what is wrong, and opens the form again with everything that was typed. `ModalForm::fill` does the same by hand
 - `dialog::Steps` asks with several forms in a row, for more than five inputs
+- `Template` reads the JSON of a message or an export of Discohook, and fills gaps such as `{user.mention}` and `{server.name}`. Names of users can contain neither markup nor mentions. `to_discohook` writes it again
+- `ClientBuilder::style` sets the color of the bot, and the color and emoji of `ctx.success(..)`, `ctx.info(..)`, `ctx.warning(..)` and `ctx.error(..)`. What Kido says itself then looks the same
+- `File::open` and `File::stream` read a file while it is sent, so a large one does not have to fit into the memory. Uploads get more time by their size
 
 Changed:
 
@@ -172,6 +175,7 @@ Fixed:
 - Prefix commands with `nsfw` work in threads of age-restricted channels
 - Prefix commands with `nsfw` work in direct messages
 - `GameDirectMessage` with components can be read. Before, the event was lost
+- `ClientBuilder::state` no longer forgets what was set before it: the storage, the clock, `keep_sessions`, `auto_reshard`, `slow_after`, `observe_requests` and some rules for prefixes. Hooks before it, such as `on_error`, are now an error instead of being dropped
 
 ## 3.0.0
 

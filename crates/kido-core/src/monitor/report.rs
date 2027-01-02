@@ -4,7 +4,6 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use bytes::Bytes;
-use http_body_util::Full;
 use hyper::Method;
 use hyper::header::CONTENT_TYPE;
 use serde_json::json;
@@ -260,7 +259,7 @@ impl Sentry {
                 "x-sentry-auth",
                 format!("Sentry sentry_version=7, sentry_client=kido/{version}, sentry_key={}", self.key),
             )
-            .body(Full::new(Bytes::from(body)))?;
+            .body(Bytes::from(body))?;
         let status = client.http().send_elsewhere(request).await?;
         if status.is_success() { Ok(()) } else { Err(format!("Sentry answered with {status}").into()) }
     }

@@ -51,7 +51,9 @@ pub mod settings;
 mod signature;
 pub mod stash;
 pub mod storage;
+pub mod style;
 pub mod switches;
+pub mod template;
 pub mod text;
 #[cfg(feature = "voice")]
 pub mod voice;

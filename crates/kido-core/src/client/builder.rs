@@ -56,6 +56,7 @@ use crate::settings;
 use crate::signature::Signer;
 use crate::stash::{AnyStash, InMemoryStash, StashStore};
 use crate::storage::{AnyStorage, InMemoryStorage, Storage};
+use crate::style::Style;
 use crate::{BoxFuture, Error, Result};
 
 /// Handlers that may run at the same time by default.
@@ -87,11 +88,12 @@ pub struct ClientBuilder<S> {
     auto_defer: bool,
     check_autocomplete: bool,
     on_finish: Vec<FinishHook<S>>,
-    on_error: ErrorHook<S>,
+    on_error: Option<ErrorHook<S>>,
     error_observers: Vec<ErrorObserver<S>>,
     slow_after: Option<Duration>,
-    on_denied: DeniedHook<S>,
+    on_denied: Option<DeniedHook<S>>,
     language: Option<LanguageHook<S>>,
+    style: Option<Style>,
     premium_unlocked: bool,
     prefixes: PrefixRules<S>,
     on_unknown: Option<UnknownHook<S>>,
@@ -138,49 +140,119 @@ impl ClientBuilder<()> {
 
     /// Sets the data that handlers share, such as a database pool. Call it before adding handlers.
     pub fn state<S: State>(self, state: S) -> ClientBuilder<S> {
-        let mut builder = ClientBuilder::with_state(self.token, state);
-        builder.problems = self.problems;
-        if !self.routes.is_empty()
-            || !self.events.is_empty()
-            || !self.with_old.is_empty()
-            || !self.app_events.is_empty()
-            || !self.middleware.is_empty()
-            || !self.switches.is_empty()
-            || !self.start_hooks.is_empty()
-            || !self.questions.is_empty()
-            || self.prefixes.ask.is_some()
-            || self.prefixes.optional.is_some()
-            || self.on_unknown.is_some()
-            || !self.on_finish.is_empty()
-            || self.on_other.is_some()
+        // All fields by name, so that a new one cannot be forgotten.
+        let Self {
+            token,
+            api_url,
+            http,
+            mentions,
+            state: _,
+            routes,
+            events,
+            with_old,
+            app_events,
+            old_checks,
+            middleware,
+            switches,
+            answer_expired,
+            auto_defer,
+            check_autocomplete,
+            on_finish,
+            on_error,
+            error_observers,
+            slow_after,
+            on_denied,
+            language,
+            style,
+            premium_unlocked,
+            prefixes,
+            on_unknown,
+            wanted,
+            caches,
+            cooldowns,
+            stash,
+            storage,
+            clock,
+            kinds,
+            every,
+            signing_key,
+            extensions,
+            intents,
+            presence,
+            gateway,
+            cluster,
+            questions,
+            shards,
+            keep_sessions,
+            auto_reshard,
+            max_handlers,
+            target,
+            on_other,
+            register,
+            request_observers,
+            middleware_observers,
+            start_hooks,
+            stop_hooks,
+            mut problems,
+        } = self;
+        if !routes.is_empty()
+            || !events.is_empty()
+            || !with_old.is_empty()
+            || !app_events.is_empty()
+            || !middleware.is_empty()
+            || !switches.is_empty()
+            || !on_finish.is_empty()
+            || on_error.is_some()
+            || !error_observers.is_empty()
+            || on_denied.is_some()
+            || language.is_some()
+            || on_unknown.is_some()
+            || !kinds.is_empty()
+            || !every.is_empty()
+            || !questions.is_empty()
+            || on_other.is_some()
+            || !start_hooks.is_empty()
+            || !stop_hooks.is_empty()
+            || prefixes.ask.is_some()
+            || prefixes.optional.is_some()
         {
-            builder
-                .problems
-                .push("`state` has to be called before commands, components, events and plugins are added".into());
+            problems.push("`state` has to be called before handlers, hooks and plugins are added".into());
         }
-        builder.api_url = self.api_url;
-        builder.http = self.http;
-        builder.answer_expired = self.answer_expired;
-        builder.auto_defer = self.auto_defer;
-        builder.check_autocomplete = self.check_autocomplete;
-        builder.mentions = self.mentions;
-        builder.caches = self.caches;
-        builder.cooldowns = self.cooldowns;
-        builder.extensions = self.extensions;
-        builder.stash = self.stash;
-        builder.signing_key = self.signing_key;
-        builder.prefixes.fixed = self.prefixes.fixed;
-        builder.prefixes.mention = self.prefixes.mention;
-        builder.prefixes.ignore_case = self.prefixes.ignore_case;
-        builder.intents = self.intents;
-        builder.presence = self.presence;
-        builder.gateway = self.gateway;
-        builder.cluster = self.cluster;
-        builder.shards = self.shards;
-        builder.max_handlers = self.max_handlers;
-        builder.target = self.target;
-        builder.register = self.register;
-        builder
+        ClientBuilder {
+            prefixes: prefixes.for_state(),
+            problems,
+            wanted,
+            old_checks,
+            api_url,
+            http,
+            mentions,
+            answer_expired,
+            auto_defer,
+            check_autocomplete,
+            slow_after,
+            style,
+            premium_unlocked,
+            caches,
+            cooldowns,
+            stash,
+            storage,
+            clock,
+            signing_key,
+            extensions,
+            intents,
+            presence,
+            gateway,
+            cluster,
+            shards,
+            keep_sessions,
+            auto_reshard,
+            max_handlers,
+            target,
+            register,
+            request_observers,
+            middleware_observers,
+            ..ClientBuilder::with_state(token, state)
+        }
     }
 }
 
@@ -203,11 +275,12 @@ impl<S: State> ClientBuilder<S> {
             auto_defer: true,
             check_autocomplete: true,
             on_finish: Vec::new(),
-            on_error: Box::new(|ctx, error| Box::pin(default_error_hook(ctx, error))),
+            on_error: None,
             error_observers: Vec::new(),
             slow_after: Some(SLOW_AFTER),
-            on_denied: Box::new(|ctx, denied| Box::pin(default_denied_hook(ctx, denied))),
+            on_denied: None,
             language: None,
+            style: None,
             premium_unlocked: false,
             prefixes: PrefixRules::default(),
             on_unknown: None,
@@ -538,6 +611,13 @@ impl<S: State> ClientBuilder<S> {
         self
     }
 
+    /// Gives the bot a [look](crate::style): its color, and cards for success, warnings and errors. What Kido says itself
+    /// is a card too then.
+    pub fn style(mut self, style: Style) -> Self {
+        self.style = Some(style);
+        self
+    }
+
     /// Replaces what happens when a handler returns an error or panics.
     ///
     /// Without it, the error is logged and the user is told that something went wrong.
@@ -546,7 +626,7 @@ impl<S: State> ClientBuilder<S> {
         F: Fn(ErrorContext<S>, Error) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = ()> + Send + 'static,
     {
-        self.on_error = Box::new(move |ctx, error| Box::pin(hook(ctx, error)));
+        self.on_error = Some(Box::new(move |ctx, error| Box::pin(hook(ctx, error))));
         self
     }
 
@@ -559,7 +639,7 @@ impl<S: State> ClientBuilder<S> {
         F: Fn(BaseContext<S>, Denied) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result> + Send + 'static,
     {
-        self.on_denied = Box::new(move |ctx, denied| Box::pin(hook(ctx, denied)));
+        self.on_denied = Some(Box::new(move |ctx, denied| Box::pin(hook(ctx, denied))));
         self
     }
 
@@ -1205,8 +1285,11 @@ impl<S: State> ClientBuilder<S> {
             clock: self.clock,
             planned: Default::default(),
             signer: Signer::new(&signing_key),
-            on_denied: self.on_denied,
+            on_denied: self
+                .on_denied
+                .unwrap_or_else(|| Box::new(|ctx, denied| Box::pin(default_denied_hook(ctx, denied)))),
             language: self.language,
+            style: self.style,
             premium_unlocked: self.premium_unlocked,
             middleware_observers: self.middleware_observers,
             stop,
@@ -1230,7 +1313,7 @@ impl<S: State> ClientBuilder<S> {
             app_events: self.app_events,
             middleware: self.middleware,
             switches: self.switches,
-            on_error: self.on_error,
+            on_error: self.on_error.unwrap_or_else(|| Box::new(|ctx, error| Box::pin(default_error_hook(ctx, error)))),
             error_observers: self.error_observers,
             slow_after: self.slow_after,
             on_unknown: self.on_unknown,
@@ -1287,7 +1370,12 @@ async fn default_error_hook<S: State>(ctx: ErrorContext<S>, error: Error) {
 }
 
 async fn default_denied_hook<S: State>(ctx: BaseContext<S>, denied: Denied) -> Result {
-    let mut message = CreateMessage::new().content(denied.to_string()).allowed_mentions(AllowedMentions::none());
+    let message = match (ctx.client().own_style(), &denied) {
+        (None, _) => CreateMessage::new().content(denied.to_string()),
+        (Some(style), Denied::Failed(_)) => style.error(denied.to_string()).into(),
+        (Some(style), _) => style.warning(denied.to_string()).into(),
+    };
+    let mut message = message.allowed_mentions(AllowedMentions::none());
     if let Denied::NotPremium(sku) = denied {
         message = message.component(ActionRow::new([Button::premium(sku)]));
     }

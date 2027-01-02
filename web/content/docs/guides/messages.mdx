@@ -1,0 +1,57 @@
+---
+title: Messages
+description: One look for the whole bot, messages that admins write themselves, and files.
+---
+
+`ctx.reply(..)` takes a text, an embed, a container or a whole `CreateMessage`. This page is about what goes beyond that. For text and mentions, see [commands](/docs/guides/commands#text).
+
+## One look
+
+A style is the color of your bot, with an emoji and a color each for success, information, warnings and errors:
+
+<include cwd>samples/src/messages.rs#style</include>
+
+Then the context has an answer for each:
+
+<include cwd>samples/src/messages.rs#cards</include>
+
+`ctx.warning` and `ctx.error` are only for the user of the command. If the bot has a style, what Kido says itself looks the same, such as that a permission is missing. The [words](/docs/guides/middleware#in-your-words) are still up to you.
+
+## Messages from others
+
+Many bots let the admins of a server write a message, such as a welcome. A `Template` is a message with gaps:
+
+```json
+{
+  "content": "Welcome {user.mention}!",
+  "embeds": [{ "title": "You are in {server.name} now", "thumbnail": { "url": "{user.avatar}" } }]
+}
+```
+
+<include cwd>samples/src/messages.rs#welcome</include>
+
+| Method of `Values` | Gaps |
+| --- | --- |
+| `user`, `member` | `user.mention`, `user.name`, `user.username`, `user.id`, `user.avatar` |
+| `server` | `server.name`, `server.id`, `server.icon` |
+| `channel` | `channel.mention`, `channel.id` |
+| `text("count", 5)` | One of your own. Shown as it is, without markup |
+| `markup("rank", "**Gold**")` | One of your own with markup. Nothing in it may come from a user |
+
+A name cannot do harm: its markup has no effect, and braces in it are not filled in. Buttons that do more than open a link are refused, because a made-up custom ID could run something of your bot. For messages of your own, `from_own_json` allows them.
+
+`template.names()` lists the gaps, so you can tell an admin about a typo. Gaps without a value stay as they are.
+
+## Discohook
+
+`Template::from_json` also reads what the website [Discohook](https://discohook.app) exports, and `to_discohook` writes it. `Template::all` reads a backup with several messages.
+
+To write a message of your bot as a template, use `Template::try_from(&message)`.
+
+## Files
+
+<include cwd>samples/src/messages.rs#files</include>
+
+`File::open` reads the file while it is sent, in small pieces. So a video does not have to fit into the memory. `File::stream` does the same with anything else that can be read, such as a download. Large files may take longer than the usual 30 seconds.
+
+Never make a path out of what a user typed, or they can read any file of your computer.

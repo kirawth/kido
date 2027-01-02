@@ -89,6 +89,14 @@ struct Remembered {
     sweep_at: usize,
 }
 
+impl<S> PrefixRules<S> {
+    /// The same rules for a bot with other data, without the hooks that use it.
+    pub fn for_state<T>(self) -> PrefixRules<T> {
+        let Self { fixed, ask: _, optional: _, mention, ignore_case, ask_missing, bots, habits, remembered: _ } = self;
+        PrefixRules { fixed, mention, ignore_case, ask_missing, bots, habits, ..PrefixRules::default() }
+    }
+}
+
 impl<S> Default for PrefixRules<S> {
     fn default() -> Self {
         Self {

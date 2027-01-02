@@ -128,7 +128,7 @@ impl RawRequest {
         self.change(|content| {
             let invalid = |_| HttpError::InvalidRoute("the content type is not a valid header".into());
             content.content_type = Some(HeaderValue::from_str(content_type).map_err(invalid)?);
-            content.body = body.into();
+            content.body = body.into().into();
             Ok(())
         })
     }

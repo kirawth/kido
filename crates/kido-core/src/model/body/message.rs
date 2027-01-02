@@ -1,22 +1,100 @@
+use std::io;
+use std::path::PathBuf;
+use std::pin::Pin;
+use std::sync::Arc;
+
 use bytes::Bytes;
 use serde::{Serialize, Serializer};
+use tokio::io::AsyncRead;
 
 use super::validate::{ValidationError, validate_message};
 use super::*;
+use crate::BoxFuture;
 use crate::model::component::AnyComponent;
 
 /// A file to upload.
 #[derive(Clone, PartialEq, Eq)]
 pub struct File {
     pub(crate) name: String,
-    pub(crate) bytes: Bytes,
+    pub(crate) source: Source,
     pub(crate) description: Option<String>,
+}
+
+/// Something that is read while it is sent.
+pub(crate) type Reader = Pin<Box<dyn AsyncRead + Send>>;
+
+/// Where the content of a file comes from.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) enum Source {
+    Bytes(Bytes),
+    Open(Open),
+}
+
+/// Opens something to read. A request that has to be repeated opens it again.
+#[derive(Clone)]
+pub(crate) struct Open {
+    pub size: Option<u64>,
+    pub open: Arc<dyn Fn() -> BoxFuture<'static, io::Result<Reader>> + Send + Sync>,
+}
+
+impl PartialEq for Open {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.open, &other.open)
+    }
+}
+
+impl Eq for Open {}
+
+impl Source {
+    /// The number of bytes, if it is known.
+    pub fn size(&self) -> Option<u64> {
+        match self {
+            Self::Bytes(bytes) => Some(bytes.len() as u64),
+            Self::Open(Open { size, .. }) => *size,
+        }
+    }
 }
 
 impl File {
     /// A file with a name and content.
     pub fn new(name: impl Into<String>, bytes: impl Into<Bytes>) -> Self {
-        Self { name: name.into(), bytes: bytes.into(), description: None }
+        Self { name: name.into(), source: Source::Bytes(bytes.into()), description: None }
+    }
+
+    /// A file from the disk, with its name. It is read piece by piece while it is sent, so a large one needs no memory.
+    ///
+    /// The path must not come from a user, who could otherwise read any file.
+    pub async fn open(path: impl Into<PathBuf>) -> io::Result<Self> {
+        let path = path.into();
+        let size = tokio::fs::metadata(&path).await?.len();
+        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        Ok(Self::stream(name, Some(size), move || tokio::fs::File::open(path.clone())))
+    }
+
+    /// Anything that can be read, such as a download. It is read piece by piece while it is sent.
+    ///
+    /// Kido calls `open` for each attempt, and mostly there is only one. If you know the size in bytes, say it. It has
+    /// to be right.
+    pub fn stream<R, Fut>(
+        name: impl Into<String>,
+        size: Option<u64>,
+        open: impl Fn() -> Fut + Send + Sync + 'static,
+    ) -> Self
+    where
+        R: AsyncRead + Send + 'static,
+        Fut: Future<Output = io::Result<R>> + Send + 'static,
+    {
+        let open = move || {
+            let opening = open();
+            Box::pin(async move { Ok(Box::pin(opening.await?) as Reader) }) as BoxFuture<'static, _>
+        };
+        Self { name: name.into(), source: Source::Open(Open { size, open: Arc::new(open) }), description: None }
+    }
+
+    /// Gives it another name.
+    pub fn name(mut self, name: impl Into<String>) -> Self {
+        self.name = name.into();
+        self
     }
 
     /// Adds alt text.
@@ -28,7 +106,10 @@ impl File {
 
 impl std::fmt::Debug for File {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "File({:?}, {} bytes)", self.name, self.bytes.len())
+        match self.source.size() {
+            Some(size) => write!(f, "File({:?}, {size} bytes)", self.name),
+            None => write!(f, "File({:?})", self.name),
+        }
     }
 }
 
