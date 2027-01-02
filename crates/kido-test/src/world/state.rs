@@ -653,6 +653,9 @@ impl State {
                 self.event("CHANNEL_DELETE", removed.clone());
                 Ok(removed)
             }
+            ("GET", ["permissions", "member", id]) => {
+                Ok(json!({ "permissions": self.permissions(id, channel).to_string() }))
+            }
             ("PUT" | "DELETE", ["permissions", id]) => {
                 let found = self.channels.get_mut(channel).unwrap();
                 let overwrites = found["permission_overwrites"].as_array_mut().unwrap();
