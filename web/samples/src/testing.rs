@@ -79,3 +79,25 @@ mod tests {
     }
 }
 // #endregion
+
+mod played {
+    use kido::prelude::*;
+    use kido_test::TestDiscord;
+
+    fn bot(token: &str) -> kido::client::ClientBuilder<()> {
+        Client::builder(token).command::<super::Give>()
+    }
+
+    // #region play
+    #[tokio::test]
+    async fn nothing_goes_wrong_anymore() -> kido::Result {
+        let discord = TestDiscord::start().await;
+        let _bot =
+            bot(discord.token()).api_url(discord.url()).start().await?;
+        let recording = std::fs::read_to_string("bugs/ERR-7K2F.jsonl")?;
+        let shown = discord.play(&recording).await;
+        assert!(!shown.iter().any(|text| text.contains("went wrong")));
+        Ok(())
+    }
+    // #endregion
+}

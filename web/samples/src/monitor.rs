@@ -5,6 +5,7 @@ use std::time::Duration;
 use kido::client::ClientBuilder;
 use kido::monitor::{ErrorReports, Monitor, timed};
 use kido::prelude::*;
+use kido::record::Recorder;
 
 fn pages(token: &str, key: String) -> ClientBuilder<()> {
     // #region pages
@@ -60,3 +61,9 @@ impl Run<Database> for Points {
     }
 }
 // #endregion
+
+fn record(token: &str) -> ClientBuilder<()> {
+    // #region record
+    Client::builder(token).plugin(Recorder::on_error("bugs", 500))
+    // #endregion
+}

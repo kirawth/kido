@@ -3,17 +3,20 @@
 mod picture;
 mod slash;
 mod state;
+mod window;
 
 use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 use tokio::sync::watch;
 
+use crate::gateway::recorded;
 use crate::sessions::Play;
 use crate::{APPLICATION_ID, FakeDiscord, Reply, Rest, Sessions};
 use state::{EPHEMERAL, Interaction, Origin, Shown, State, What};
+pub use window::Window;
 
 /// How long a user waits for the bot before the test fails.
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -38,7 +41,8 @@ struct World {
 
 impl World {
     fn lock(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap()
+        // What Discord would not allow is a panic, which the browser window only shows.
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -72,6 +76,11 @@ impl TestDiscord {
             reply
         });
         Self { world, sessions }
+    }
+
+    /// The same server.
+    fn again(&self) -> Self {
+        Self { world: self.world.clone(), sessions: self.sessions.clone() }
     }
 
     /// A token for the bot. It is not a real one.
@@ -157,6 +166,54 @@ impl TestDiscord {
     pub async fn event(&self, name: &str, data: Value) {
         self.connected().await;
         self.change(|state| state.event(name, data));
+    }
+
+    /// Sends what a `Recorder` of Kido has written to the bot, and returns what the bot showed, as
+    /// [pictures](Answer::picture).
+    ///
+    /// The first server of the recording becomes the one here. Channels and messages are made up when they turn up, so
+    /// the bot can answer. After a command, a click or a form, this waits until the bot has answered, for 5 seconds at
+    /// most.
+    pub async fn play(&self, recording: &str) -> Vec<String> {
+        self.connected().await;
+        let from = self.world.lock().shown.len();
+        let guild = recorded(recording).find_map(|(name, data)| {
+            let key = if name.starts_with("GUILD_CREATE") { "id" } else { "guild_id" };
+            data[key].as_str().map(str::to_owned)
+        });
+        let recording = match guild {
+            Some(guild) => recording.replace(&guild, &self.guild_id()),
+            None => recording.to_owned(),
+        };
+        for (name, data) in recorded(&recording) {
+            let origin = self.change(|state| state.play(&name, data));
+            let Some(origin) = origin else { continue };
+            let answered = async {
+                let mut changed = self.world.changed.subscribe();
+                while !self
+                    .world
+                    .lock()
+                    .shown
+                    .iter()
+                    .any(|shown| shown.origin == origin && !matches!(shown.what, What::Thinking))
+                {
+                    let _ = tokio::time::timeout(Duration::from_millis(20), changed.changed()).await;
+                }
+            };
+            let _ = tokio::time::timeout(Duration::from_secs(5), answered).await;
+        }
+        // What was said without an interaction has no end, so this waits for silence.
+        let mut count = usize::MAX;
+        while std::mem::replace(&mut count, self.world.lock().shown.len()) != count {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+        let state = self.world.lock();
+        let pictures = state.shown.iter().skip(from).filter_map(|shown| match &shown.what {
+            What::Message(id) | What::Change(id) => Some(picture::draw(state.messages.get(id)?)),
+            What::Form(form) => Some(picture::draw(form)),
+            _ => None,
+        });
+        pictures.collect()
     }
 
     /// Answers the next requests with an error, such as 500, whatever they are.
@@ -597,8 +654,13 @@ impl<'a> User<'a> {
                 interaction["message"] = message.clone();
             }
             let message = message.and_then(|message| message["id"].as_str().map(str::to_owned));
-            let entry =
-                Interaction { id: id.clone(), channel: self.channel.clone(), message, ..Interaction::default() };
+            let entry = Interaction {
+                id: id.clone(),
+                user: self.id.clone(),
+                channel: self.channel.clone(),
+                message,
+                ..Interaction::default()
+            };
             state.interactions.insert(token, entry);
             state.event("INTERACTION_CREATE", interaction);
             (id, state.shown.len())

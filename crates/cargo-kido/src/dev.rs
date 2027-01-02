@@ -12,9 +12,11 @@ use crate::{Result, project};
 /// How long a bot may take to leave Discord.
 const GRACE: Duration = Duration::from_secs(5);
 
-pub fn run(arguments: &[&str]) -> Result {
+/// `variables` are for the bot, in addition to those in `.env`.
+pub fn run(arguments: &[&str], variables: &[(&str, &str)]) -> Result {
     let root = project::root()?;
-    let mut bot = Bot { root: root.clone(), child: None, count: 0 };
+    let variables = variables.iter().map(|&(name, value)| (name.to_owned(), value.to_owned())).collect();
+    let mut bot = Bot { root: root.clone(), variables, child: None, count: 0 };
     let mut seen = None;
     loop {
         let now = changed(&root);
@@ -60,6 +62,7 @@ fn build(root: &Path) -> Result<Option<PathBuf>> {
 
 struct Bot {
     root: PathBuf,
+    variables: Vec<(String, String)>,
     child: Option<Child>,
     count: u32,
 }
@@ -80,14 +83,17 @@ impl Bot {
         std::fs::copy(program, &copy)?;
         let mut command = Command::new(&copy);
         command.args(arguments).current_dir(&self.root);
-        // The next one goes on with the session of this one, and gets what happened in between.
-        command.env("KIDO_DEV_SESSIONS", folder.join("../kido-dev-sessions"));
+        if self.variables.is_empty() {
+            // The next one goes on with the session of this one, and gets what happened in between.
+            command.env("KIDO_DEV_SESSIONS", folder.join("../kido-dev-sessions"));
+        }
         for (name, value) in project::variables(&self.root) {
             // What is set outside of the file counts more.
             if std::env::var_os(&name).is_none() {
                 command.env(name, value);
             }
         }
+        command.envs(self.variables.iter().cloned());
         self.child = Some(command.spawn()?);
         Ok(())
     }

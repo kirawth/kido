@@ -67,6 +67,8 @@ pub(super) struct State {
     pub audit_log: Vec<Value>,
     /// Interactions by their token: their ID, the user and the message with the component.
     pub interactions: BTreeMap<String, Interaction>,
+    /// Who sees a message that is only for one user.
+    pub seen_by: BTreeMap<String, String>,
     pub shown: Vec<Shown>,
     /// Intents of the connected bot.
     pub intents: u64,
@@ -77,6 +79,7 @@ pub(super) struct State {
 #[derive(Clone, Default)]
 pub(super) struct Interaction {
     pub id: String,
+    pub user: String,
     pub channel: String,
     /// The message with the component, or the first answer.
     pub message: Option<String>,
@@ -161,6 +164,55 @@ impl State {
 
     pub fn event(&mut self, name: &str, data: Value) {
         self.events.push((name.to_owned(), data));
+    }
+
+    /// Sends an event from a recording. Returns what the bot will answer to, for an interaction.
+    pub fn play(&mut self, name: &str, mut data: Value) -> Option<Origin> {
+        let mut know = |message: &Value| {
+            if let Some(id) = message["id"].as_str() {
+                self.messages.insert(id.to_owned(), message.clone());
+            }
+        };
+        match name {
+            "MESSAGE_CREATE" => know(&data),
+            "INTERACTION_CREATE" => know(&data["message"]),
+            _ => {}
+        }
+        let mut users: Vec<Value> = vec![data["author"].clone(), data["user"].clone(), data["member"]["user"].clone()];
+        users.extend(data["members"].as_array().into_iter().flatten().map(|member| member["user"].clone()));
+        users.extend(
+            data["data"]["resolved"]["users"].as_object().into_iter().flat_map(|users| users.values().cloned()),
+        );
+        for user in users.into_iter().filter(|user| user["id"].is_string()) {
+            let id = text(&user["id"]);
+            self.users.entry(id.clone()).or_insert(user);
+            if !self.members.contains_key(&id) {
+                self.join(&id);
+            }
+        }
+        for (id, role) in data["data"]["resolved"]["roles"].as_object().into_iter().flatten() {
+            self.roles.entry(id.clone()).or_insert_with(|| role.clone());
+        }
+        // Nobody joins in the recording just because this has to know them.
+        self.events.clear();
+        let channels = data["channels"].as_array().cloned().unwrap_or_default();
+        let here = data["channel_id"].as_str().map(|id| json!({ "id": id, "type": 0, "name": "recorded" }));
+        for channel in channels.into_iter().chain(here) {
+            self.channels.entry(text(&channel["id"])).or_insert(channel);
+        }
+        let mut origin = None;
+        if name == "INTERACTION_CREATE" {
+            let id = text(&data["id"]);
+            let token = format!("token-{id}");
+            data["token"] = token.clone().into();
+            let message = data["message"]["id"].as_str().map(str::to_owned);
+            let entry =
+                Interaction { id: id.clone(), channel: text(&data["channel_id"]), message, ..Default::default() };
+            self.interactions.insert(token, entry);
+            origin = Some(Origin::Interaction(id));
+        }
+        self.event(name, data);
+        origin
     }
 
     /// An event about the server.
@@ -802,6 +854,7 @@ impl State {
         if let Some(interaction) = self.interactions.get_mut(token) {
             interaction.message = Some(id.clone());
             interaction.thinking = false;
+            self.seen_by.insert(id.clone(), interaction.user.clone());
         }
         id
     }
@@ -818,7 +871,9 @@ impl State {
                 let id = if interaction.thinking {
                     self.private_or_not(token, &private(body, interaction.private))
                 } else {
-                    text(&self.write(&interaction.channel, &APPLICATION_ID.to_string(), body)["id"])
+                    let id = text(&self.write(&interaction.channel, &APPLICATION_ID.to_string(), body)["id"]);
+                    self.seen_by.insert(id.clone(), interaction.user.clone());
+                    id
                 };
                 self.show(origin, What::Message(id.clone()));
                 Ok(self.messages[&id].clone())

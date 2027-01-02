@@ -89,7 +89,7 @@ pub use kido_core::voice;
 pub use kido_core::{
     Error, Reply, Result, app_event, automod, cache, client, clock, cluster, collector, command, component, context,
     cooldown, denied, dialog, endpoint, gateway, handler, http, invites, jobs, languages, lock, middleware, modal,
-    model, monitor, oauth2, page, plugin, premium, schedule, screen, settings, stash, storage, style, switches,
+    model, monitor, oauth2, page, plugin, premium, record, schedule, screen, settings, stash, storage, style, switches,
     template, text, webhooks,
 };
 pub use kido_core::{client::Client, context::Context};

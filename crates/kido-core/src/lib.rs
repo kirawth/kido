@@ -44,6 +44,7 @@ pub mod oauth2;
 pub mod page;
 pub mod plugin;
 pub mod premium;
+pub mod record;
 mod reply;
 pub mod schedule;
 pub mod screen;

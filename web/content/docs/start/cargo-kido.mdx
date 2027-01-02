@@ -34,6 +34,14 @@ cargo kido dev
 
 This builds the bot and starts it. When you save a file, it builds again, and replaces the bot once the new one compiles. Until then, the old one keeps running. The new one goes on with the session of the old one, so it also gets the events from in between, unless the bot has a cache. The bot gets the variables from `.env`.
 
+### Without Discord
+
+```sh
+cargo kido play
+```
+
+This is the same with a pretend Discord that you use in your browser. You need no token and no server, and you can be several users. The [guide on testing](/docs/guides/testing#in-your-browser) shows a picture.
+
 ### Faster builds
 
 The first build compiles everything that Kido needs. After that, only your own code is compiled again, which takes a few seconds. Most of the rest is information for debuggers. These lines leave most of it out, and `cargo kido new` writes them for you:

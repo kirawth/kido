@@ -41,6 +41,16 @@ Afterwards, ask the server: `is_banned`, `is_member`, `roles_of`, `messages` and
 
 Events only reach the bot if it has the intent for them, and the text of messages only with the message content intent. The limits of Discord and the permissions of the bot are not checked.
 
+## In your browser
+
+`cargo kido play` runs your bot with the same pretend Discord, and opens it as a web page. You write messages, run commands, click buttons and fill in forms, as any user you like. Nothing reaches the real Discord, and you need no token.
+
+![A bot in the test window: a message with buttons, a container, a menu and the help for a command](/docs/play.png)
+
+The bot is built again when you save a file, as with [`cargo kido dev`](/docs/start/cargo-kido). The page shows what the bot sent about as Discord would. Pictures that you upload, voice and the limits of Discord are missing.
+
+In a test or a program of your own, `discord.window(4020).await` opens the same page.
+
 ## How messages look
 
 `answer.expect_picture("welcome")` compares a message with the file `tests/pictures/welcome.txt`, which holds the message drawn with letters:
@@ -56,6 +66,22 @@ The test fails when the message looks different. Run it with `KIDO_PICTURES=over
 ## Time
 
 A reminder for next month can be tested in a moment, with a [clock that you turn](/docs/guides/later#test-it).
+
+## Play a bug again
+
+A `Recorder` keeps the last events in memory. When a handler fails, it writes them to a file with the code of the error as its name:
+
+<include cwd>samples/src/monitor.rs#record</include>
+
+Then let a test send the same events:
+
+<include cwd>samples/src/testing.rs#play</include>
+
+`play` returns what the bot showed, drawn with letters. Delete the file when the bug is gone, or keep it as a test.
+
+The file has no private data. Letters of names and messages become `x`, every ID is another one, and tokens are gone. What belongs to your bot stays: names of commands and options, and custom IDs. If you write private data into custom IDs yourself, it is in the file, so look at it before you share it. A signed button does not work again, because its ID has changed.
+
+`Recorder::to("events.jsonl")` writes every event from the start, for bugs that need the servers in the cache. `.with_text()` keeps the texts, for a bot and a server of your own.
 
 ## When Discord fails
 

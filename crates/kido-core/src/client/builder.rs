@@ -1178,8 +1178,11 @@ impl<S: State> ClientBuilder<S> {
         if let Some(settings) = self.http {
             http = settings(http);
         }
-        if let Some(url) = &self.api_url {
-            http = http.base_url(url);
+        // `cargo kido play` sets this. It only works for this computer, so nobody can lead the token away with it.
+        let is_here = |url: &String| url.starts_with("http://127.0.0.1:") && !url.contains('@');
+        let local = || std::env::var("KIDO_API_URL").ok().filter(is_here);
+        if let Some(url) = self.api_url.clone().or_else(local) {
+            http = http.base_url(&url);
         }
         if !self.request_observers.is_empty() {
             let observers = self.request_observers;

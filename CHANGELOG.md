@@ -132,6 +132,8 @@ New:
 - `Template` reads the JSON of a message or an export of Discohook, and fills gaps such as `{user.mention}` and `{server.name}`. Names of users can contain neither markup nor mentions. `to_discohook` writes it again
 - `ClientBuilder::style` sets the color of the bot, and the color and emoji of `ctx.success(..)`, `ctx.info(..)`, `ctx.warning(..)` and `ctx.error(..)`. What Kido says itself then looks the same
 - `File::open` and `File::stream` read a file while it is sent, so a large one does not have to fit into the memory. Uploads get more time by their size
+- `cargo kido play` runs a bot with a pretend Discord that you use in your browser: write messages, run commands, click buttons and fill in forms as any user, without a token. `TestDiscord::window` of `kido-test` is the same page
+- The plugin `Recorder` writes down the last events before an error, without names, texts, real IDs and tokens. `TestDiscord::play` sends them to a bot again
 
 Changed:
 

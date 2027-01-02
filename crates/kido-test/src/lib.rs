@@ -34,7 +34,7 @@ pub use gateway::{Connection, Gateway};
 pub use rest::{Received, Reply, Rest};
 pub use sessions::{Record, Sessions};
 pub use voice::{Sound, VoiceConnection, VoiceServer};
-pub use world::{Answer, TestDiscord, User};
+pub use world::{Answer, TestDiscord, User, Window};
 
 use ring::signature::{Ed25519KeyPair, KeyPair};
 use serde_json::{Value, json};

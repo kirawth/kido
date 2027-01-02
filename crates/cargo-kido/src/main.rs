@@ -5,6 +5,7 @@ mod check;
 mod deploy;
 mod dev;
 mod new;
+mod play;
 mod project;
 
 use std::process::ExitCode;
@@ -24,6 +25,7 @@ Usage: cargo kido <command>
   add form <name>         Adds a form
   add event <event>       Adds a handler, such as for guild_member_add
   dev [arguments]         Builds the bot and restarts it when a file changes
+  play [arguments]        Like dev, with a pretend Discord that you use in a browser. Needs no token
   check                   Looks at the token, intents, permissions, commands and settings at Discord
   deploy <target>         Writes files for docker, compose, kubernetes, systemd or fly
 
@@ -39,7 +41,8 @@ fn main() -> ExitCode {
     let result = match words.as_slice() {
         ["new", rest @ ..] => new::run(rest),
         ["add", kind, name] => add::run(kind, name),
-        ["dev", rest @ ..] => dev::run(rest),
+        ["dev", rest @ ..] => dev::run(rest, &[]),
+        ["play", rest @ ..] => play::run(rest),
         ["check"] => check::run(),
         ["deploy", target] => deploy::run(target),
         ["--version" | "-V"] => {

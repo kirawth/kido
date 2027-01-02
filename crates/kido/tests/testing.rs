@@ -7,6 +7,7 @@ use std::time::Duration;
 use kido::dialog::Confirm;
 use kido::prelude::*;
 use kido_test::TestDiscord;
+use serde_json::{Value, json};
 
 /// Ban somebody
 #[derive(Command)]
@@ -191,4 +192,125 @@ async fn discord_can_fail() {
     discord.slow_down(Duration::from_millis(300));
     mia.slash("/hello").await.expect_reply("Pick a role");
     bot.client().stop();
+}
+
+/// Divide two numbers
+#[derive(Command)]
+#[command(prefix)]
+struct Divide {
+    /// The first
+    by: String,
+}
+
+impl<S: State> Run<S> for Divide {
+    async fn run(self, ctx: Context<S>) -> kido::Result {
+        let by: u32 = self.by.len().try_into()?;
+        let result = 100_u32.checked_div(by - 3).ok_or("the word has 3 letters")?;
+        ctx.reply(format!("{result} for {}", ctx.user().mention())).await?;
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_bug_is_recorded_and_played_again() {
+    let folder = std::env::temp_dir().join(format!("kido-bugs-{}", std::process::id()));
+    let bot = |discord: &TestDiscord| {
+        Client::builder(discord.token())
+            .api_url(discord.url())
+            .intents(Intents::GUILD_MESSAGES | Intents::MESSAGE_CONTENT)
+            .prefix("!")
+            .command::<Divide>()
+    };
+    let discord = TestDiscord::start().await;
+    let recorder = kido::record::Recorder::on_error(&folder, 100);
+    let running = bot(&discord).plugin(recorder).start().await.unwrap();
+    let tom = discord.user("tom");
+    tom.say("!divide hello").await.expect_reply("50 for <@");
+    let failed = tom.slash("/divide by:Tom").await;
+    failed.expect_reply("Something went wrong");
+    let code = failed.picture().split('`').nth(1).unwrap().to_owned();
+    let file = folder.join(format!("{code}.jsonl"));
+    let recording = loop {
+        // The last event is the command that failed.
+        match std::fs::read_to_string(&file) {
+            Ok(text) if text.contains("INTERACTION_CREATE") && text.ends_with('\n') => break text,
+            _ => tokio::time::sleep(Duration::from_millis(20)).await,
+        }
+    };
+    drop(running);
+    std::fs::remove_dir_all(&folder).unwrap();
+    assert!(!recording.to_lowercase().contains("tom"), "{recording}");
+
+    let discord = TestDiscord::start().await;
+    let running = bot(&discord).start().await.unwrap();
+    let shown = discord.play(&recording).await;
+    assert_eq!(shown.len(), 2, "{shown:?}");
+    assert!(shown[0].contains("50 for <@2000"), "{shown:?}");
+    assert!(shown[1].contains("Something went wrong"), "{shown:?}");
+    drop(running);
+}
+
+/// A request of the page, and the JSON that comes back.
+async fn ask(url: &str, method: &str, path: &str, header: &str, body: Value) -> (String, Value) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let address = url.trim_start_matches("http://").trim_end_matches('/');
+    let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+    let body = body.to_string();
+    let head =
+        format!("{method} {path} HTTP/1.1\r\nconnection: close\r\ncontent-length: {}\r\n{header}\r\n\r\n", body.len());
+    stream.write_all(format!("{head}{body}").as_bytes()).await.unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).await.unwrap();
+    let (head, body) = answer.split_once("\r\n\r\n").unwrap();
+    (head.lines().next().unwrap().to_owned(), serde_json::from_str(body).unwrap_or_default())
+}
+
+#[tokio::test]
+async fn a_bot_can_be_tried_in_a_browser() {
+    let discord = TestDiscord::start().await;
+    let window = discord.window(0).await.unwrap();
+    let _running = Client::builder(discord.token())
+        .api_url(discord.url())
+        .command::<Ban>()
+        .command::<Divide>()
+        .start()
+        .await
+        .unwrap();
+    discord.connected().await;
+    let here = "host: localhost\r\nx-kido-window: 1";
+    let tom = discord.user("tom").id;
+    let owner = discord.user("owner").id;
+    let state = ask(window.url(), "GET", &format!("/state?as={owner}&seen=0"), here, Value::Null).await.1;
+    assert_eq!((&state["connected"], &state["me"]), (&json!(true), &json!(owner)));
+    let channel = state["channels"][0]["id"].clone();
+    let act = async |user: &str, mut what: Value| {
+        what["as"] = user.into();
+        what["channel"] = channel.clone();
+        ask(window.url(), "POST", "/act", here, what).await.1
+    };
+    let answer = act(&owner, json!({ "do": "slash", "text": "/ban user:tom" })).await;
+    assert_eq!(answer, json!({}));
+    let state = ask(window.url(), "GET", &format!("/state?as={owner}&seen=0"), here, Value::Null).await.1;
+    let question = &state["channels"][0]["messages"][0];
+    assert_eq!(question["content"], "Ban tom?");
+    let yes = &question["components"][0]["components"][0]["custom_id"];
+    act(&owner, json!({ "do": "click", "message": question["id"], "id": yes })).await;
+    discord.eventually("the ban", |discord| discord.is_banned("tom")).await;
+
+    // What Discord would not allow is said, and the page goes on.
+    let wrong = act(&owner, json!({ "do": "slash", "text": "/divide" })).await;
+    assert!(wrong["error"].as_str().unwrap().contains("needs the option `by`"), "{wrong}");
+    // Only one user sees this.
+    act(&owner, json!({ "do": "slash", "text": "/divide by:Tom" })).await;
+    for (user, count) in [(&owner, 1), (&discord.user("mia").id, 0)] {
+        let state = ask(window.url(), "GET", &format!("/state?as={user}&seen=0"), here, Value::Null).await.1;
+        let messages = state["channels"][0]["messages"].as_array().unwrap().clone();
+        let private = messages.iter().filter(|message| message["flags"] == 64).count();
+        assert_eq!(private, count, "{messages:?}");
+    }
+    // Other websites cannot use it.
+    for header in ["host: evil.example\r\nx-kido-window: 1", "host: localhost"] {
+        let what = json!({ "do": "write", "text": "x", "as": tom, "channel": channel });
+        assert!(ask(window.url(), "POST", "/act", header, what).await.0.contains("403"));
+    }
 }

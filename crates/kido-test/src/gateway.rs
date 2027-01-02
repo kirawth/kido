@@ -94,6 +94,14 @@ pub struct Connection {
     pub sequence: u64,
 }
 
+/// The events of a recording.
+pub(crate) fn recorded(recording: &str) -> impl Iterator<Item = (String, Value)> + '_ {
+    recording.lines().filter(|line| !line.trim().is_empty()).map(|line| {
+        let mut event: Value = serde_json::from_str(line).expect("each line of a recording is JSON");
+        (event["t"].as_str().expect("each event has a name").to_owned(), event["d"].take())
+    })
+}
+
 impl Connection {
     /// Sends raw text as Discord would.
     pub async fn send_text(&mut self, text: &str) {
@@ -126,6 +134,13 @@ impl Connection {
     pub async fn dispatch(&mut self, name: &str, data: Value) {
         self.sequence += 1;
         self.send(json!({ "op": 0, "t": name, "s": self.sequence, "d": data })).await;
+    }
+
+    /// Sends every event of a recording from `kido::record`.
+    pub async fn play(&mut self, recording: &str) {
+        for (name, data) in recorded(recording) {
+            self.dispatch(&name, data).await;
+        }
     }
 
     /// Starts a session.
