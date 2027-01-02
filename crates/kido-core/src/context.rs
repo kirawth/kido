@@ -1,15 +1,19 @@
 //! What handlers get besides their input.
 
 use std::any::{Any, TypeId};
+use std::convert::Infallible;
 use std::fmt;
 use std::marker::PhantomData;
 use std::ops::Deref;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::Duration;
+
+use tokio::time::sleep;
 
 use crate::access;
 use crate::cache::Caches;
-use crate::client::{Client, Ending};
+use crate::client::{Client, Earlier, Ending};
 use crate::command::{Autocomplete, CommandInfo, Options};
 use crate::component::{Component, SelectValue, Sign, Signed};
 use crate::cooldown::{self, Taken};
@@ -107,12 +111,24 @@ pub(crate) struct Call<S> {
     /// Refusals that nobody hears about while several checks are tried, for each [`Any`](crate::middleware::Any)
     /// or [`Not`](crate::middleware::Not) that is running.
     trials: Mutex<Vec<Option<Denied>>>,
+    /// Whether a prefix command said that only the user may see its answers.
+    pub alone: AtomicBool,
+    /// Whether a prefix command works on an answer that was announced with "typing".
+    pub typing: AtomicBool,
+    /// The answers to the same message before it was edited.
+    earlier: Mutex<Earlier>,
     /// How far the handler got.
     pub progress: AtomicU8,
     /// Whether the handler wants to answer late on its own.
     pub never_defer: AtomicBool,
     /// Uses of cooldowns that are given back unless the handler runs.
     uses: Mutex<Vec<Taken>>,
+}
+
+impl<S> Call<S> {
+    pub fn earlier(&self) -> MutexGuard<'_, Earlier> {
+        self.earlier.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 pub(crate) enum Origin {
@@ -137,6 +153,9 @@ impl<S> BaseContext<S> {
             outputs: Mutex::default(),
             uses: Mutex::default(),
             trials: Mutex::default(),
+            alone: AtomicBool::new(false),
+            typing: AtomicBool::new(false),
+            earlier: Mutex::default(),
             progress: AtomicU8::new(Ending::Stopped as u8),
             never_defer: AtomicBool::new(false),
         }))
@@ -303,16 +322,16 @@ impl<S> BaseContext<S> {
     /// Answers the user.
     ///
     /// The first call responds to the interaction, or fills in the answer after a [`defer`](Self::defer).
-    /// Later calls send further messages. A prefix command gets a reply to its message.
+    /// Later calls send further messages.
+    ///
+    /// A prefix command gets a reply to its message. Everybody sees it, also if it is ephemeral, unless
+    /// [`ClientBuilder::private_answers`](crate::client::ClientBuilder::private_answers) says otherwise.
     pub async fn reply(&self, message: impl Into<CreateMessage>) -> Result<Reply> {
         let message = message.into();
         let http = self.http().clone();
         let interaction = match &self.0.origin {
             Origin::Interaction(interaction) => interaction,
-            Origin::Message { message: command, .. } => {
-                let sent = http.create_message(command.channel_id, message.reply_to(command.id)).await?;
-                return Ok(Reply { http, place: Place::Channel(Box::new(sent)) });
-            }
+            Origin::Message { message: command, .. } => return self.answer_message(command, message).await,
         };
         if self.is_autocomplete() {
             return Err(ResponseError::Autocomplete.into());
@@ -468,10 +487,12 @@ impl<S> BaseContext<S> {
     }
 
     pub(crate) async fn defer_as(&self, response: InteractionResponse, phase: Phase) -> Result {
+        let alone = matches!(response, InteractionResponse::DeferMessage { ephemeral: true });
         let Some(interaction) = self.interaction() else {
+            self.0.alone.fetch_or(alone, Ordering::Relaxed);
+            self.0.typing.store(true, Ordering::Relaxed);
             return Ok(self.http().trigger_typing_indicator(self.channel_id()).await?);
         };
-        let alone = matches!(response, InteractionResponse::DeferMessage { ephemeral: true });
         match self.0.responder.claim(&[Phase::Open]).await {
             Ok(claim) => {
                 self.respond(interaction, response).await?;
@@ -485,6 +506,18 @@ impl<S> BaseContext<S> {
             Err(_) => {}
         }
         Ok(())
+    }
+
+    /// Discord shows "typing" for 10 seconds. This keeps it there until something is answered.
+    pub(crate) async fn keep_typing(&self) -> Infallible {
+        loop {
+            sleep(Duration::from_secs(8)).await;
+            if self.0.typing.load(Ordering::Relaxed)
+                && let Err(error) = self.http().trigger_typing_indicator(self.channel_id()).await
+            {
+                tracing::debug!(%error, "could not show that a command is still running");
+            }
+        }
     }
 
     /// Acknowledges the interaction for a handler that is slow. Does nothing if something was answered.
@@ -575,13 +608,15 @@ impl<S> BaseContext<S> {
 
 /// Why a response is not possible here.
 #[derive(Debug, thiserror::Error)]
-enum ResponseError {
+pub(crate) enum ResponseError {
     #[error("{0} is not possible for a prefix command")]
     Prefix(&'static str),
     #[error("{0} has to be the first response, but something was already answered")]
     Late(&'static str),
     #[error("the interaction has no message to update")]
     NoMessage,
+    #[error("the user does not accept direct messages")]
+    NoDirectMessages,
     #[error("the interaction is not a command")]
     NoCommand,
     #[error("a message is not possible while the user types an option")]

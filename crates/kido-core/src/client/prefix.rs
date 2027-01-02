@@ -7,6 +7,7 @@
 use std::sync::Arc;
 
 use super::Client;
+use super::answers::remove;
 use super::dispatch::{Dispatch, catch_panic, full_name};
 use super::prefixes::{Prefixes, UnknownCommand, similar};
 use super::reader::{Reader, Words};
@@ -15,9 +16,10 @@ use crate::access;
 use crate::command::{CommandInfo, Rules};
 use crate::context::{BaseContext, Origin};
 use crate::denied::{Denied, Problem};
+use crate::gateway::AnyEvent;
 use crate::handler::State;
 use crate::middleware::Flow;
-use crate::model::event::MessageCreate;
+use crate::model::event::{EventKind, MessageCreate, MessageDelete, MessageDeleteBulk, MessageUpdate};
 use crate::model::*;
 use crate::{BoxFuture, Result};
 
@@ -28,7 +30,9 @@ pub(super) fn command<S: State>(
     message: Arc<MessageCreate>,
 ) -> Option<BoxFuture<'static, ()>> {
     let rules = &client.shared().prefixes;
-    if message.author.bot || message.webhook_id.is_some() || !rules.any() {
+    let is_bot = message.author.bot || message.webhook_id.is_some();
+    let allowed = || rules.bots.contains(&message.author.id) && message.author.id != client.user_id();
+    if !rules.any() || is_bot && !allowed() {
         return None;
     }
     let (client, dispatch) = (client.clone(), dispatch.clone());
@@ -41,6 +45,43 @@ pub(super) fn command<S: State>(
         }));
     };
     find(&client, &dispatch, message, &own)
+}
+
+/// What to do when a message with a command is edited or deleted.
+pub(super) fn afterwards<S: State>(
+    client: &Client<S>,
+    dispatch: &Arc<Dispatch<S>>,
+    kind: EventKind,
+    event: &AnyEvent,
+) -> Option<BoxFuture<'static, ()>> {
+    let habits = client.habits();
+    let gone = match kind {
+        EventKind::MessageUpdate => {
+            let message = event.clone().downcast::<MessageUpdate>().ok()?;
+            let new = habits.is_new(&message).then(|| Arc::new(MessageCreate(Message::clone(&message))))?;
+            let id = new.id;
+            return command(client, dispatch, new).or_else(|| {
+                // It is no command anymore.
+                let (client, old) = (client.clone(), client.habits().begin(id).answers);
+                (!old.is_empty()).then(|| clean(client, old.into()))
+            });
+        }
+        EventKind::MessageDelete if habits.delete_answers => vec![event.clone().downcast::<MessageDelete>().ok()?.id],
+        EventKind::MessageDeleteBulk if habits.delete_answers => {
+            event.clone().downcast::<MessageDeleteBulk>().ok()?.ids.clone()
+        }
+        _ => return None,
+    };
+    let answers: Vec<_> = gone.into_iter().flat_map(|id| habits.forget(id)).collect();
+    (!answers.is_empty()).then(|| clean(client.clone(), answers))
+}
+
+fn clean<S: State>(client: Client<S>, answers: Vec<(ChannelId, MessageId)>) -> BoxFuture<'static, ()> {
+    Box::pin(async move {
+        for (channel, answer) in answers {
+            remove(client.http(), channel, answer).await;
+        }
+    })
 }
 
 fn find<S: State>(
@@ -71,8 +112,14 @@ fn find<S: State>(
     let data = Box::new(command_data(route, &message, &chosen, Vec::new(), ResolvedData::default()));
     let (rest, name) = (typed.0.to_owned(), full_name(&data).into());
     let without_prefix = split.is_none().then(|| message.clone());
+    let id = message.id;
+    if message.edited_timestamp.is_none() {
+        rules.habits.read(id, &message.content);
+    }
+    let earlier = rules.habits.begin(id);
     let origin = Origin::Message { prefix: prefix.into(), message, chosen: data };
     let (ctx, command) = (BaseContext::new(client.clone(), origin, name), route.name);
+    *ctx.0.earlier() = earlier;
     let checks = dispatch.clone();
     let run = dispatch.call(ctx, async move |ctx| run(&checks, ctx, command, &rest).await);
     let Some(message) = without_prefix else { return Some(run) };

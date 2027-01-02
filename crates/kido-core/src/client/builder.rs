@@ -1,6 +1,7 @@
 use std::any::TypeId;
 use std::fmt;
 use std::sync::{Arc, RwLock};
+use std::time::Duration;
 
 use tokio::sync::{Semaphore, mpsc, watch};
 use tokio::task::JoinSet;
@@ -14,7 +15,8 @@ use super::register::Target;
 use super::routes::Routes;
 use super::webhook::Intake;
 use super::{
-    Client, ClientError, DeniedHook, ErrorContext, Extensions, Hook, MiddlewareObserver, Running, Shared, register,
+    Client, ClientError, DeniedHook, ErrorContext, Extensions, Hook, MiddlewareObserver, PrivateAnswers, Running,
+    Shared, register,
 };
 use crate::cache::{Caches, Caching, Old, Projection};
 use crate::cluster::{Cluster, Peers, Seal};
@@ -30,7 +32,9 @@ use crate::http::{Http, RequestInfo};
 use crate::middleware::{Flow, Middleware, MiddlewareInfo};
 use crate::modal::Modal;
 use crate::model::body::AllowedMentions;
-use crate::model::event::{Event, EventKind, InteractionCreate, MessageCreate, MessageUpdate};
+use crate::model::event::{
+    Event, EventKind, InteractionCreate, MessageCreate, MessageDelete, MessageDeleteBulk, MessageUpdate,
+};
 use crate::model::presence::UpdatePresence;
 use crate::model::*;
 use crate::plugin::Plugin;
@@ -425,6 +429,40 @@ impl<S: State> ClientBuilder<S> {
         self
     }
 
+    /// Runs a prefix command again if its message is edited within this time, such as after a typing mistake. The
+    /// new answer replaces the old one. The bot remembers its answers in memory, so after a restart it sends a new
+    /// one.
+    pub fn edited_commands(mut self, within: Duration) -> Self {
+        self.prefixes.habits.edited = Some(within);
+        self
+    }
+
+    /// Deletes the answers to a prefix command when its message is deleted within an hour.
+    pub fn delete_answers(mut self) -> Self {
+        self.prefixes.habits.delete_answers = true;
+        self
+    }
+
+    /// Deletes the message with a prefix command once it ran. The bot needs the permission to manage messages.
+    pub fn remove_command_messages(mut self) -> Self {
+        self.prefixes.habits.remove_commands = true;
+        self
+    }
+
+    /// How prefix commands answer the user alone: what to do with ephemeral messages, which Discord only has for
+    /// interactions. Without this, everybody sees them.
+    pub fn private_answers(mut self, answers: PrivateAnswers) -> Self {
+        self.prefixes.habits.private = answers;
+        self
+    }
+
+    /// Lets these bots and webhooks use prefix commands. Otherwise they are ignored, so that two bots cannot keep
+    /// answering each other. A webhook has the same ID as the author of its messages.
+    pub fn allow_bots(mut self, bots: impl IntoIterator<Item = impl Into<UserId>>) -> Self {
+        self.prefixes.bots.extend(bots.into_iter().map(Into::into));
+        self
+    }
+
     /// Runs when a message has a prefix, but no command follows. It knows the commands with a similar name.
     /// Without it, such messages are ignored.
     ///
@@ -699,6 +737,13 @@ impl<S: State> ClientBuilder<S> {
                 tracing::warn!("a prefix is set, but no command is marked with `#[command(prefix)]`");
             }
             self.wanted.add::<MessageCreate>();
+            if self.prefixes.habits.edited.is_some() {
+                self.wanted.add::<MessageUpdate>();
+            }
+            if self.prefixes.habits.delete_answers {
+                self.wanted.add::<MessageDelete>();
+                self.wanted.add::<MessageDeleteBulk>();
+            }
             self.intents |= Intents::GUILD_MESSAGES | Intents::DIRECT_MESSAGES;
             if self.prefixes.needs_content() {
                 self.intents |= Intents::MESSAGE_CONTENT;
@@ -786,6 +831,7 @@ impl<S: State> ClientBuilder<S> {
 
         let user_id = application.bot.as_ref().map_or(UserId::new(application.id.get()), |bot| bot.id);
         self.caches.set_bot(user_id);
+        let (spawner, spawned) = mpsc::unbounded_channel();
         let client = Client(Arc::new(Shared {
             http,
             shards,
@@ -798,6 +844,8 @@ impl<S: State> ClientBuilder<S> {
             collectors,
             caches: self.caches,
             prefixes: self.prefixes,
+            hidden: Arc::default(),
+            tasks: spawner,
             peers,
             target: self.target,
             command_ids: RwLock::new(command_ids),
@@ -831,6 +879,7 @@ impl<S: State> ClientBuilder<S> {
             slots: Arc::new(Semaphore::new(self.max_handlers)),
         });
         dispatchers.spawn(super::peers::run(client.clone(), self.questions));
+        dispatchers.spawn(dispatch::run_tasks(client.clone(), dispatch.clone(), spawned));
         for events in events {
             dispatchers.spawn(dispatch::run(client.clone(), dispatch.clone(), events));
         }
@@ -874,7 +923,9 @@ async fn default_error_hook<S: State>(ctx: ErrorContext<S>, error: Error) {
 }
 
 async fn default_denied_hook<S: State>(ctx: BaseContext<S>, denied: Denied) -> Result {
-    let message = CreateMessage::new().content(denied.to_string()).ephemeral();
-    ctx.reply(message.allowed_mentions(AllowedMentions::none())).await?;
+    let message = CreateMessage::new().content(denied.to_string()).allowed_mentions(AllowedMentions::none());
+    // For a prefix command, such a text is no secret. It is only worth hiding by taking it away again.
+    let brief = matches!(ctx.client().habits().private, PrivateAnswers::DeleteAfter(_));
+    ctx.reply(if ctx.interaction().is_some() || brief { message.ephemeral() } else { message }).await?;
     Ok(())
 }

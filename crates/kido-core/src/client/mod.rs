@@ -1,5 +1,6 @@
 //! The bot itself: settings, start and shutdown, and the handle that handlers use.
 
+mod answers;
 mod builder;
 mod dispatch;
 mod peers;
@@ -16,10 +17,12 @@ use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::Duration;
 
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
 use tokio::time::timeout;
 
+pub use answers::PrivateAnswers;
+pub(crate) use answers::{Earlier, Hidden, apply};
 pub use builder::ClientBuilder;
 pub use dispatch::{Ending, Finished};
 pub use prefixes::{Prefixes, UnknownCommand};
@@ -71,6 +74,8 @@ pub(crate) struct Shared<S> {
     pub collectors: Collectors<S>,
     pub caches: Caches,
     prefixes: PrefixRules<S>,
+    hidden: Arc<Hidden>,
+    tasks: mpsc::UnboundedSender<Task>,
     peers: Option<Peers>,
     target: Target,
     command_ids: RwLock<CommandIds>,
@@ -86,6 +91,8 @@ pub(crate) struct Shared<S> {
     stop: watch::Sender<bool>,
 }
 
+/// Work beside the handlers, with a name for errors.
+type Task = (String, BoxFuture<'static, crate::Result>);
 /// What plugins share with their handlers, one value per type.
 type Extensions = HashMap<TypeId, Box<dyn Any + Send + Sync>>;
 type MiddlewareObserver = Box<dyn Fn(&MiddlewareInfo<'_>) + Send + Sync>;
@@ -275,6 +282,16 @@ impl<S> Client<S> {
     /// Signs a component so that only this user can use it.
     pub fn sign_for<C: Component>(&self, user: UserId, component: C) -> Signed<C> {
         Signed::new(self.0.signer.sign(&component.write_id(), Some(user)))
+    }
+
+    /// Runs something beside the handlers, such as a loop that checks a website. An error or panic goes to
+    /// [`ClientBuilder::on_error`] with this name.
+    ///
+    /// When the bot stops, it ends where it waits. What has to be finished belongs in
+    /// [`ClientBuilder::on_stop`].
+    pub fn spawn(&self, name: impl Into<String>, task: impl Future<Output = crate::Result> + Send + 'static) {
+        // Nothing listens anymore once the bot stops.
+        let _ = self.0.tasks.send((name.into(), Box::pin(task)));
     }
 
     /// Waits until the bot begins to stop. Handlers that run for long can use this to finish in time.

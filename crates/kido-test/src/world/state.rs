@@ -385,7 +385,7 @@ impl State {
         message
     }
 
-    fn edit(&mut self, id: &str, body: &Value) -> Answer {
+    pub fn edit(&mut self, id: &str, body: &Value) -> Answer {
         let message = self.messages.get_mut(id).ok_or(missing(10008, "Unknown Message"))?;
         for (name, value) in body.as_object().into_iter().flatten() {
             if matches!(name.as_str(), "content" | "embeds" | "components" | "flags" | "attachments") {
@@ -404,7 +404,7 @@ impl State {
         Ok(message)
     }
 
-    fn delete(&mut self, id: &str) -> Answer {
+    pub fn delete(&mut self, id: &str) -> Answer {
         let message = self.messages.remove(id).ok_or(missing(10008, "Unknown Message"))?;
         let message = self.with_guild(message);
         let event = json!({ "id": id, "channel_id": message["channel_id"], "guild_id": message["guild_id"] });

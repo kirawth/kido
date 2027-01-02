@@ -69,3 +69,25 @@ A message with a prefix but without a command is ignored. To answer it, add a ho
 <include cwd>samples/src/prefixes.rs#unknown</include>
 
 `suggestions` has up to three commands with a similar name, the closest first. Middleware does not run here, so keep the answer short.
+
+## Around the command
+
+<include cwd>samples/src/prefixes.rs#habits</include>
+
+- `edited_commands` runs a command again if its message is edited within this time, and changes the answers it gave. An answer that is no longer needed is deleted. The bot remembers its answers in memory, so after a restart it sends a new one.
+- `delete_answers` deletes the answers if somebody deletes the message with the command within an hour.
+- `remove_command_messages` deletes the message with a command that ran. This needs the permission to manage messages.
+- `allow_bots` takes the IDs of bots and webhooks that may use commands. All others are ignored, so that two bots cannot answer each other forever.
+
+## Answers for the user alone
+
+Only slash commands, buttons and forms can have answers that nobody else sees. For a prefix command, `private_answers` decides what becomes of an `ephemeral` message:
+
+| Setting | What happens |
+|---|---|
+| `PrivateAnswers::Show` | Everybody sees it. This is the default |
+| `PrivateAnswers::DeleteAfter(time)` | Everybody sees it, until it is deleted |
+| `PrivateAnswers::DirectMessage` | It is sent as a direct message. A user who does not accept those is told so |
+| `PrivateAnswers::button()` | The message only has a button. It shows the answer to the user of the command, and to nobody else. The answer stays in memory for 15 minutes |
+
+In direct messages, this changes nothing.

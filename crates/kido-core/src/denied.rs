@@ -57,6 +57,8 @@ pub enum Denied {
     Expired,
     /// The handler ran longer than it may.
     TimedOut,
+    /// The answer should be a direct message, which the user does not accept.
+    NoDirectMessages,
     /// The handler failed. [`ClientBuilder::on_error`](crate::client::ClientBuilder::on_error) has the error.
     Failed,
     /// A reason of your own.
@@ -136,6 +138,9 @@ impl fmt::Display for Denied {
             Self::Disabled => f.write_str("This command is switched off here."),
             Self::Expired => f.write_str("This menu has expired."),
             Self::TimedOut => f.write_str("This took too long."),
+            Self::NoDirectMessages => {
+                f.write_str("I cannot send you a direct message. Allow them in the privacy settings of this server.")
+            }
             Self::Failed => f.write_str("Something went wrong."),
             Self::Custom(reason) => f.write_str(reason),
         }

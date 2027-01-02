@@ -391,6 +391,24 @@ impl<'a> User<'a> {
         self.answer(Origin::Channel(self.channel.clone()), from, text).await
     }
 
+    /// Edits a message, and waits for nothing.
+    pub async fn edits(&self, message: &str, text: &str) {
+        self.discord.connected().await;
+        self.discord.change(|state| state.edit(message, &json!({ "content": text }))).expect("no such message");
+    }
+
+    /// Deletes a message.
+    pub async fn deletes(&self, message: &str) {
+        self.discord.connected().await;
+        self.discord.change(|state| state.delete(message)).expect("no such message");
+    }
+
+    /// Makes this user a bot.
+    pub fn as_bot(self) -> Self {
+        self.discord.world.lock().users.get_mut(&self.id).expect("known")["bot"] = true.into();
+        self
+    }
+
     /// Adds a reaction to a message. The emoji is a character or `name:id`.
     pub async fn reacts(&self, message: &str, emoji: &str) {
         self.discord.connected().await;

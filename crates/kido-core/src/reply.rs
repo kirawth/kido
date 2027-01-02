@@ -1,10 +1,12 @@
 //! Answering users.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use tokio::sync::Notify;
 
 use crate::Result;
+use crate::client::{Hidden, apply};
 use crate::http::{Http, HttpError};
 use crate::model::query::*;
 use crate::model::*;
@@ -105,6 +107,8 @@ pub(crate) enum Place {
     FollowUp(ApplicationId, InteractionToken, Box<Message>),
     /// An ordinary message.
     Channel(Box<Message>),
+    /// A message with a button that shows the answer with this ID.
+    Hidden(Arc<Hidden>, String, Box<Message>),
 }
 
 impl Reply {
@@ -114,7 +118,9 @@ impl Reply {
             Place::Original(application, token) => {
                 self.http.get_original_webhook_message(token.webhook(*application), token.expose()).await
             }
-            Place::FollowUp(.., message) | Place::Channel(message) => Ok(Message::clone(message)),
+            Place::FollowUp(.., message) | Place::Channel(message) | Place::Hidden(.., message) => {
+                Ok(Message::clone(message))
+            }
         }
     }
 
@@ -129,11 +135,20 @@ impl Reply {
                 self.http.update_webhook_message(token.webhook(*application), token.expose(), message.id, body).await
             }
             Place::Channel(message) => self.http.update_message(message.channel_id, message.id, body).await,
+            // The message itself stays as it is, because everybody sees it.
+            Place::Hidden(hidden, id, message) => {
+                hidden.change(id, |answer| apply(answer, body));
+                Ok(Message::clone(message))
+            }
         }
     }
 
     /// Switches off all buttons and menus of the message, such as when a collector has ended.
     pub async fn disable(&self) -> Result<(), HttpError> {
+        if let Place::Hidden(hidden, id, _) = &self.place {
+            hidden.change(id, CreateMessage::disabled);
+            return Ok(());
+        }
         let mut components = self.message().await?.components;
         if components.is_empty() {
             return Ok(());
@@ -154,6 +169,10 @@ impl Reply {
                 self.http.delete_webhook_message(token.webhook(*application), token.expose(), message.id).await
             }
             Place::Channel(message) => self.http.delete_message(message.channel_id, message.id).await,
+            Place::Hidden(hidden, id, message) => {
+                hidden.remove(id);
+                self.http.delete_message(message.channel_id, message.id).await
+            }
         }
     }
 }

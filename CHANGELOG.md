@@ -65,6 +65,11 @@ New:
 - `aliases` on subcommands, and `shortcuts("pb")` for a subcommand without the name of its command
 - `ClientBuilder::ask_missing` asks for options that were left out of a prefix command, with a menu, buttons or a form
 - `text::MessageLink`, `InviteCode`, `WebhookUrl` and `custom_emojis` find links and emoji in a text
+- `ClientBuilder::edited_commands` runs a prefix command again when its message is edited, and changes its answers
+- `private_answers` decides what an ephemeral answer to a prefix command becomes: deleted after some time, a direct message, or behind a button that only the user can use
+- `delete_answers` deletes the answers when the command is deleted, and `remove_command_messages` deletes the command once it ran
+- `allow_bots` lets chosen bots and webhooks use prefix commands
+- `client.spawn(name, ..)` runs work beside the handlers. Its errors go to `on_error`, and it ends with the bot
 
 Changed:
 
@@ -85,6 +90,7 @@ Changed:
 - `Component` has `write_id`, which the derive writes, instead of `custom_id`, which calls it
 - If a word of a prefix command does not fit an optional option, it goes to the next one: in `!warn tom too loud`, `too` is not the number. Before, this was an error
 - `OptionError` and `Problem` say more about a wrong option, and `OptionError` is no longer `Eq`
+- A deferred prefix command shows "typing" until it answers. Before, this ended after 10 seconds
 
 Faster:
 

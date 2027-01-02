@@ -8,10 +8,11 @@ use tokio::sync::{Semaphore, mpsc};
 use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep, timeout};
 
+use super::answers::SHOW;
 use super::prefixes::UnknownHook;
 use super::{Client, ErrorContext, GRACE, prefix};
 use crate::cache::{Old, Projection};
-use crate::context::{BaseContext, Origin};
+use crate::context::{BaseContext, Origin, ResponseError};
 use crate::cooldown;
 use crate::denied::Denied;
 use crate::gateway::{AnyEvent, Incoming};
@@ -152,6 +153,9 @@ pub(super) async fn run<S: State>(client: Client<S>, dispatch: Arc<Dispatch<S>>,
         {
             dispatch.spawn(&mut running, task).await;
         }
+        if let Some(task) = prefix::afterwards(&client, &dispatch, kind, &event) {
+            dispatch.spawn(&mut running, task).await;
+        }
         for handler in dispatch.events.get(kind as usize).into_iter().flatten() {
             let (for_handler, handler, event) = (client.clone(), handler.clone(), event.clone());
             let task = dispatch.handle(&client, kind, async move { handler(for_handler, event).await });
@@ -164,6 +168,28 @@ pub(super) async fn run<S: State>(client: Client<S>, dispatch: Arc<Dispatch<S>>,
     }
     if timeout(GRACE, async { while running.join_next().await.is_some() {} }).await.is_err() {
         tracing::warn!(handlers = running.len(), "stopped handlers that did not finish in time");
+    }
+}
+
+/// Runs what [`Client::spawn`] is given. Dropping this at the end stops what is left.
+pub(super) async fn run_tasks<S: State>(
+    client: Client<S>,
+    dispatch: Arc<Dispatch<S>>,
+    mut tasks: mpsc::UnboundedReceiver<super::Task>,
+) {
+    let mut running = JoinSet::new();
+    loop {
+        tokio::select! {
+            () = client.stopping() => break,
+            Some((name, task)) = tasks.recv() => {
+                let (client, dispatch) = (client.clone(), dispatch.clone());
+                running.spawn(async move {
+                    let result = catch_panic(task).await;
+                    dispatch.report(client, None, &name, result).await;
+                });
+            }
+            Some(_) = running.join_next() => {}
+        }
     }
 }
 
@@ -261,7 +287,11 @@ impl<S: State> Dispatch<S> {
                     () = sleep(SLOW) => tokio::join!(run, ctx.defer_late()).0,
                 }
             } else {
-                run.await
+                tokio::select! {
+                    biased;
+                    result = &mut run => result,
+                    never = ctx.keep_typing() => match never {},
+                }
             };
             cooldown::settle(&ctx).await;
             let ending = match (&result, ctx.0.progress.load(Ordering::Relaxed)) {
@@ -276,7 +306,15 @@ impl<S: State> Dispatch<S> {
                     "ended without an answer, so the user sees that the bot did not respond"
                 );
             }
-            dispatch.report(ctx.client().clone(), Some(ctx.clone()), ctx.name(), result).await;
+            let unreachable = |error: &Error| matches!(error.downcast_ref(), Some(ResponseError::NoDirectMessages));
+            if result.as_ref().is_err_and(unreachable) {
+                let _ = ctx.tell(Denied::NoDirectMessages).await;
+            } else {
+                dispatch.report(ctx.client().clone(), Some(ctx.clone()), ctx.name(), result).await;
+            }
+            if ctx.interaction().is_none() {
+                ctx.end_command(ending == Ending::Ran).await;
+            }
             let finished = Finished { ending, duration: started.elapsed() };
             for hook in &dispatch.on_finish {
                 hook(ctx.clone(), finished).await;
@@ -359,6 +397,20 @@ impl<S: State> Dispatch<S> {
     ) -> Option<BoxFuture<'static, ()>> {
         let ctx = context(route.map_or(custom_id, |route| route.pattern));
         let user = ctx.user().id;
+        if custom_id.starts_with(SHOW)
+            && let Some((owner, answer)) = client.hidden().get(custom_id)
+        {
+            return Some(Box::pin(async move {
+                let shown = if owner == user {
+                    ctx.reply(answer.ephemeral()).await.map(drop)
+                } else {
+                    ctx.tell(Denied::NotYours).await
+                };
+                if let Err(error) = shown {
+                    tracing::warn!(%error, "could not show a hidden answer");
+                }
+            }));
+        }
         let refused = match client.shared().signer.check(custom_id, user) {
             Verdict::Fine => None,
             Verdict::Forged => Some(Denied::Expired),

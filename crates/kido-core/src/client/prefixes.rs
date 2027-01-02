@@ -8,6 +8,7 @@ use tokio::sync::OnceCell;
 use tokio::time::Instant;
 
 use super::Client;
+use super::answers::Habits;
 use crate::model::event::MessageCreate;
 use crate::model::{GuildId, UserId};
 use crate::{BoxFuture, Result};
@@ -76,6 +77,9 @@ pub(super) struct PrefixRules<S> {
     pub ignore_case: bool,
     /// Whether to ask for options that were left out.
     pub ask_missing: bool,
+    /// Bots and webhooks that may use commands.
+    pub bots: Vec<UserId>,
+    pub habits: Habits,
     remembered: Mutex<Remembered>,
 }
 
@@ -94,6 +98,8 @@ impl<S> Default for PrefixRules<S> {
             mention: false,
             ignore_case: false,
             ask_missing: false,
+            bots: Vec::new(),
+            habits: Habits::default(),
             remembered: Mutex::default(),
         }
     }

@@ -157,3 +157,19 @@ mod shortcuts {
         }
     }
 }
+
+fn habits(token: &str, logger: kido::model::UserId) -> ClientBuilder<()> {
+    use std::time::Duration;
+
+    use kido::client::PrivateAnswers;
+
+    // #region habits
+    Client::builder(token)
+        .command::<Roll>()
+        .prefix("!")
+        .edited_commands(Duration::from_secs(5 * 60))
+        .delete_answers()
+        .private_answers(PrivateAnswers::button())
+        .allow_bots([logger])
+    // #endregion
+}
