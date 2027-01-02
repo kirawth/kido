@@ -45,7 +45,7 @@ Changed:
 
 Faster:
 
-- Prefix commands take users, members, roles and channels from the message and the cache. They only ask Discord for what is in neither
+- Prefix commands take users, members, roles and channels from the message and the cache. They only ask Discord for what is in neither. A command with `nsfw`, `permissions`, a user and a channel sent 5 requests before it ran, and sends none if the bot has `keep_permissions` and keeps channels
 
 Fixed:
 
