@@ -1,6 +1,7 @@
 //! What members may do, worked out from the cache. Discord is only asked for what is not in it.
 
 use std::cmp::Reverse;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -82,7 +83,7 @@ fn is_thread(kind: ChannelType) -> bool {
 macro_rules! find {
     ($cache:expr, $access:ident of $whole:ident, $key:expr) => {
         match $cache.find::<$access>($key).await {
-            Some(access) => Some(access),
+            Some(access) => Some(Arc::unwrap_or_clone(access)),
             None => $cache.find::<$whole>($key).await.map(|whole| $access::project(&whole)),
         }
     };

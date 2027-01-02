@@ -20,7 +20,7 @@
 //!     const NAME: &'static str = "unban";
 //!
 //!     async fn run(self, client: Client<S>) -> Result {
-//!         client.http().delete_guild_ban(self.guild, self.user).await?;
+//!         client.http().delete_guild_ban(self.guild, self.user, Default::default()).await?;
 //!         Ok(())
 //!     }
 //! }

@@ -1,6 +1,7 @@
 //! Reads the options of a prefix command, and lists in the text options of slash commands.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use serde_json::Value;
 
@@ -223,7 +224,7 @@ impl<'a, S: State> Reader<'a, S> {
             let cached = self.client.cache().list::<Role>(guild).await;
             let mut roles: Vec<_> = cached.into_iter().map(|(_, role)| role).collect();
             if roles.is_empty() {
-                roles = self.client.http().list_guild_roles(guild).await?;
+                roles = self.client.http().list_guild_roles(guild).await?.into_iter().map(Arc::new).collect();
             }
             let same = roles.into_iter().filter(|role| role.name.to_lowercase() == name);
             found.extend(same.map(|role| (true, AnyId::new(role.id.get()), format!("@{}", role.name))));
@@ -232,7 +233,7 @@ impl<'a, S: State> Reader<'a, S> {
             let cached = self.client.cache().list::<Channel>(guild).await;
             let mut channels: Vec<_> = cached.into_iter().map(|(_, channel)| channel).collect();
             if channels.is_empty() {
-                channels = self.client.http().list_guild_channels(guild).await?;
+                channels = self.client.http().list_guild_channels(guild).await?.into_iter().map(Arc::new).collect();
             }
             for channel in channels {
                 let same = channel.name.as_ref().is_some_and(|own| own.to_lowercase() == name);
@@ -287,8 +288,9 @@ impl<'a, S: State> Reader<'a, S> {
         let id = UserId::new(id);
         let found = match (self.known_user(id).await, self.guild) {
             (Some(known), _) => Some(known),
-            (None, Some(guild)) => missing_is_none(self.client.http().get_guild_member(guild, id).await)?
-                .and_then(|mut member| Some((member.user.take()?, Some(member)))),
+            (None, Some(guild)) => {
+                missing_is_none(self.client.http().get_guild_member(guild, id).await)?.and_then(with_user)
+            }
             (None, None) => None,
         };
         let (user, member) = match found {
@@ -311,7 +313,7 @@ impl<'a, S: State> Reader<'a, S> {
             let here = mentions.iter().map(|mentioned| &mentioned.user).chain([self.author]);
             let user = match here.into_iter().find(|user| user.id == id) {
                 Some(user) => user.clone(),
-                None => self.client.cache().find(id).await?,
+                None => Arc::unwrap_or_clone(self.client.cache().find(id).await?),
             };
             return Some((user, None));
         };
@@ -323,14 +325,13 @@ impl<'a, S: State> Reader<'a, S> {
         if let Some(member) = self.member.filter(|_| self.author.id == id) {
             return Some((self.author.clone(), Some(member.clone())));
         }
-        let mut member = self.client.cache().find::<Member>((guild, id)).await?;
-        Some((member.user.take()?, Some(member)))
+        with_user(Arc::unwrap_or_clone(self.client.cache().find::<Member>((guild, id)).await?))
     }
 
     async fn role(&mut self, id: u64) -> Result<Option<String>, HttpError> {
         let Some(guild) = self.guild else { return Ok(None) };
         let role = match self.client.cache().find::<Role>((guild, RoleId::new(id))).await {
-            Some(role) => Some(role),
+            Some(role) => Some(Arc::unwrap_or_clone(role)),
             None => missing_is_none(self.client.http().get_guild_role(guild, RoleId::new(id)).await)?,
         };
         Ok(role.map(|role| {
@@ -343,7 +344,7 @@ impl<'a, S: State> Reader<'a, S> {
         let Some(guild) = self.guild else { return Ok(None) };
         let channel = match self.client.cache().find::<Channel>((guild, ChannelId::new(id))).await {
             // Discord leaves the guild out where a channel arrives as a part of it.
-            Some(channel) => Some(Channel { guild_id: Some(guild), ..channel }),
+            Some(channel) => Some(Channel { guild_id: Some(guild), ..Arc::unwrap_or_clone(channel) }),
             None => missing_is_none(self.client.http().get_channel(ChannelId::new(id)).await)?,
         };
         // The bot may know channels of other guilds, which the user must not reach from here.
@@ -418,6 +419,11 @@ fn flags(options: &[CommandOption], text: &str) -> (HashMap<usize, String>, Stri
 }
 
 /// Reads 403 and 404 as "there is no such thing".
+/// Separates the two, as Discord does in slash commands.
+fn with_user(mut member: Member) -> Option<(User, Option<Member>)> {
+    Some((Arc::unwrap_or_clone(member.user.take()?), Some(member)))
+}
+
 fn missing_is_none<T>(result: Result<T, HttpError>) -> Result<Option<T>, HttpError> {
     match result {
         Ok(value) => Ok(Some(value)),

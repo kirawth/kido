@@ -31,6 +31,7 @@ mod types;
 mod user;
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 pub use body::{AllowedMentions, CreateMessage, EditMessage, ExecuteWebhook, File, ValidationError};
 pub use command::*;

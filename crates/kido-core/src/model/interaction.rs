@@ -294,7 +294,7 @@ impl<'de> Deserialize<'de> for Interaction {
 impl Interaction {
     /// Who caused the interaction, in guilds and in DMs. Missing only on pings.
     pub fn user(&self) -> Option<&User> {
-        self.member.as_ref().and_then(|member| member.user.as_ref()).or(self.direct_user.as_ref())
+        self.member.as_ref().and_then(|member| member.user.as_deref()).or(self.direct_user.as_ref())
     }
 }
 

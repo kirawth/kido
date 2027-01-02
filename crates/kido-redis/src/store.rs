@@ -187,17 +187,18 @@ fn read<T: FromRedisValue + Default>(answer: Option<Value>) -> T {
     })
 }
 
-fn parse<P: Projection>(json: &[u8]) -> Option<P> {
+fn parse<P: Projection>(json: &[u8]) -> Option<Arc<P>> {
     serde_json::from_slice(json)
         .inspect_err(|error| {
             let projection = std::any::type_name::<P>();
             tracing::debug!(%error, projection, "skipped a cache entry in an unknown shape, probably from an older version");
         })
         .ok()
+        .map(Arc::new)
 }
 
 impl<P: Projection> Store<P> for RedisStore<P> {
-    async fn get(&self, key: Key) -> Option<P> {
+    async fn get(&self, key: Key) -> Option<Arc<P>> {
         let mut get = cmd("HGET");
         get.arg(self.hash(key.scope)).arg(key.id);
         if self.policy.ttl.is_none() {
@@ -215,8 +216,8 @@ impl<P: Projection> Store<P> for RedisStore<P> {
         parse(&read::<Option<Vec<u8>>>(answers.pop())?)
     }
 
-    async fn set(&self, entries: Vec<(Key, P)>) {
-        let json = entries.iter().filter_map(|(key, value)| match serde_json::to_vec(value) {
+    async fn set(&self, entries: Vec<(Key, Arc<P>)>) {
+        let json = entries.iter().filter_map(|(key, value)| match serde_json::to_vec(&**value) {
             Ok(json) => Some((*key, json)),
             Err(error) => {
                 tracing::error!(%error, projection = std::any::type_name::<P>(), "cannot write this type as JSON");
@@ -249,7 +250,7 @@ impl<P: Projection> Store<P> for RedisStore<P> {
         }
     }
 
-    async fn list(&self, scope: u64) -> Vec<(u64, P)> {
+    async fn list(&self, scope: u64) -> Vec<(u64, Arc<P>)> {
         let mut all = cmd("HGETALL");
         all.arg(self.hash(scope));
         let entries: Vec<(u64, Vec<u8>)> = read(self.ask_trimmed(all).await);
@@ -262,7 +263,7 @@ impl<P: Projection> Store<P> for RedisStore<P> {
         read(self.ask_trimmed(ids).await)
     }
 
-    async fn get_many(&self, scope: u64, ids: Vec<u64>) -> Vec<(u64, P)> {
+    async fn get_many(&self, scope: u64, ids: Vec<u64>) -> Vec<(u64, Arc<P>)> {
         if ids.is_empty() {
             return Vec::new();
         }

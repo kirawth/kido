@@ -41,7 +41,7 @@ impl Member {
     ///
     /// Empty when there is neither a nickname nor a user object.
     pub fn display_name(&self) -> &str {
-        self.nick.as_deref().or(self.user.as_ref().map(User::display_name)).unwrap_or_default()
+        self.nick.as_deref().or(self.user.as_deref().map(User::display_name)).unwrap_or_default()
     }
 }
 

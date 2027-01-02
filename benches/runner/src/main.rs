@@ -144,8 +144,17 @@ async fn events(runs: usize) {
     }
 }
 
-/// Sends a bot its guilds. Returns the MiB it uses for them, as heap and as process, and what it kept.
-async fn fill_cache(bot: &Bot, folder: &str) -> ([f64; 2], Vec<u64>) {
+struct Filled {
+    /// MiB for the guilds.
+    heap: f64,
+    process: f64,
+    entries: Vec<u64>,
+    /// Nanoseconds to read a guild and a member. Only Kido with whole members says that.
+    reads: Vec<u64>,
+}
+
+/// Sends a bot its guilds.
+async fn fill_cache(bot: &Bot, folder: &str) -> Filled {
     let mut data = Data::new();
     let guilds: Vec<_> = (0..GUILDS).map(|index| data.guild(index)).collect();
     let end = data.event("MESSAGE_CREATE");
@@ -162,9 +171,11 @@ async fn fill_cache(bot: &Bot, folder: &str) -> ([f64; 2], Vec<u64>) {
     session.send.send(bytes).await.unwrap();
     let entries = session.line("entries").await;
     let after = session.line("done").await;
+    let reads =
+        if bot.env.iter().any(|(name, _)| *name == "BENCH_WHOLE") { session.line("reads").await } else { Vec::new() };
     session.stop().await;
     let used = |index: usize| (after[index] as f64 - before[index] as f64) / (1024.0 * 1024.0);
-    ([used(0), used(1)], entries)
+    Filled { heap: used(0), process: used(1), entries, reads }
 }
 
 async fn cache() {
@@ -180,8 +191,8 @@ async fn cache() {
     ];
     println!("{:20} {:>9} {:>12}   guilds, channels, roles, emojis, members, users", "", "heap MiB", "process MiB");
     for bot in &bots {
-        let ([heap, process], entries) = fill_cache(bot, "").await;
-        println!("{:20} {heap:>9.1} {process:>12.1}   {entries:?}", bot.name);
+        let filled = fill_cache(bot, "").await;
+        println!("{:20} {:>9.1} {:>12.1}   {:?}", bot.name, filled.heap, filled.process, filled.entries);
     }
 }
 
@@ -299,13 +310,12 @@ async fn compare(before: &str, runs: usize) {
         judge(title, "µs CPU/event", now, before);
     }
     for (title, env) in [("cache", &[][..]), ("cache, whole members", &[("BENCH_WHOLE", "1")][..])] {
-        let mut heap = [Vec::new(), Vec::new()];
-        for (build, heap) in builds.iter().zip(&mut heap) {
-            let bot = Bot { env, ..bot("Kido", "cache-kido", Compression::ZlibStream) };
-            heap.push(fill_cache(&bot, build).await.0[0]);
+        let bot = Bot { env, ..bot("Kido", "cache-kido", Compression::ZlibStream) };
+        let (now, before) = (fill_cache(&bot, "").await, fill_cache(&bot, before).await);
+        judge(title, "MiB", vec![now.heap], vec![before.heap]);
+        for (what, (now, before)) in ["read a guild", "read a member"].iter().zip(now.reads.iter().zip(&before.reads)) {
+            judge(what, "ns", vec![*now as f64], vec![*before as f64]);
         }
-        let [now, before] = heap;
-        judge(title, "MiB", now, before);
     }
     if worse {
         eprintln!("something is more than {:.0}% worse than before", WORSE * 100.0);

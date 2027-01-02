@@ -17,7 +17,9 @@ A `Policy` can limit the number of entries, set how long they stay, and keep thi
 
 <include cwd>samples/src/cache.rs#read</include>
 
-The result is your own copy. No lock is held, so you can wait for something else while you have it.
+The result is an `Arc`, which is shared with the cache. Nothing is copied, and no lock is held, so you can wait for something else while you have it. It stays as it is when the cache learns something newer. To change it, take a copy with `Arc::unwrap_or_clone(guild)`.
+
+A user who shares many servers with the bot is in memory once. The members of all those servers, and `User` itself, point to the same one.
 
 A cache can miss things: after a start, after a lost connection, or because of a limit. Ask Discord with `ctx.http()` if you need an answer. Large servers do not send all their members at the start, so a cache of members fills over time.
 

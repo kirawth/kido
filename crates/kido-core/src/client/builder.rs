@@ -291,14 +291,39 @@ impl<S: State> ClientBuilder<S> {
     /// `P` is anything the cache keeps and the event changes, such as [`Message`] for
     /// [`MessageUpdate`](crate::model::event::MessageUpdate). Handlers that do not need the old value should use
     /// [`event`](Self::event), which does not read the cache.
-    pub fn event_with_old<E, P, F, Fut>(mut self, handler: F) -> Self
+    pub fn event_with_old<E, P, F, Fut>(self, handler: F) -> Self
     where
         E: Event,
         P: Projection,
         F: Fn(Client<S>, Arc<E>, Old<P>) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result> + Send + 'static,
     {
-        at_kind(&mut self.with_old, E::KIND).push(dispatch::erase_with_old(handler));
+        self.add_with_old(|cache, incoming| Box::pin(async move { Some(cache.old(incoming).await) }), handler)
+    }
+
+    /// Like [`event_with_old`](Self::event_with_old), but only for events that change something in `P`.
+    ///
+    /// Discord sends an update of a member also if only their avatar is new, and a presence once for each server
+    /// that they share with the bot. With a [`Projection`] of the fields that the handler uses, it sleeps through
+    /// the rest. Something that the cache did not know counts as changed, and `old` is then empty.
+    pub fn event_if_changed<E, P, F, Fut>(self, handler: F) -> Self
+    where
+        E: Event,
+        P: Projection + PartialEq,
+        F: Fn(Client<S>, Arc<E>, Old<P>) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result> + Send + 'static,
+    {
+        self.add_with_old(|cache, incoming| Box::pin(cache.old_if_changed(incoming)), handler)
+    }
+
+    fn add_with_old<E, P, F, Fut>(mut self, read: dispatch::ReadOld<P>, handler: F) -> Self
+    where
+        E: Event,
+        P: Projection,
+        F: Fn(Client<S>, Arc<E>, Old<P>) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result> + Send + 'static,
+    {
+        at_kind(&mut self.with_old, E::KIND).push(dispatch::erase_with_old(read, handler));
         self.old_checks.push(|caches| caches.check_old::<P>(E::KIND));
         self.wanted.add::<E>();
         self.intents |= E::INTENTS;

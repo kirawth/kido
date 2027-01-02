@@ -123,7 +123,7 @@ pub struct Channel {
     pub permission_overwrites: Vec<PermissionOverwrite>,
     pub nsfw: bool,
     pub available_tags: Vec<ForumTag>,
-    pub default_reaction_emoji: Option<DefaultReaction>,
+    pub default_reaction_emoji: Option<Box<DefaultReaction>>,
     pub default_sort_order: Option<ForumSortOrder>,
     pub default_forum_layout: Option<ForumLayout>,
     pub default_tag_setting: Option<ThreadTagSetting>,
@@ -132,12 +132,12 @@ pub struct Channel {
     pub owner_id: Option<UserId>,
     pub managed: bool,
     pub application_id: Option<ApplicationId>,
-    pub thread_metadata: Option<ThreadMetadata>,
+    pub thread_metadata: Option<Box<ThreadMetadata>>,
     pub message_count: Option<u32>,
     pub member_count: Option<u32>,
     pub total_message_sent: Option<u32>,
     pub applied_tags: Vec<ForumTagId>,
-    pub member: Option<ThreadMember>,
+    pub member: Option<Box<ThreadMember>>,
     /// Set on `THREAD_CREATE` when the thread was just created.
     pub newly_created: bool,
 }

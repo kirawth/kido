@@ -334,7 +334,7 @@ impl<S> BaseContext<S> {
                 languages.extend(interaction.locale.iter().chain(&interaction.guild_locale).cloned());
             }
             (None, Some(guild)) => {
-                languages.extend(self.cache().find::<Guild>(guild).await.map(|guild| guild.preferred_locale));
+                languages.extend(self.cache().find::<Guild>(guild).await.map(|guild| guild.preferred_locale.clone()));
             }
             (None, None) => {}
         }

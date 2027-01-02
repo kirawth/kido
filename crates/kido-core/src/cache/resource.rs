@@ -1,6 +1,7 @@
 use std::any::Any;
+use std::sync::Arc;
 
-use super::{Key, Projection};
+use super::{Key, Projection, users};
 use crate::gateway::{Decode, decoder};
 use crate::model::event::*;
 use crate::model::presence::{Presence, Status};
@@ -331,7 +332,7 @@ resources! {
 }
 
 fn users(members: &[Member]) -> Option<Change<'_, User>> {
-    let users = members.iter().filter_map(|member| member.user.as_ref());
+    let users = members.iter().filter_map(|member| member.user.as_deref());
     Some(Change::Set(users.map(|user| (user.id.into(), user)).collect()))
 }
 
@@ -369,9 +370,10 @@ impl Projection for Member {
         member.clone()
     }
 
-    /// Discord leaves out the guild when it sends many members at once.
-    fn at(self, key: Key) -> Self {
-        Self { guild_id: Some(GuildId::new(key.scope)), ..self }
+    fn keep(member: &Self, key: Key) -> Arc<Self> {
+        let user = member.user.as_ref().map(|user| users::share(user, || user.clone()));
+        // Discord leaves out the guild when it sends many members at once.
+        Arc::new(Self { guild_id: Some(GuildId::new(key.scope)), user, ..member.clone() })
     }
 }
 
@@ -389,6 +391,19 @@ macro_rules! whole_projections {
 }
 
 whole_projections! {
-    Channel Role Emoji Sticker SoundboardSound User Presence VoiceState StageInstance ScheduledEvent Message Ban Invite
+    Channel Role Emoji Sticker SoundboardSound Presence VoiceState StageInstance ScheduledEvent Message Ban Invite
         AutoModerationRule
+}
+
+/// Keeps every field.
+impl Projection for User {
+    type Of = Self;
+
+    fn project(user: &Self) -> Self {
+        user.clone()
+    }
+
+    fn keep(user: &Self, _: Key) -> Arc<Self> {
+        users::share(user, || Arc::new(user.clone()))
+    }
 }

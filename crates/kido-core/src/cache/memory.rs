@@ -1,7 +1,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::hash::{BuildHasherDefault, Hasher};
-use std::sync::{PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::Duration;
 
 use tokio::time::Instant;
@@ -59,7 +59,7 @@ impl<P> MemoryStore<P> {
     }
 
     /// Puts back an entry that was written some time ago.
-    pub(super) fn restore(&self, key: Key, value: P, age: Duration) {
+    pub(super) fn restore(&self, key: Key, value: Arc<P>, age: Duration) {
         // A clock that began later cannot tell the age. Such an entry may be too old.
         let Some(at) = Instant::now().checked_sub(age) else { return };
         write(self.shard(key)).set(key, value, at);
@@ -105,7 +105,7 @@ fn write<P>(shard: &RwLock<Shard<P>>) -> RwLockWriteGuard<'_, Shard<P>> {
 }
 
 struct Shard<P> {
-    scopes: IdMap<IdMap<P>>,
+    scopes: IdMap<IdMap<Arc<P>>>,
     /// Only there with a limit or a time, because it needs about 60 bytes per entry.
     age: Option<Age>,
 }
@@ -156,7 +156,7 @@ impl Age {
 }
 
 impl<P> Shard<P> {
-    fn set(&mut self, key: Key, value: P, at: Instant) {
+    fn set(&mut self, key: Key, value: Arc<P>, at: Instant) {
         self.scopes.entry(key.scope).or_default().insert(key.id, value);
         if let Some(age) = &mut self.age {
             age.write(key, at);
@@ -185,13 +185,13 @@ impl<P> Shard<P> {
 }
 
 impl<P: Projection> Store<P> for MemoryStore<P> {
-    async fn get(&self, key: Key) -> Option<P> {
+    async fn get(&self, key: Key) -> Option<Arc<P>> {
         let shard = read(self.shard(key));
         let value = shard.scopes.get(&key.scope)?.get(&key.id)?;
         (!shard.is_expired(key)).then(|| value.clone())
     }
 
-    async fn set(&self, entries: Vec<(Key, P)>) {
+    async fn set(&self, entries: Vec<(Key, Arc<P>)>) {
         if !self.spread {
             // The start of a guild brings many entries for one scope. Making room for them at once keeps
             // the map as small as possible.
@@ -214,7 +214,7 @@ impl<P: Projection> Store<P> for MemoryStore<P> {
         }
     }
 
-    async fn list(&self, scope: u64) -> Vec<(u64, P)> {
+    async fn list(&self, scope: u64) -> Vec<(u64, Arc<P>)> {
         let mut entries = Vec::new();
         for shard in self.shards_of(scope) {
             let shard = read(shard);
@@ -264,11 +264,11 @@ impl<P: Projection> Store<P> for MemoryStore<P> {
     }
 }
 
-type IdMap<V> = HashMap<u64, V, BuildHasherDefault<IdHasher>>;
+pub(super) type IdMap<V> = HashMap<u64, V, BuildHasherDefault<IdHasher>>;
 
 /// Hashes IDs from Discord, which are spread well enough for a much simpler hash than the default.
 #[derive(Default)]
-struct IdHasher(u64);
+pub(super) struct IdHasher(u64);
 
 impl Hasher for IdHasher {
     fn finish(&self) -> u64 {
@@ -307,7 +307,7 @@ mod tests {
         let store = MemoryStore::new(Policy::new().limit(1000).ttl(Duration::from_secs(60)));
         for round in 0..50_000u64 {
             let key = Key { scope: round % 7 + 1, id: round % 3_000 };
-            store.set(vec![(key, Note::new(round))]).await;
+            store.set(vec![(key, Arc::new(Note::new(round)))]).await;
             if round % 3 == 0 {
                 store.remove(vec![Key { scope: round % 7 + 1, id: round % 500 }]).await;
             }

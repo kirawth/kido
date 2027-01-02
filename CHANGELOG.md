@@ -94,6 +94,7 @@ New:
 - `client.webhooks().send(..)` sends messages with another name and picture. It finds or makes the webhook, and repairs it if somebody deletes it
 - `client.transcript(channel, 5_000)` saves a channel as a web page, and `CreateMessage::preview` shows a message in the browser before you send it
 - `client.take_use("weather", limit)` limits anything, with the same counting as cooldowns
+- `ClientBuilder::event_if_changed` runs a handler only if something in a projection of the cache is different
 
 Changed:
 
@@ -115,11 +116,15 @@ Changed:
 - If a word of a prefix command does not fit an optional option, it goes to the next one: in `!warn tom too loud`, `too` is not the number. Before, this was an error
 - `OptionError` and `Problem` say more about a wrong option, and `OptionError` is no longer `Eq`
 - A deferred prefix command shows "typing" until it answers. Before, this ended after 10 seconds
-- Event handlers that finish at once no longer get a task of their own, only those that wait or are busy for long. An event takes 8.4 µs of CPU instead of 14.3 in the benchmark with a handler for everything
+- Reading from the cache returns an `Arc` instead of a copy, and `Store` takes and returns `Arc`s
+- `member.user` is an `Arc<User>`, some fields that are rarely set are in a `Box`, and `ImageHash` is no longer text inside. `ImageHash::as_str` is gone, use `to_string()`
 
 Faster:
 
 - Prefix commands take users, members, roles and channels from the message and the cache. They only ask Discord for what is in neither. A command with `nsfw`, `permissions`, a user and a channel sent 5 requests before it ran, and sends none if the bot has `keep_permissions` and keeps channels
+- Event handlers that finish at once no longer get a task of their own, only those that wait or are busy for long. An event takes 8.4 µs of CPU instead of 14.3 in the benchmark with a handler for everything
+- The cache keeps each user once, however many servers they are in, and needs less for the rest: 1,000 servers with 100 whole members each take 75 MiB instead of 191. Reading a guild takes 93 ns instead of 463, because nothing is copied
+- Everything the cache keeps is updated at the same time. With a store that takes time, they waited for each other
 
 Fixed:
 

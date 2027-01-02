@@ -6,7 +6,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
-use kido_core::cache::conformance::{self, Note};
+use kido_core::cache::conformance::{self, Note, note};
 use kido_core::cache::{Cache, Key, Policy, Projection, Store};
 use kido_core::model::{ChannelId, GuildId};
 use kido_core::stash::StashStore;
@@ -122,12 +122,12 @@ async fn entries_outlive_the_bot() {
     let Some(address) = address() else { return };
     let prefix = prefix();
     let store = Redis::connect(&address).await.unwrap().prefix(prefix.as_str()).open(Policy::new());
-    store.set((0..2_000).map(|id| (key(id % 3, id), Note::new(id))).collect()).await;
+    store.set((0..2_000).map(|id| (key(id % 3, id), note(id))).collect()).await;
     store.flush().await;
     drop(store);
     let cache = Redis::connect(&address).await.unwrap().prefix(prefix.as_str());
     let store = cache.open::<Note>(Policy::new());
-    assert_eq!((store.count().await, store.get(key(1, 1999)).await), (2_000, Some(Note::new(1999))));
+    assert_eq!((store.count().await, store.get(key(1, 1999)).await), (2_000, Some(note(1999))));
     for scope in 0..3 {
         store.clear(scope).await;
     }
@@ -141,7 +141,7 @@ async fn a_time_cleans_up_without_the_bot() {
     let prefix = prefix();
     let cache = Redis::connect(&address).await.unwrap().prefix(prefix.as_str());
     let store = cache.open::<Note>(Policy::new().ttl(Duration::from_secs(3)).limit(50));
-    store.set((0..100).map(|id| (key(id % 3, id), Note::new(id))).collect()).await;
+    store.set((0..100).map(|id| (key(id % 3, id), note(id))).collect()).await;
     assert_eq!(store.count().await, 50);
     drop((store, cache));
     assert!(!keys(&address, &prefix).await.is_empty());
@@ -181,8 +181,8 @@ async fn an_outage_is_a_miss_and_leaves_nothing_old() {
     let cache = Redis::connect(&address).await.unwrap().prefix(prefix());
     for policy in [Policy::new(), Policy::new().limit(1000)] {
         let store = cache.open::<Note>(policy);
-        store.set(vec![(key(1, 1), Note::new(1)), (key(1, 2), Note::new(2)), (key(2, 1), Note::new(3))]).await;
-        assert_eq!(store.get(key(1, 1)).await, Some(Note::new(1)));
+        store.set(vec![(key(1, 1), note(1)), (key(1, 2), note(2)), (key(2, 1), note(3))]).await;
+        assert_eq!(store.get(key(1, 1)).await, Some(note(1)));
 
         switch.send_replace(false);
         let start = Instant::now();
@@ -192,14 +192,14 @@ async fn an_outage_is_a_miss_and_leaves_nothing_old() {
         assert!(start.elapsed() < Duration::from_millis(500), "{:?}", start.elapsed());
 
         switch.send_replace(true);
-        while store.get(key(2, 1)).await != Some(Note::new(3)) {
+        while store.get(key(2, 1)).await != Some(note(3)) {
             assert!(start.elapsed() < Duration::from_secs(15), "Redis is back, but not used");
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         assert_eq!(store.get(key(1, 1)).await, None, "the deletion was missed, so the guild is cleared");
         assert_eq!(store.get(key(1, 2)).await, None);
-        store.set(vec![(key(1, 1), Note::new(5))]).await;
-        assert_eq!((store.get(key(1, 1)).await, store.count().await), (Some(Note::new(5)), 2));
+        store.set(vec![(key(1, 1), note(5))]).await;
+        assert_eq!((store.get(key(1, 1)).await, store.count().await), (Some(note(5)), 2));
     }
 }
 
@@ -207,7 +207,7 @@ async fn an_outage_is_a_miss_and_leaves_nothing_old() {
 async fn starts_without_redis() {
     let cache = Redis::connect("redis://127.0.0.1:1").await.unwrap();
     let store = cache.open::<Note>(Policy::new());
-    store.set(vec![(key(1, 1), Note::new(1))]).await;
+    store.set(vec![(key(1, 1), note(1))]).await;
     assert_eq!(store.get(key(1, 1)).await, None);
     assert!(Redis::connect("not an address").await.is_err());
 }
@@ -217,17 +217,17 @@ async fn errors_from_redis_are_misses() {
     let Some(address) = address() else { return };
     let prefix = prefix();
     let store = Redis::connect(&address).await.unwrap().prefix(prefix.as_str()).open::<Note>(Policy::new());
-    store.set(vec![(key(1, 1), Note::new(1)), (key(2, 1), Note::new(1))]).await;
+    store.set(vec![(key(1, 1), note(1)), (key(2, 1), note(1))]).await;
     store.flush().await;
     // Something else overwrites the guild with a value of another type.
     let guild = keys(&address, &prefix).await.into_iter().find(|key| key.ends_with(":1")).unwrap();
     let mut redis = redis::Client::open(address).unwrap().get_multiplexed_async_connection().await.unwrap();
     let () = redis.set(&guild, "text").await.unwrap();
     assert_eq!((store.get(key(1, 1)).await, store.list(1).await), (None, vec![]));
-    assert_eq!(store.get(key(2, 1)).await, Some(Note::new(1)), "the rest still works");
+    assert_eq!(store.get(key(2, 1)).await, Some(note(1)), "the rest still works");
     // Writing fails once, then the guild is cleared and works again.
-    store.set(vec![(key(1, 1), Note::new(1))]).await;
+    store.set(vec![(key(1, 1), note(1))]).await;
     store.flush().await;
-    store.set(vec![(key(1, 1), Note::new(2))]).await;
-    assert_eq!(store.get(key(1, 1)).await, Some(Note::new(2)));
+    store.set(vec![(key(1, 1), note(2))]).await;
+    assert_eq!(store.get(key(1, 1)).await, Some(note(2)));
 }

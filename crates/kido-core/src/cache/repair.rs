@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use super::{InviteKey, Key, Projection, Resource};
 use crate::client::Client;
@@ -81,8 +82,8 @@ impl<S: State> Client<S> {
         let (guild, name) = (guild.into(), std::any::type_name::<P>());
         let store = self.cache().store::<P>().ok_or_else(|| format!("the cache does not keep `{name}`"))?;
         let scope = guild.get();
-        let as_json = |entries: Vec<(u64, P)>| -> HashMap<u64, serde_json::Value> {
-            entries.into_iter().filter_map(|(id, entry)| Some((id, serde_json::to_value(entry).ok()?))).collect()
+        let as_json = |entries: Vec<(u64, Arc<P>)>| -> HashMap<u64, serde_json::Value> {
+            entries.into_iter().filter_map(|(id, entry)| Some((id, serde_json::to_value(&*entry).ok()?))).collect()
         };
         let before = as_json(store.list(scope).await);
         let loaded = P::Of::load(self.http(), guild).await?;
@@ -95,9 +96,9 @@ impl<S: State> Client<S> {
         let mut entries = Vec::new();
         for (key, resource) in loaded {
             removed.remove(&key.id);
-            let entry = P::project(&resource).at(key);
+            let entry = P::keep(&resource, key);
             let old = before.get(&key.id);
-            if !untouched(key.id) || old.is_some_and(|old| serde_json::to_value(&entry).is_ok_and(|new| new == *old)) {
+            if !untouched(key.id) || old.is_some_and(|old| serde_json::to_value(&*entry).is_ok_and(|new| new == *old)) {
                 continue;
             }
             if old.is_some() {

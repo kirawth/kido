@@ -2,6 +2,7 @@
 //!
 //! They take anything that has the REST client: a context, a [`Client`](crate::client::Client) or [`Http`].
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use super::{Http, HttpError, Request};
@@ -62,7 +63,7 @@ impl Message {
     /// gateway event or not from a guild.
     pub fn author_member(&self) -> Option<Member> {
         let member = self.member.clone()?;
-        Some(Member { guild_id: self.guild_id, user: Some(self.author.clone()), ..member })
+        Some(Member { guild_id: self.guild_id, user: Some(Arc::new(self.author.clone())), ..member })
     }
 
     /// Replies to the message.

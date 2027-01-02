@@ -29,6 +29,12 @@ An update event only says what is there now. If the [cache](/docs/guides/cache) 
 
 This works with everything the cache keeps and an event changes: messages, members, roles, channels, servers, voice states and the others. For a delete event, the old value is the deleted thing. `old.get()` is `None` if the cache did not know it, for example because the message is older than the last start.
 
+Often, only one thing matters. Discord sends an update of a member also if their avatar is new, and a presence once for each server they share with the bot. `event_if_changed` only runs the handler if something in the projection is different:
+
+<include cwd>samples/src/events.rs#changed</include>
+
+If the cache did not know the thing before, the handler runs and `old` is empty.
+
 The cache is only read for handlers that ask for it. With a [projection](/docs/guides/cache#keep-only-some-fields), such as `Old<ChannelName>`, it stays small.
 
 ## Order

@@ -6,6 +6,8 @@ mod info;
 mod suggest;
 mod typed;
 
+use std::sync::Arc;
+
 use serde_json::Value;
 
 use crate::Result;
@@ -321,7 +323,7 @@ impl ResolvedData {
     /// A member with their user, which Discord sends separately.
     pub fn member(&self, id: UserId) -> Option<Member> {
         let mut member = self.members.get(&id)?.clone();
-        member.user = self.users.get(&id).cloned();
+        member.user = self.users.get(&id).cloned().map(Arc::new);
         Some(member)
     }
 }

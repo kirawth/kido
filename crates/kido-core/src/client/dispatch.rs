@@ -14,7 +14,7 @@ use super::answers::SHOW;
 use super::prefixes::UnknownHook;
 use super::{Client, ErrorContext, GRACE, Task, prefix};
 use crate::app_event::{Emitted, GuildWatch};
-use crate::cache::{Old, Projection};
+use crate::cache::{Caches, Old, Projection};
 use crate::context::{BaseContext, Origin, ResponseError};
 use crate::cooldown;
 use crate::denied::Denied;
@@ -28,8 +28,9 @@ use crate::{BoxFuture, Error, Result};
 
 /// A handler for one kind of event.
 pub(super) type EventHandler<S> = Arc<dyn Fn(Client<S>, AnyEvent) -> BoxFuture<'static, Result> + Send + Sync>;
-/// Reads what an event is about to change, and returns the handler with that in it.
-pub(super) type OldHandler<S> = Box<dyn for<'a> Fn(&'a Client<S>, &'a Incoming) -> BoxFuture<'a, Ready> + Send + Sync>;
+/// Reads what an event is about to change, and returns the handler with that in it, if it wants the event.
+pub(super) type OldHandler<S> =
+    Box<dyn for<'a> Fn(&'a Client<S>, &'a Incoming) -> BoxFuture<'a, Option<Ready>> + Send + Sync>;
 type Ready = Box<dyn FnOnce() -> BoxFuture<'static, Result> + Send>;
 pub(super) type GlobalMiddleware<S> = for<'a> fn(&'a BaseContext<S>) -> BoxFuture<'a, Result<Flow>>;
 pub(super) type Switch<S> = Box<dyn Fn(BaseContext<S>) -> BoxFuture<'static, Result<bool>> + Send + Sync>;
@@ -134,8 +135,11 @@ where
     })
 }
 
+/// How to read it. `None` if the handler does not want the event.
+pub(super) type ReadOld<P> = for<'a> fn(&'a Caches, &'a Incoming) -> BoxFuture<'a, Option<Old<P>>>;
+
 /// The same for a handler that gets what the cache knew before.
-pub(super) fn erase_with_old<S, E, P, F, Fut>(handler: F) -> OldHandler<S>
+pub(super) fn erase_with_old<S, E, P, F, Fut>(read: ReadOld<P>, handler: F) -> OldHandler<S>
 where
     S: State,
     E: Event,
@@ -147,13 +151,13 @@ where
     Box::new(move |client, incoming| {
         let handler = handler.clone();
         Box::pin(async move {
-            let old = client.cache().old::<P>(incoming).await;
+            let old = read(client.cache(), incoming).await?;
             let (client, event) = (client.clone(), incoming.event.clone().downcast::<E>());
             let ready: Ready = Box::new(move || match event {
                 Ok(event) => Box::pin(handler(client, event, old)),
                 Err(_) => Box::pin(async { Ok(()) }),
             });
-            ready
+            Some(ready)
         })
     })
 }
@@ -183,7 +187,7 @@ pub(super) async fn run<S: State>(
         let Some(incoming) = incoming else { break };
         let mut with_old = Vec::new();
         for handler in dispatch.with_old.get(incoming.kind as usize).into_iter().flatten() {
-            with_old.push(handler(&client, &incoming).await);
+            with_old.extend(handler(&client, &incoming).await);
         }
         client.cache().update(&incoming).await;
         let Incoming { kind, event } = incoming;

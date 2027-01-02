@@ -80,7 +80,7 @@ async fn events_keep_the_cache_up_to_date() {
     let client = bot.running.client().clone();
     let cache = client.cache();
     let id = GuildId::new(50);
-    let nick = async |user: u64| cache.get::<MemberName>((id, user.into())).await.and_then(|name| name.0);
+    let nick = async |user: u64| cache.get::<MemberName>((id, user.into())).await.and_then(|name| name.0.clone());
     let channels = async || {
         let mut ids: Vec<_> = cache.list::<Channel>(id).await.iter().map(|(id, _)| id.get()).collect();
         ids.sort_unstable();
@@ -237,6 +237,58 @@ async fn handlers_can_see_what_was_there_before() {
 }
 
 #[tokio::test]
+async fn handlers_sleep_through_changes_they_do_not_use() {
+    let (log, mut logged) = mpsc::unbounded_channel();
+    let bot = Client::builder(token())
+        .cache(Caching::new(InMemory).keep::<MemberName>(Policy::new()))
+        .event_if_changed(move |_, event: Arc<GuildMemberUpdate>, old: Old<MemberName>| {
+            let _ = log.send(format!("{:?} -> {:?}", old.get().and_then(|old| old.0.clone()), event.nick));
+            async { Ok(()) }
+        });
+    let mut bot = start(bot).await;
+    bot.gateway.dispatch("GUILD_CREATE", guild()).await;
+    let update = |id: &str, nick: &str, roles: Value| {
+        let mut member = with_guild(named(id, nick));
+        member["roles"] = roles;
+        member
+    };
+    for (id, nick, roles) in
+        [("8", "Mia", json!(["1"])), ("8", "Mimi", json!([])), ("8", "Mimi", json!(["2"])), ("99", "New", json!([]))]
+    {
+        bot.gateway.dispatch("GUILD_MEMBER_UPDATE", update(id, nick, roles)).await;
+    }
+    assert_eq!(logged.recv().await.unwrap(), "Some(\"Mia\") -> Some(\"Mimi\")");
+    assert_eq!(logged.recv().await.unwrap(), "None -> Some(\"New\")");
+    bot.stop().await;
+}
+
+#[tokio::test]
+async fn one_user_in_many_servers_is_kept_once() {
+    let (done, mut handled) = mpsc::unbounded_channel();
+    let caching = Caching::new(InMemory).keep::<Member>(Policy::new()).keep::<User>(Policy::new());
+    let bot = Client::builder(token()).cache(caching).event(move |_, _: Arc<TypingStart>| {
+        let _ = done.send(());
+        async { Ok(()) }
+    });
+    let mut bot = start(bot).await;
+    for server in ["501", "502"] {
+        let user = json!({ "id": "7001", "username": "mia", "global_name": "Mia" });
+        let member = json!({ "guild_id": server, "nick": null, "roles": [], "user": user });
+        bot.gateway.dispatch("GUILD_MEMBER_ADD", member).await;
+    }
+    bot.gateway.dispatch("TYPING_START", json!({ "channel_id": CHANNEL, "user_id": "8", "timestamp": 1 })).await;
+    handled.recv().await.unwrap();
+    let cache = bot.running.client().cache();
+    let user = UserId::new(7001);
+    let here = cache.get::<Member>((GuildId::new(501), user)).await.unwrap();
+    let there = cache.get::<Member>((GuildId::new(502), user)).await.unwrap();
+    assert!(Arc::ptr_eq(here.user.as_ref().unwrap(), there.user.as_ref().unwrap()));
+    assert!(Arc::ptr_eq(here.user.as_ref().unwrap(), &cache.get::<User>(user).await.unwrap()));
+    assert_eq!((there.guild_id, here.display_name()), (Some(GuildId::new(502)), "Mia"));
+    bot.stop().await;
+}
+
+#[tokio::test]
 async fn old_values_need_a_cache_that_has_them() {
     let handler = |_, _: Arc<MessageUpdate>, _: Old<Message>| async { Ok(()) };
     let wrong = |_, _: Arc<MessageUpdate>, _: Old<Role>| async { Ok(()) };
@@ -284,7 +336,7 @@ async fn bans_invites_and_repairs() {
     assert_eq!(cache.count::<Invite>().await, 0);
 
     let found = cache.search::<MemberName>(id, |name| name.0.as_deref() == Some("Ben")).await;
-    assert_eq!(found, [(UserId::new(9), MemberName(Some("Ben".into())))]);
+    assert_eq!(found, [(UserId::new(9), Arc::new(MemberName(Some("Ben".into()))))]);
 
     // User 3 was unbanned and user 4 banned without the bot noticing.
     let bans = json!([{ "user": user("4"), "reason": "spam" }]);

@@ -72,6 +72,43 @@ mod old {
     // #endregion
 }
 
+mod changed {
+    use kido::client::ClientBuilder;
+    // #region changed
+    use std::sync::Arc;
+
+    use kido::cache::{Caching, InMemory, Old, Policy, Projection};
+    use kido::prelude::*;
+    use serde::{Deserialize, Serialize};
+
+    #[derive(Clone, PartialEq, Serialize, Deserialize)]
+    struct Nick(Option<String>);
+
+    impl Projection for Nick {
+        type Of = Member;
+
+        fn project(member: &Member) -> Self {
+            Self(member.nick.clone())
+        }
+    }
+
+    async fn renamed<S: State>(
+        _: Client<S>,
+        member: Arc<GuildMemberUpdate>,
+        old: Old<Nick>,
+    ) -> kido::Result {
+        let before = old.get().and_then(|old| old.0.as_deref());
+        println!("{before:?} is now {:?}", member.nick);
+        Ok(())
+    }
+
+    fn bot(token: &str) -> ClientBuilder<()> {
+        let nicks = Caching::new(InMemory).keep::<Nick>(Policy::new());
+        Client::builder(token).cache(nicks).event_if_changed(renamed)
+    }
+    // #endregion
+}
+
 mod order {
     use std::sync::Arc;
     use std::time::Duration;

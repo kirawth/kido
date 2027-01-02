@@ -310,7 +310,7 @@ object! {
 /// A user's membership in a guild. `user` is missing on messages and in resolved data.
 pub struct Member {
     pub avatar: Option<ImageHash>,
-    pub avatar_decoration_data: Option<AvatarDecoration>,
+    pub avatar_decoration_data: Option<Box<AvatarDecoration>>,
     pub banner: Option<ImageHash>,
     pub communication_disabled_until: Option<Timestamp>,
     pub flags: MemberFlags,
@@ -319,8 +319,8 @@ pub struct Member {
     pub pending: bool,
     pub premium_since: Option<Timestamp>,
     pub roles: Vec<RoleId>,
-    pub collectibles: Option<Collectibles>,
-    pub user: Option<User>,
+    pub collectibles: Option<Box<Collectibles>>,
+    pub user: Option<Arc<User>>,
     pub mute: bool,
     pub deaf: bool,
     pub permissions: Option<Permissions>,
@@ -896,7 +896,7 @@ pub struct VoiceState {
     pub channel_id: Option<ChannelId>,
     pub deaf: bool,
     pub guild_id: Option<GuildId>,
-    pub member: Option<Member>,
+    pub member: Option<Box<Member>>,
     pub mute: bool,
     pub request_to_speak_timestamp: Option<Timestamp>,
     pub suppress: bool,

@@ -103,6 +103,28 @@ channel_message
 
 To get the old behavior for every message, use `Client::builder(token).allowed_mentions(AllowedMentions::all())`.
 
+### The cache
+
+Reading gives you an `Arc`, not a copy. Reading a field works as before. Taking one out needs a clone:
+
+```rust
+// 3.0
+let name: String = ctx.cache().get::<Guild>(id).await?.name;
+
+// 4.0
+let name: String = ctx.cache().get::<Guild>(id).await?.name.clone();
+```
+
+If both the cache and a request can answer, put the answer into an `Arc` too: `Arc::new(ctx.http().get_guild(id).await?)`.
+
+A cache backend of your own stores and returns `Arc<P>` instead of `P`.
+
+### Smaller types
+
+- `member.user` is an `Option<Arc<User>>`. Use `member.user.as_deref()` for an `Option<&User>`
+- Some fields that are rarely set are in a `Box`: `avatar_decoration_data`, `collectibles` and `primary_guild` of users and members, `user` of emoji, stickers and sounds, `member` of voice states, and `thread_metadata`, `member` and `default_reaction_emoji` of channels
+- `ImageHash::as_str` is gone, because the hash is no longer stored as text. Use `to_string()` or `{}`
+
 ### Old buttons
 
 A click on a button that nothing handles anymore is answered with "This menu has expired.". Before, the bot said nothing, and Discord showed "This interaction failed". If your bot answers such clicks in another way, for example in another process, turn it off with `.answer_expired(false)`. It is off on its own if you have an `event` handler for `InteractionCreate`.

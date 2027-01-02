@@ -1,6 +1,7 @@
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde::Serialize;
@@ -64,7 +65,7 @@ impl<P: Projection> SavedStore<P> {
             // Another version of the bot may have kept other fields.
             let Ok((scope, id, written, entry)) = serde_json::from_str::<(u64, u64, i64, P)>(&line?) else { continue };
             let age = Duration::from_millis(u64::try_from(now - written).unwrap_or_default());
-            self.memory.restore(Key { scope, id }, entry, age);
+            self.memory.restore(Key { scope, id }, Arc::new(entry), age);
         }
         // After a crash, it would be too old.
         fs::remove_file(&self.file)
@@ -117,11 +118,11 @@ async fn blocking<T: Send + 'static>(work: impl FnOnce() -> io::Result<T> + Send
 }
 
 impl<P: Projection> Store<P> for SavedStore<P> {
-    async fn get(&self, key: Key) -> Option<P> {
+    async fn get(&self, key: Key) -> Option<Arc<P>> {
         self.memory.get(key).await
     }
 
-    async fn set(&self, entries: Vec<(Key, P)>) {
+    async fn set(&self, entries: Vec<(Key, Arc<P>)>) {
         self.memory.set(entries).await;
     }
 
@@ -129,7 +130,7 @@ impl<P: Projection> Store<P> for SavedStore<P> {
         self.memory.remove(keys).await;
     }
 
-    async fn list(&self, scope: u64) -> Vec<(u64, P)> {
+    async fn list(&self, scope: u64) -> Vec<(u64, Arc<P>)> {
         self.memory.list(scope).await
     }
 
@@ -169,13 +170,13 @@ mod tests {
         let key = |id: u64| Key { scope: id % 3, id };
         for policy in [Policy::new(), Policy::new().limit(50).ttl(Duration::from_millis(400))] {
             let store = cache.open::<Note>(policy);
-            store.set((0..50).map(|id| (key(id), Note::new(id))).collect()).await;
+            store.set((0..50).map(|id| (key(id), Arc::new(Note::new(id)))).collect()).await;
             store.flush().await;
             let again = cache.open::<Note>(policy);
-            assert_eq!((again.count().await, again.get(key(7)).await), (50, Some(Note::new(7))));
+            assert_eq!((again.count().await, again.get(key(7)).await), (50, Some(Arc::new(Note::new(7)))));
             assert_eq!(cache.open::<Note>(policy).count().await, 0, "the file is used once");
             if policy.ttl.is_some() {
-                again.set(vec![(key(50), Note::new(50))]).await;
+                again.set(vec![(key(50), Arc::new(Note::new(50)))]).await;
                 assert_eq!(again.get(key(0)).await, None, "the oldest made room");
                 tokio::time::sleep(Duration::from_millis(200)).await;
                 again.flush().await;
