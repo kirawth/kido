@@ -18,7 +18,7 @@ use super::{Client, ErrorContext, GRACE, Task, prefix};
 use crate::app_event::{Emitted, GuildWatch};
 use crate::cache::{Caches, Old, Projection};
 use crate::cluster::Window;
-use crate::context::{BaseContext, Origin, ResponseError};
+use crate::context::{AGAIN, BaseContext, Origin, ResponseError};
 use crate::cooldown;
 use crate::denied::Denied;
 use crate::endpoint;
@@ -593,6 +593,13 @@ impl<S: State> Dispatch<S> {
         let user = ctx.user().id;
         if let Some(show) = client.show_hidden(&ctx) {
             return Some(show);
+        }
+        if let Some(key) = custom_id.strip_prefix(AGAIN).map(str::to_owned) {
+            return Some(Box::pin(async move {
+                if let Err(error) = ctx.open_kept(&key).await {
+                    tracing::warn!(%error, "could not open a form again");
+                }
+            }));
         }
         let refused = match client.shared().signer.check(custom_id, user) {
             Verdict::Fine => None,

@@ -1,0 +1,42 @@
+---
+title: Screens
+description: Messages that remember a value and change with every click.
+---
+
+A game, a list of guests or a page of settings is a message that changes when somebody clicks. A screen is a type that holds the value, draws the message from it, and says what the buttons do.
+
+<include cwd>samples/src/screens.rs#screen</include>
+
+Kido stores the value, finds it again after a click, calls `act` and draws the message anew. Register the screen on the bot and answer a command with it:
+
+<include cwd>samples/src/screens.rs#show</include>
+
+| `act` returns | What happens |
+| --- | --- |
+| `After::Draw` | The value is stored and the message is drawn again |
+| `After::Stay` | Nothing changes, such as after an answer of your own |
+| `After::End` | It is drawn one last time with its buttons off, and then forgotten |
+
+For a menu, take what was picked from `ctx.values()`. To let only some people click, write `may_use`. Everybody else hears "This is not for you.".
+
+## Nobody can cheat
+
+The custom ID of a button says which screen it belongs to, and holds a short number for its action. Kido draws the stored value again and looks for a button with that number. So a user can only do what the message offers at that moment. If a button is gone because somebody else was faster, they just see the current message.
+
+Clicks on one screen run one after the other, in a [cluster](/docs/guides/scaling) too.
+
+## After a restart
+
+Screens are in the [storage](/docs/guides/later) of the bot. By default, that is the memory. With a file or Redis, the buttons go on working after a restart. A screen is forgotten 30 days after the last click. Change that with `const KEEP`.
+
+If you change the type of the value, old screens that do not fit it anymore say that they have expired. `#[serde(default)]` on new fields keeps them.
+
+## Without a click
+
+`send_screen` sends a screen to a channel, and `change_screen` changes its value from anywhere:
+
+<include cwd>samples/src/screens.rs#dashboard</include>
+
+`ctx.show(..)` returns the same kind of ID. The answer to a slash command can only be changed this way after its first click. If only one user sees it, they see the new value with their next click.
+
+For a question that is over in a minute, [`Confirm` and `Pages`](/docs/guides/components#are-you-sure) are shorter.

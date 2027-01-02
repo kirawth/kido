@@ -46,6 +46,7 @@ pub mod plugin;
 pub mod premium;
 mod reply;
 pub mod schedule;
+pub mod screen;
 pub mod settings;
 mod signature;
 pub mod stash;

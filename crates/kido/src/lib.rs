@@ -33,6 +33,7 @@
 //! - [`ClientBuilder::event`](client::ClientBuilder::event) handles gateway events from
 //!   [`model::event`].
 //! - [`app_event`] has events that Discord does not send by itself, and yours.
+//! - [`screen`] is for messages that remember a value and change with it, such as menus, games and dashboards.
 //! - [`schedule`] runs something later or every day, [`jobs`] goes through long lists in the background, and
 //!   [`settings`] belong to each server. The [`storage`] remembers all of it.
 //! - [`languages!`] makes methods from files with texts in several languages.
@@ -87,7 +88,8 @@ pub use kido_core::voice;
 pub use kido_core::{
     Error, Reply, Result, app_event, automod, cache, client, clock, cluster, collector, command, component, context,
     cooldown, denied, dialog, endpoint, gateway, handler, http, invites, jobs, languages, lock, middleware, modal,
-    model, monitor, oauth2, page, plugin, premium, schedule, settings, stash, storage, switches, text, webhooks,
+    model, monitor, oauth2, page, plugin, premium, schedule, screen, settings, stash, storage, switches, text,
+    webhooks,
 };
 pub use kido_core::{client::Client, context::Context};
 pub use kido_macros::{Choice, Command, Component, Modal, TextOption, command_fn, event_fn, languages, load};

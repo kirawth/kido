@@ -299,7 +299,7 @@ impl Interaction {
 }
 
 /// A form shown in a dialog.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct ModalForm {
     /// Identifier sent back on submit, up to 100 characters.
@@ -337,6 +337,22 @@ impl ModalForm {
             {
                 field.value = Some(text.param());
                 break;
+            }
+        }
+        self
+    }
+
+    /// Fills in what somebody entered before, so that they only have to correct what was wrong. Inputs are found by
+    /// their custom IDs. Uploaded files are not kept, because Discord does not allow it.
+    ///
+    /// [`ModalContext::try_again`](crate::context::Context::try_again) does this on its own.
+    #[must_use]
+    pub fn fill(mut self, entered: &ModalData) -> Self {
+        for component in &mut self.components {
+            if let AnyComponent::Label(label) = component
+                && let Some(input) = label.component.as_deref_mut()
+            {
+                input.fill(entered);
             }
         }
         self

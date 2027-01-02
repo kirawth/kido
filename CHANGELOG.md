@@ -126,6 +126,9 @@ New:
 - `kido-proxy` is a new program: one rate limit for a bot and every other program that uses the same token, in any language
 - `http.raw()` can send any body, limit its wait, and return the whole answer with `answer()`. `Http::with_authorization` makes a client for another token
 - `cargo kido deploy kubernetes`, and health checks in the files for Docker Compose
+- Screens: a type that holds a value, draws a message from it and says what its buttons do. Kido stores it, so the buttons go on working after a restart. `ctx.show(..)`, `client.send_screen(..)` and `client.change_screen(..)`
+- `ctx.try_again(form, "…")` in a modal says what is wrong, and opens the form again with everything that was typed. `ModalForm::fill` does the same by hand
+- `dialog::Steps` asks with several forms in a row, for more than five inputs
 
 Changed:
 

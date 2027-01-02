@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
 use tokio::time::sleep;
 
 use crate::access;
@@ -21,10 +22,12 @@ use crate::denied::Denied;
 use crate::handler::{State, kind};
 use crate::http::Http;
 use crate::middleware::{Flow, Middleware};
+use crate::model::component::{ActionRow, AnyComponent, Button};
 use crate::model::event::{InteractionCreate, MessageCreate};
 use crate::model::*;
 use crate::reply::{Phase, Place, Reply, Responder};
 use crate::signature;
+use crate::stash::Stashed;
 use crate::text;
 use crate::{Error, Result};
 
@@ -580,6 +583,20 @@ impl<S> BaseContext<S> {
         Ok(())
     }
 
+    pub(crate) async fn open_form(&self, form: ModalForm) -> Result {
+        self.respond_first(InteractionResponse::Modal(self.finish_form(form)), "a form").await
+    }
+
+    /// Opens a form that [`try_again`](Context::try_again) has kept.
+    pub(crate) async fn open_kept(&self, key: &str) -> Result {
+        let Ok(key) = key.parse::<Stashed<Kept>>() else { return self.tell(Denied::Expired).await };
+        match key.load(self.client()).await? {
+            Some(kept) if kept.user == self.user().id => self.open_form(kept.form).await,
+            Some(_) => self.tell(Denied::NotYours).await,
+            None => self.tell(Denied::Expired).await,
+        }
+    }
+
     async fn launch(&self) -> Result<LaunchedActivity> {
         let interaction = self.interaction().ok_or(ResponseError::Prefix("an Activity"))?;
         let claim = self.0.responder.claim(&[Phase::Open]).await.map_err(|_| ResponseError::Late("an Activity"))?;
@@ -641,6 +658,8 @@ pub(crate) enum ResponseError {
     NoDirectMessages,
     #[error("the interaction is not a command")]
     NoCommand,
+    #[error("the interaction is not a form")]
+    NoForm,
     #[error("a message is not possible while the user types an option")]
     Autocomplete,
 }
@@ -648,7 +667,7 @@ pub(crate) enum ResponseError {
 impl<S, M: Middleware<S>> Context<S, M, kind::Command> {
     /// Opens a form. It has to be the first response.
     pub async fn open(&self, form: ModalForm) -> Result {
-        self.respond_first(InteractionResponse::Modal(self.finish_form(form)), "a form").await
+        self.open_form(form).await
     }
 
     /// Launches the app's Activity. It has to be the first response.
@@ -662,7 +681,7 @@ impl<S, M: Middleware<S>> Context<S, M, kind::Command> {
 impl<S, M: Middleware<S>> Context<S, M, kind::Component> {
     /// Opens a form. It has to be the first response.
     pub async fn open(&self, form: ModalForm) -> Result {
-        self.respond_first(InteractionResponse::Modal(self.finish_form(form)), "a form").await
+        self.open_form(form).await
     }
 
     /// Launches the app's Activity. It has to be the first response.
@@ -698,7 +717,48 @@ impl<S, M: Middleware<S>> Context<S, M, kind::Component> {
     }
 }
 
+/// The start of the custom ID of buttons that open a form again.
+pub(crate) const AGAIN: &str = "kido.again.";
+
+/// A form that somebody has to correct.
+#[derive(Serialize, Deserialize)]
+struct Kept {
+    user: UserId,
+    form: ModalForm,
+}
+
 impl<S, M: Middleware<S>> Context<S, M, kind::Modal> {
+    /// Says what is wrong with the form, with a button that opens it again. Everything the user has entered is still
+    /// there, except files.
+    ///
+    /// `form` is the same form as the first time, mostly from the function `form` of the struct. Only the user sees
+    /// the message. The button has the title of the form, and works for an hour.
+    pub async fn try_again(&self, form: ModalForm, problem: impl Into<CreateMessage>) -> Result {
+        let Some(InteractionData::Modal(entered)) = self.interaction().map(|all| &all.data) else {
+            return Err(ResponseError::NoForm.into());
+        };
+        let label = form.title.clone();
+        let kept = Kept { user: self.user().id, form: form.fill(entered) };
+        let key = self.client().stash(&kept, Duration::from_secs(60 * 60)).await?;
+        let button = ActionRow::new([Button::primary(format!("{AGAIN}{key}"), label)]);
+        let message = problem.into().ephemeral().component(button);
+        if self.is_again() {
+            self.update(EditMessage::from(message).keep_attachments([])).await
+        } else {
+            self.reply(message).await.map(drop)
+        }
+    }
+
+    /// Whether the form came from the message of an earlier [`try_again`](Self::try_again).
+    fn is_again(&self) -> bool {
+        let message = self.interaction().and_then(|all| all.message.as_ref());
+        let Some(AnyComponent::ActionRow(row)) = message.and_then(|message| message.components.last()) else {
+            return false;
+        };
+        matches!(row.components.as_slice(), [AnyComponent::Button(button)]
+            if button.custom_id.as_ref().is_some_and(|id| id.starts_with(AGAIN)))
+    }
+
     /// Launches the app's Activity. It has to be the first response.
     ///
     /// The returned ID is the one for [`Http::get_activity_instance`], which tells who takes part.

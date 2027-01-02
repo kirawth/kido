@@ -1,5 +1,6 @@
 //! Forms.
 
+use kido::dialog::Steps;
 use kido::prelude::*;
 
 // #region modal
@@ -55,3 +56,58 @@ fn bot(token: &str) -> kido::client::ClientBuilder<()> {
     Client::builder(token).command::<GiveFeedback>().modal::<Feedback>()
     // #endregion
 }
+
+/// Who it is.
+#[derive(Modal)]
+#[modal("person", title = "You")]
+struct Person {
+    /// Name
+    name: String,
+    /// Age
+    age: String,
+}
+
+// #region again
+impl<S: State> Run<S> for Person {
+    async fn run(self, ctx: ModalContext<S>) -> kido::Result {
+        let Ok(age) = self.age.parse::<u8>() else {
+            return ctx
+                .try_again(Person::form(), "The age has to be a number.")
+                .await;
+        };
+        ctx.reply(format!("{} is {age}.", self.name)).await?;
+        Ok(())
+    }
+}
+// #endregion
+
+/// Where it goes.
+#[derive(Modal)]
+#[modal("address", title = "Address")]
+struct Address {
+    /// City
+    city: String,
+}
+
+// #region steps
+/// Order a pizza
+#[derive(Command)]
+struct Order;
+
+impl<S: State> Run<S> for Order {
+    async fn run(self, ctx: Context<S>) -> kido::Result {
+        let mut steps = Steps::new(&ctx);
+        let Some(person) = steps.ask::<Person>(Person::form()).await?
+        else {
+            return Ok(());
+        };
+        steps.say("Thank you. Where do you live?");
+        let Some(address) = steps.ask::<Address>(Address::form()).await?
+        else {
+            return Ok(());
+        };
+        let text = format!("{}, we go to {}.", person.name, address.city);
+        steps.finish(text).await
+    }
+}
+// #endregion

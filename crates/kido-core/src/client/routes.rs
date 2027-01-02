@@ -18,6 +18,7 @@ use crate::modal::{Inputs, Modal};
 use crate::model::*;
 use crate::monitor;
 use crate::reply::Phase;
+use crate::screen::{self, Screen};
 use crate::signature::{self, Sign};
 use crate::{BoxFuture, Result};
 
@@ -226,6 +227,19 @@ impl<S: State> Routes<S> {
     {
         let (pattern, type_name) = (C::PATTERN, std::any::type_name::<C>());
         self.components.add(PatternRoute { pattern, invoke: invoke_component::<S, C>, type_name })
+    }
+
+    pub fn add_screen<T: Screen<S>>(&mut self) -> Result<(), String> {
+        if T::NAME.is_empty() || T::NAME.len() > 60 || T::NAME.contains([':', '{', '}']) {
+            return Err(format!(
+                "`{}` is no name for a screen. It needs 1 to 60 characters without `:` and braces",
+                T::NAME
+            ));
+        }
+        // Patterns live as long as the bot, which is mostly as long as the process.
+        let pattern = format!("{}:{{id}}:{{action}}", T::NAME).leak();
+        let type_name = std::any::type_name::<T>();
+        self.components.add(PatternRoute { pattern, invoke: screen::press::<S, T>, type_name })
     }
 
     pub fn add_modal<M>(&mut self) -> Result<(), String>

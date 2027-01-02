@@ -228,6 +228,11 @@ impl<S> Client<S> {
         access::can_moderate(self, guild, (actor, None), (target, None)).await
     }
 
+    /// Whether there is a handler for a component with this custom ID.
+    pub(crate) fn knows_component(&self, custom_id: &str) -> bool {
+        self.0.routes.components.find(custom_id).is_some()
+    }
+
     /// Every registered command, component and modal.
     pub fn routes(&self) -> Vec<RouteInfo> {
         self.0.routes.list()

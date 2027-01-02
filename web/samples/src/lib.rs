@@ -27,6 +27,7 @@ mod options;
 mod plugins;
 mod prefixes;
 mod raw;
+mod screens;
 mod state;
 #[cfg(test)]
 mod testing;

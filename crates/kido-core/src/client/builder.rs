@@ -51,6 +51,7 @@ use crate::model::*;
 use crate::monitor::with_causes;
 use crate::plugin::Plugin;
 use crate::schedule::{self, Every, EveryKind, Kind, Recurring, Task, TaskKind};
+use crate::screen::{self, Screen};
 use crate::settings;
 use crate::signature::Signer;
 use crate::stash::{AnyStash, InMemoryStash, StashStore};
@@ -275,6 +276,16 @@ impl<S: State> ClientBuilder<S> {
         let result = self.routes.add_component::<C>();
         self.check(result);
         self
+    }
+
+    /// Adds a [`Screen`], a message that shows a value and changes with it.
+    pub fn screen<T: Screen<S>>(mut self) -> Self {
+        let result = self.routes.add_screen::<T>();
+        self.check(result);
+        self.on_start(|client: Client<S>| async move {
+            client.spawn(format!("old screens of {}", T::NAME), screen::sweep(client.clone(), T::NAME));
+            Ok(())
+        })
     }
 
     /// Adds the handler for a modal.

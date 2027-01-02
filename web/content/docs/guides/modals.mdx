@@ -29,3 +29,19 @@ A form has to be the first answer, so it cannot follow a `defer`.
 An `Option` may stay empty. Discord allows five inputs in a form.
 
 Like [components](/docs/guides/components), a modal can carry values in its custom ID, and those need the same check.
+
+## When something is wrong
+
+`try_again` says what is wrong, with a button that opens the form again. Everything the user has typed and picked is still there. Discord only loses uploaded files.
+
+<include cwd>samples/src/modals.rs#again</include>
+
+Only the user sees the message, and the button works for an hour. `Person::form().fill(..)` fills in a form with what was sent, if you want to build this yourself.
+
+## More than five inputs
+
+Discord opens no form in answer to a form, so `Steps` shows a button in between. It waits for each form inside the handler, and the forms do not have to be registered.
+
+<include cwd>samples/src/modals.rs#steps</include>
+
+Ask for the same form again if something is wrong with it. It opens with what was typed, and `say` tells the user why. After 14 minutes without an answer, `ask` returns `None`. `.time(..)` makes that shorter and `.button(..)` changes the word on the button.

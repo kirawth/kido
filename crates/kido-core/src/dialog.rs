@@ -1,7 +1,9 @@
-//! Ready-made questions and pages.
+//! Ready-made questions, pages and forms with several steps.
 //!
-//! Both wait inside the handler until the user is done, and then switch their buttons off. They end when the
+//! They wait inside the handler until the user is done, and then switch their buttons off. They end when the
 //! bot stops. For buttons that should outlive that, write a [`Component`](crate::component::Component).
+
+mod steps;
 
 use std::collections::HashMap;
 use std::fmt;
@@ -19,6 +21,7 @@ use crate::handler::State;
 use crate::model::component::*;
 use crate::model::*;
 use crate::{BoxFuture, Result};
+pub use steps::Steps;
 
 /// How long to build a page before Discord hears that it takes a while. It waits 3 seconds.
 const SLOW: Duration = Duration::from_secs(2);
