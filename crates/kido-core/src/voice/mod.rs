@@ -19,9 +19,11 @@
 mod call;
 mod dave;
 mod driver;
+mod filters;
 mod listen;
 mod player;
 mod protocol;
+mod queue;
 mod source;
 mod udp;
 
@@ -35,8 +37,10 @@ use tokio::task::JoinSet;
 
 pub use self::call::{Call, CallEvent, CallEvents};
 use self::driver::Driver;
+pub use self::filters::Filters;
 pub use self::listen::{Heard, Listener, UserAudio};
 pub use self::player::{Stats, Track, TrackState};
+pub use self::queue::Repeat;
 pub use self::source::{Source, SourceError};
 use crate::client::{Client, ClientBuilder};
 use crate::gateway::{GatewayError, RawEvent, ShardStatus, Shards};

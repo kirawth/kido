@@ -100,6 +100,10 @@ New:
 - `request.low_priority()` lets other requests go first, for jobs that write a lot. `request.longest_wait(..)` gives up instead of waiting too long for a rate limit
 - New messages are sent again if the connection or Discord fails, because Discord recognizes them by a random number. Before, the message was an error, as nobody could tell whether it arrived
 - `ClientBuilder::http` sets how long requests may take, how often they are repeated, how long to wait in between, and how many may wait
+- The queue of a call has `play_next`, `skip`, `skip_to`, `previous`, `history`, `shuffle`, `set_repeat` and `Track::move_to`
+- `call.set_filters(..)` changes bass, treble, any frequency, speed and pitch, moves the sound around the head, and makes all songs about as loud. `call.set_fade(..)` lets one song go over into the next
+- `call.play_over(..)` plays speech or an effect at the same time as the music, which gets quieter
+- `call.pause_when_alone(true)` and `call.leave_when_alone(..)`, for when everybody has left
 
 Changed:
 
@@ -123,6 +127,7 @@ Changed:
 - A deferred prefix command shows "typing" until it answers. Before, this ended after 10 seconds
 - Reading from the cache returns an `Arc` instead of a copy, and `Store` takes and returns `Arc`s
 - `member.user` is an `Arc<User>`, some fields that are rarely set are in a `Box`, and `ImageHash` is no longer text inside. `ImageHash::as_str` is gone, use `to_string()`
+- `Track::stop` takes a track that waits out of the queue at once. Before, it stayed in the list until its turn
 
 Faster:
 

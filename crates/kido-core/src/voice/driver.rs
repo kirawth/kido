@@ -126,10 +126,11 @@ impl Driver {
     }
 
     pub async fn run(mut self) {
-        let mut wants = self.wants.clone();
+        let (mut wants, shared) = (self.wants.clone(), self.shared.clone());
         let error = tokio::select! {
             biased;
             _ = wants.wait_for(|wants| wants.leave) => VoiceError::Left,
+            () = shared.lonely() => VoiceError::Left,
             error = self.drive() => error,
         };
         if !matches!(error, VoiceError::Disconnected) {
@@ -411,6 +412,7 @@ impl Driver {
                         Some(Output { socket: sender, sealer, announced: false, since: std::time::Instant::now() });
                     settled = true;
                     self.arrived = true;
+                    self.shared.count();
                     self.shared.status.send_replace(Status::Connected(credentials.channel));
                     let _ = self.shared.events.send(CallEvent::Connected(credentials.channel));
                     answers
@@ -426,6 +428,7 @@ impl Driver {
                             let _ = self.shared.events.send(CallEvent::Joined(user));
                         }
                     }
+                    self.shared.count();
                     continue;
                 }
                 Incoming::Left(user) => {
@@ -439,6 +442,7 @@ impl Driver {
                         ears.left(user);
                     }
                     if was_there {
+                        self.shared.count();
                         let _ = self.shared.events.send(CallEvent::Left(user));
                     }
                     continue;

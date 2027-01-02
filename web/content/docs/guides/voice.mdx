@@ -48,9 +48,37 @@ Every call has a queue. `play` adds to it and returns a `Track`:
 
 The next track is read ahead of time, so there is no gap between two of them. `call.tracks()` lists what plays and what waits.
 
-If the connection is lost, the music waits and goes on where it was. When nobody else is in the channel, it plays on for nobody.
+If the connection is lost, the music waits and goes on where it was.
 
 `call.stats()` counts frames that were sent, late or missing. Every call sends from a thread of its own, so a busy bot does not make it stutter.
+
+### The queue
+
+<include cwd>samples/src/voice.rs#queue</include>
+
+`Track::stop` takes a track out of the queue for good. `skip` goes on with the next one, and with `Repeat::All` the track comes again later. A source made with `Source::reader` or `Source::pcm` can only be played once, so it is not repeated and `previous` leaves it out.
+
+### When nobody listens
+
+The bot plays on for nobody, unless you say what to do:
+
+<include cwd>samples/src/voice.rs#alone</include>
+
+Other bots in the channel count as somebody.
+
+### Filters
+
+Filters change how the queue sounds, from one moment to the next:
+
+<include cwd>samples/src/voice.rs#filters</include>
+
+All of them together took 0.4% of a core on a laptop. A file with Opus also has to be encoded again then, which took 0.7%. Without filters it goes out as it is.
+
+### Several sounds at once
+
+<include cwd>samples/src/voice.rs#over</include>
+
+Several of them are heard together. Filters are for the queue, so speech stays as it is.
 
 ## Events
 

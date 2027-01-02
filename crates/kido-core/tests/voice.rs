@@ -7,8 +7,9 @@ use std::time::{Duration, Instant};
 
 use kido_core::client::{Client, Running};
 use kido_core::model::{ChannelId, GuildId, UserId};
-use kido_core::voice::{Call, CallEvent, Source, SourceError, TrackState, VoiceError};
+use kido_core::voice::{Call, CallEvent, Filters, Repeat, Source, SourceError, TrackState, VoiceError};
 use kido_test::{APPLICATION_ID, Connection, FakeDiscord, VoiceConnection, VoiceServer};
+use kodecs_opus::{Decoder, Mapping};
 use serde_json::{Value, json};
 
 const GUILD: GuildId = GuildId::new(5);
@@ -370,4 +371,188 @@ async fn hears_what_it_plays() {
 
     drop(listener);
     assert_eq!(setup.gateway.expect(4).await["d"]["self_deaf"], true);
+}
+
+/// A file with packets that have these numbers inside.
+struct Song(std::path::PathBuf);
+
+impl Song {
+    fn new(marks: std::ops::Range<u8>) -> Self {
+        let path = std::env::temp_dir().join(format!("kido-song-{}-{}.ogg", std::process::id(), fastrand::u64(..)));
+        std::fs::write(&path, ogg(marks)).unwrap();
+        Self(path)
+    }
+
+    fn source(&self) -> Source {
+        Source::file(&self.0)
+    }
+}
+
+impl Drop for Song {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// The numbers of the next packets that are not silence.
+async fn marks(voice: &VoiceServer, count: usize) -> Vec<u8> {
+    let mut marks = Vec::new();
+    while marks.len() < count {
+        let opus = voice.sound().await.opus;
+        if opus != SILENCE {
+            marks.push(opus[1]);
+        }
+    }
+    marks
+}
+
+#[tokio::test]
+async fn changes_the_order_of_the_queue() {
+    let mut setup = setup().await;
+    let (call, _connection) = join_company(&mut setup).await;
+    let songs: Vec<_> = (0..5).map(|number| Song::new(number * 10..number * 10 + 3)).collect();
+    let [a, b, c, d, e] = songs.as_slice() else { panic!() };
+    let long = Song::new(100..200);
+    let first = call.play(long.source());
+    marks(&setup.voice, 1).await;
+    let (b, c, d) = (call.play(b.source()), call.play(c.source()), call.play(d.source()));
+    let a = call.play_next(a.source());
+    d.move_to(0);
+    b.move_to(99);
+    assert_eq!(call.tracks(), [&first, &d, &a, &c, &b].map(Clone::clone));
+    c.stop();
+    assert_eq!((c.state(), call.tracks().len()), (TrackState::Ended, 4));
+    call.skip();
+    let mut heard = marks(&setup.voice, 9).await;
+    heard.retain(|mark| *mark < 100);
+    assert_eq!(heard, [30, 31, 32, 0, 1, 2, 10, 11, 12][..heard.len()]);
+    b.ended().await.unwrap();
+    assert_eq!(call.history(), [&first, &d, &a, &b].map(Clone::clone), "what was never heard is no history");
+
+    // Back to the last one, and from there to one far behind.
+    assert_eq!(call.previous(), Some(b.clone()));
+    assert_eq!(b.state(), TrackState::Queued);
+    let (_, last) = (call.play(long.source()), call.play(e.source()));
+    call.skip_to(&last);
+    while !marks(&setup.voice, 1).await.contains(&42) {}
+    last.ended().await.unwrap();
+
+    let waiting: Vec<_> = (0..30).map(|_| call.play(long.source())).collect();
+    call.shuffle();
+    let mixed = call.tracks();
+    assert_eq!((mixed.len(), &mixed[0]), (30, &waiting[0]));
+    assert!(mixed != waiting && waiting.iter().all(|track| mixed.contains(track)));
+}
+
+#[tokio::test]
+async fn repeats() {
+    let mut setup = setup().await;
+    let (call, _connection) = join_company(&mut setup).await;
+    let (one, two) = (Song::new(0..3), Song::new(10..13));
+    call.set_repeat(Repeat::One);
+    let (first, _second) = (call.play(one.source()), call.play(two.source()));
+    assert_eq!(marks(&setup.voice, 7).await, [0, 1, 2, 0, 1, 2, 0]);
+    assert!(call.history().is_empty() && first.state() == TrackState::Playing);
+    call.set_repeat(Repeat::All);
+    while marks(&setup.voice, 1).await != [2] {}
+    assert_eq!(marks(&setup.voice, 9).await, [10, 11, 12, 0, 1, 2, 10, 11, 12]);
+    assert_eq!(call.tracks().len(), 2);
+
+    // What was stopped does not come again, and neither does what cannot be read.
+    first.stop();
+    call.play(Source::file("not/there.ogg"));
+    while marks(&setup.voice, 1).await != [12] {}
+    assert_eq!(marks(&setup.voice, 3).await, [10, 11, 12]);
+    assert_eq!(call.tracks().len(), 1);
+}
+
+/// A second of a tone, as samples.
+fn tone(loudness: f64, seconds: u32) -> Source {
+    let sample = move |at: u32| (f64::from(at) * 440.0 * std::f64::consts::TAU / 48_000.0).sin() * loudness;
+    let samples: Vec<u8> =
+        (0..48_000 * seconds).flat_map(|at| [(sample(at) as i16).to_le_bytes(); 2].concat()).collect();
+    Source::pcm(Cursor::new(samples))
+}
+
+/// How loud each of the next frames is, as an average.
+async fn loudness(voice: &VoiceServer, decoder: &mut Decoder, count: usize) -> Vec<f32> {
+    // Not what came while nobody looked.
+    while tokio::time::timeout(Duration::from_millis(5), voice.sound()).await.is_ok() {}
+    let mut frames = Vec::new();
+    for _ in 0..count {
+        let mut samples = [0.0; 1_920];
+        decoder.decode_float(&voice.sound().await.opus, &mut samples).unwrap();
+        frames.push((samples.iter().map(|sample| sample * sample).sum::<f32>() / 1_920.0).sqrt());
+    }
+    frames
+}
+
+#[tokio::test]
+async fn fades_from_one_into_the_next_and_plays_over_it() {
+    let mut setup = setup().await;
+    let (call, _connection) = join_company(&mut setup).await;
+    let mut decoder = Decoder::new(48_000, &Mapping::family0(2).unwrap()).unwrap();
+    call.set_fade(Duration::from_millis(400));
+    let (one, two) = (call.play(tone(16_000.0, 1)), call.play(tone(16_000.0, 2)));
+    let start = Instant::now();
+    let heard = loudness(&setup.voice, &mut decoder, 75).await;
+    // Both are the same tone, so together they are louder than one, and there is no gap.
+    assert!(heard[5..70].iter().all(|loud| *loud > 0.25), "{heard:?}");
+    one.ended().await.unwrap();
+    assert_eq!(two.state(), TrackState::Playing);
+    two.ended().await.unwrap();
+    let took = start.elapsed();
+    assert!((2_500..2_900).contains(&took.as_millis()), "3 seconds that share 0.4 took {took:?}");
+
+    call.set_fade(Duration::ZERO);
+    let music = call.play(tone(16_000.0, 3));
+    let before = loudness(&setup.voice, &mut decoder, 30).await[29];
+    let speech = call.play_over(tone(0.0, 1));
+    let during = loudness(&setup.voice, &mut decoder, 40).await[39];
+    assert!((during / before - 0.3).abs() < 0.03, "{before} became {during}");
+    assert_eq!(call.tracks(), [music]);
+    speech.ended().await.unwrap();
+    let after = loudness(&setup.voice, &mut decoder, 30).await[29];
+    assert!((after / before - 1.0).abs() < 0.03, "{before} became {after}");
+
+    // Also when there is nothing else, and the filters are for the queue alone.
+    call.stop();
+    call.set_filters(Filters::new().speed(2.0));
+    assert_eq!(call.filters(), Filters::new().speed(2.0));
+    let start = Instant::now();
+    call.play_over(tone(1_000.0, 1)).ended().await.unwrap();
+    assert!(start.elapsed() > Duration::from_millis(900));
+    let start = Instant::now();
+    call.play(tone(1_000.0, 2)).ended().await.unwrap();
+    assert!((900..1_300).contains(&start.elapsed().as_millis()), "{:?}", start.elapsed());
+}
+
+#[tokio::test]
+async fn waits_and_leaves_when_it_is_alone() {
+    let mut setup = setup().await;
+    let (call, mut connection) = join_company(&mut setup).await;
+    call.pause_when_alone(true);
+    let song = Song::new(0..250);
+    let track = call.play(song.source());
+    marks(&setup.voice, 5).await;
+    connection.send(json!({ "op": 13, "d": { "user_id": "1" } })).await;
+    while setup.voice.sound().await.opus != SILENCE {}
+    for _ in 1..5 {
+        setup.voice.sound().await;
+    }
+    assert!(setup.voice.stays_silent(Duration::from_millis(200)).await);
+    let position = track.position();
+    connection.send(json!({ "op": 11, "d": { "user_ids": ["2"] } })).await;
+    assert_eq!(u128::from(marks(&setup.voice, 1).await[0]), position.as_millis() / 20);
+
+    call.leave_when_alone(Some(Duration::from_millis(300)));
+    connection.send(json!({ "op": 13, "d": { "user_id": "2" } })).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    connection.send(json!({ "op": 11, "d": { "user_ids": ["3"] } })).await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(!call.has_ended(), "somebody came back");
+    connection.send(json!({ "op": 13, "d": { "user_id": "3" } })).await;
+    let start = Instant::now();
+    assert!(matches!(call.ended().await, VoiceError::Left));
+    assert!(start.elapsed() > Duration::from_millis(250));
 }
