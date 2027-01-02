@@ -80,7 +80,7 @@ pub use kido_core::{
     gateway, handler, http, middleware, modal, model, oauth2, plugin, switches, text,
 };
 pub use kido_core::{client::Client, context::Context};
-pub use kido_macros::{Choice, Command, Component, Modal};
+pub use kido_macros::{Choice, Command, Component, Modal, command_fn, load};
 #[cfg(feature = "redis")]
 #[doc(inline)]
 pub use kido_redis as redis;
@@ -101,7 +101,36 @@ pub mod prelude {
     pub use kido_core::model::component::*;
     pub use kido_core::model::event::*;
     pub use kido_core::model::*;
-    pub use kido_macros::{Choice, Command, Component, Modal};
+    pub use kido_macros::{Choice, Command, Component, Modal, command_fn};
+}
+
+/// Adds several commands at once.
+///
+/// ```
+/// # use kido::prelude::*;
+/// # #[command_fn(description = "a")] async fn ban<S: State>(_: Context<S>) -> kido::Result { Ok(()) }
+/// # #[command_fn(description = "b")] async fn kick<S: State>(_: Context<S>) -> kido::Result { Ok(()) }
+/// # #[derive(Component)] #[component("undo")] struct Undo;
+/// # impl<S: State> Run<S> for Undo { async fn run(self, _: ComponentContext<S>) -> kido::Result { Ok(()) } }
+/// # let bot = Client::builder("token");
+/// bot.plugin(kido::commands![ban, kick]).plugin(kido::components![Undo])
+/// # ;
+/// ```
+#[macro_export]
+macro_rules! commands {
+    ($($command:ty),* $(,)?) => { $crate::__private::from_fn(|bot| bot$(.command::<$command>())*) };
+}
+
+/// Adds several components at once. See [`commands!`].
+#[macro_export]
+macro_rules! components {
+    ($($component:ty),* $(,)?) => { $crate::__private::from_fn(|bot| bot$(.component::<$component>())*) };
+}
+
+/// Adds several modals at once. See [`commands!`].
+#[macro_export]
+macro_rules! modals {
+    ($($modal:ty),* $(,)?) => { $crate::__private::from_fn(|bot| bot$(.modal::<$modal>())*) };
 }
 
 /// What the derives need. Not part of the public API.
@@ -114,6 +143,7 @@ pub mod __private {
     pub use kido_core::custom_id::{Captures, Escaped};
     pub use kido_core::modal::{build_choice, read_choice};
     use kido_core::model::{CommandChoice, CommandOption, CommandOptionType, Locale};
+    pub use kido_core::plugin::from_fn;
     pub use serde_json::Value;
 
     type Localized = Option<HashMap<Locale, String>>;
@@ -143,6 +173,30 @@ pub mod __private {
         option.description_localizations = descriptions;
         T::describe(&mut option);
         option
+    }
+
+    /// Whether no name is there twice.
+    #[allow(clippy::indexing_slicing, reason = "the loops stay in bounds, and it only runs in the compiler")]
+    pub const fn all_different(names: &[&str]) -> bool {
+        const fn same(a: &[u8], b: &[u8]) -> bool {
+            let mut index = 0;
+            while index < a.len() && index < b.len() && a[index] == b[index] {
+                index += 1;
+            }
+            index == a.len() && index == b.len()
+        }
+        let mut first = 0;
+        while first < names.len() {
+            let mut second = first + 1;
+            while second < names.len() {
+                if same(names[first].as_bytes(), names[second].as_bytes()) {
+                    return false;
+                }
+                second += 1;
+            }
+            first += 1;
+        }
+        true
     }
 
     /// Discord wants required options first. Within the two groups, the order of the fields stays.

@@ -41,6 +41,10 @@ New:
 - `dev_guild_if(cfg!(debug_assertions), guild)` registers commands in one server during development, and cleans it up afterwards
 - `client.command_mention("ticket close")` gives a link to a slash command
 - `on_other_command` handles commands that servers make while the bot runs. `ctx.options()` reads their options
+- `#[command_fn]` makes a command from a function
+- `kido::load!` turns a folder into a module and adds all commands, components and modals in it
+- `commands![A, B]`, `components![..]` and `modals![..]` add several at once. Any function that takes and returns the builder is a plugin
+- Two subcommands with the same name, and commands with too much text, no longer compile
 
 Changed:
 

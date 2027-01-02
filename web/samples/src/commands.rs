@@ -327,3 +327,28 @@ mod subcommands {
         // #endregion
     }
 }
+
+mod functions {
+    // #region function
+    use kido::prelude::*;
+
+    /// Roll a die
+    #[command_fn(prefix)]
+    async fn roll<S: State>(
+        ctx: Context<S>,
+        /// How many sides it has
+        #[option(min = 2)]
+        sides: Option<u32>,
+    ) -> kido::Result {
+        let sides = sides.unwrap_or(6);
+        ctx.reply(format!("Up to {sides}")).await?;
+        Ok(())
+    }
+    // #endregion
+
+    fn bot(token: &str) -> kido::client::ClientBuilder<()> {
+        // #region function-register
+        Client::builder(token).command::<roll>()
+        // #endregion
+    }
+}

@@ -94,6 +94,18 @@ Put anything on a command that your bot wants to know about it, for example in a
 | `long_description = "…"` | More words. Without it, what follows the first paragraph of the doc comment |
 | `hidden` | Lists should leave it out |
 
+## Commands as functions
+
+A small command can also be written as a function. Its parameters are the options, and the settings go into the attribute:
+
+<include cwd>samples/src/commands.rs#function</include>
+
+The name then stands for a type, so you add it like any other command:
+
+<include cwd>samples/src/commands.rs#function-register</include>
+
+Subcommands, context menus and commands that need `check` are structs or enums.
+
 ## Context menus
 
 A tuple struct with a `User`, `Member` or `Message` is a command that users find with a right click.

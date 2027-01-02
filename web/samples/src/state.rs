@@ -67,7 +67,7 @@ mod install {
 
     fn bot(token: &str) -> ClientBuilder<()> {
         // #region install-use
-        ticket::add(Client::builder(token))
+        Client::builder(token).plugin(ticket::add)
         // #endregion
     }
 }

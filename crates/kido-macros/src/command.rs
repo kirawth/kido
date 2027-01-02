@@ -125,7 +125,8 @@ pub fn derive(input: DeriveInput) -> TokenStream {
     let name = if body.slash {
         let name = set.name.take().unwrap_or_else(|| {
             let name = default_name("-");
-            Text { value: name.value.to_lowercase(), ..name }
+            // A function has underscores.
+            Text { value: name.value.to_lowercase().replace('_', "-"), ..name }
         });
         let description = set.description.take().or_else(|| docs(&input.attrs)).unwrap_or_else(|| {
             errors.add(ident, "describe the command with a doc comment or `#[command(description = \"…\")]`");
@@ -153,7 +154,7 @@ pub fn derive(input: DeriveInput) -> TokenStream {
     }
 
     let handler = set.shared.handler(ident, &quote!(Command));
-    let Body { kind, options, parse, depth, subcommands, extra, .. } = body;
+    let Body { kind, options, parse, depth, size, subcommands, extra, .. } = body;
     let Settings { names, descriptions, aliases, description, .. } = &set;
     let description = description.as_ref().map(|text| quote!(command.description = #text.into();));
     let permissions = set.permissions.as_ref().or(set.shared.require.as_ref()).map(|permissions| {
@@ -180,10 +181,15 @@ pub fn derive(input: DeriveInput) -> TokenStream {
         long_description.map(|text| quote!(info.long_description = ::core::option::Option::Some(#text);));
     let category = set.category.as_ref().map(|text| quote!(info.category = ::core::option::Option::Some(#text);));
     let (examples, hidden, data) = (&set.examples, set.hidden, &set.data);
+    let own_size = name.len() + set.description.as_ref().map_or(0, Text::len);
     let errors = errors.into_tokens();
     quote! {
         #errors
         #handler
+        const _: () = ::core::assert!(
+            <#ident as ::kido::command::Command>::SIZE <= 8000,
+            "the names, descriptions and choices of a command can have 8000 characters in total"
+        );
         #[automatically_derived]
         impl ::kido::command::Command for #ident {
             const NAME: &'static str = #name;
@@ -192,6 +198,7 @@ pub fn derive(input: DeriveInput) -> TokenStream {
             const SLASH: bool = #slash;
             const DEPTH: u8 = #depth;
             const TOP_LEVEL: bool = #top_level;
+            const SIZE: usize = #own_size + #size;
 
             fn definition() -> ::kido::model::ApplicationCommand {
                 let mut command = ::kido::model::ApplicationCommand::default();
@@ -231,6 +238,8 @@ struct Body {
     options: TokenStream,
     parse: TokenStream,
     depth: TokenStream,
+    /// Characters besides its own name and description.
+    size: TokenStream,
     subcommands: Vec<Type>,
     /// Further implementations and checks.
     extra: TokenStream,
@@ -254,6 +263,7 @@ fn entry_point(input: &DeriveInput, set: &Settings, errors: &mut Errors) -> Body
         options: quote!(::std::vec::Vec::new()),
         parse: quote!(let _ = options; ::core::result::Result::Ok(Self {})),
         depth: quote!(0),
+        size: quote!(0),
         subcommands: Vec::new(),
         extra: no_suggestions(ident),
     }
@@ -277,6 +287,7 @@ fn context_menu(ident: &Ident, fields: &Fields, set: &Settings, errors: &mut Err
         options: quote!(::std::vec::Vec::new()),
         parse,
         depth: quote!(0),
+        size: quote!(0),
         subcommands: Vec::new(),
         extra: no_suggestions(ident),
     }
@@ -334,9 +345,14 @@ fn subcommands(input: &DeriveInput, data: &DataEnum, set: &Settings, errors: &mu
             })*
             depth + 1
         }),
+        size: quote!(0 #(+ <#types as ::kido::command::Command>::SIZE)*),
         subcommands: types.iter().map(|&ty| ty.clone()).collect(),
         extra: quote! {
             #(#checks)*
+            const _: () = ::core::assert!(
+                ::kido::__private::all_different(&[#(<#types as ::kido::command::Command>::NAME),*]),
+                "two subcommands have the same name"
+            );
 
             #[automatically_derived]
             impl<S: ::kido::handler::State> ::kido::handler::Run<S> for #ident
@@ -406,6 +422,8 @@ fn chat(ident: &Ident, fields: &Fields, errors: &mut Errors) -> Body {
         let (field, ty, name) = (option.field, option.ty, &option.name);
         quote_spanned!(ty.span()=> #field: options.get::<#ty>(#name)?)
     });
+    let texts: usize = options.iter().map(|option| option.name.len() + option.description.len()).sum();
+    let types = options.iter().map(|option| option.ty);
     let unused = options.is_empty().then(|| quote!(let _ = options;));
     let suggestions = options.iter().filter_map(|option| Some((&option.name, option.autocomplete.as_ref()?)));
     let (suggested, sources): (Vec<_>, Vec<_>) = suggestions.unzip();
@@ -427,6 +445,7 @@ fn chat(ident: &Ident, fields: &Fields, errors: &mut Errors) -> Body {
         options: quote!(::kido::__private::required_first(::std::vec![#(#definitions),*])),
         parse: quote!(#unused ::core::result::Result::Ok(Self { #(#reads),* })),
         depth: quote!(0),
+        size: quote!(#texts #(+ <#types as ::kido::command::OptionValue>::SIZE)*),
         subcommands: Vec::new(),
         extra: quote! {
             #(#checks)*

@@ -31,6 +31,9 @@ pub trait Command: Handler<Kind = kind::Command> {
     /// Whether it has settings that Discord only allows on whole commands, not on subcommands.
     #[doc(hidden)]
     const TOP_LEVEL: bool = false;
+    /// Characters that count towards the 8000 of a command.
+    #[doc(hidden)]
+    const SIZE: usize = 0;
 
     /// What Discord gets to know about the command.
     fn definition() -> ApplicationCommand;
@@ -149,6 +152,9 @@ pub trait OptionValue: Sized + Send + 'static {
     const KIND: CommandOptionType;
     /// Whether the option has to be filled in.
     const REQUIRED: bool = true;
+    /// Characters of its choices.
+    #[doc(hidden)]
+    const SIZE: usize = 0;
 
     /// Adds limits and choices that follow from the type.
     fn describe(option: &mut CommandOption) {
@@ -165,6 +171,7 @@ pub trait OptionValue: Sized + Send + 'static {
 impl<T: OptionValue> OptionValue for Option<T> {
     const KIND: CommandOptionType = T::KIND;
     const REQUIRED: bool = false;
+    const SIZE: usize = T::SIZE;
 
     fn describe(option: &mut CommandOption) {
         T::describe(option);

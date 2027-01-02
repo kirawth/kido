@@ -7,11 +7,13 @@ mod attr;
 mod choice;
 mod command;
 mod component;
+mod folder;
+mod function;
 mod modal;
 mod pattern;
 
 use proc_macro::TokenStream;
-use syn::{DeriveInput, parse_macro_input};
+use syn::{DeriveInput, ItemFn, parse_macro_input};
 
 /// Makes a struct a command, or an enum a command with subcommands.
 ///
@@ -153,4 +155,55 @@ pub fn component(input: TokenStream) -> TokenStream {
 #[proc_macro_derive(Modal, attributes(modal, input))]
 pub fn modal(input: TokenStream) -> TokenStream {
     modal::derive(parse_macro_input!(input as DeriveInput)).into()
+}
+
+/// Makes an async function a command. This is a shorter form of `#[derive(Command)]` for small commands.
+///
+/// The first parameter is the context. The others are options, described by their doc comments, with the same
+/// `#[option(…)]` as on fields. The settings of `#[command(…)]` go into the attribute.
+///
+/// ```ignore
+/// /// Roll a die
+/// #[command_fn(prefix)]
+/// async fn roll<S: State>(
+///     ctx: Context<S>,
+///     /// How many sides it has
+///     #[option(min = 2)]
+///     sides: Option<u32>,
+/// ) -> kido::Result {
+///     ctx.reply(format!("Up to {}", sides.unwrap_or(6))).await?;
+///     Ok(())
+/// }
+/// ```
+///
+/// The function becomes a type of the same name, which is added like any other: `.command::<roll>()`.
+/// Subcommands and menus need a type.
+#[proc_macro_attribute]
+pub fn command_fn(settings: TokenStream, function: TokenStream) -> TokenStream {
+    function::expand(&settings.into(), parse_macro_input!(function as ItemFn)).into()
+}
+
+/// Makes a module from a folder, and adds all commands, components and modals in it.
+///
+/// ```ignore
+/// kido::load!(pub mod commands: MyState = "src/commands");
+///
+/// Client::builder(token).state(state).plugin(commands::all)
+/// ```
+///
+/// The path starts at the folder with `Cargo.toml`. Each file becomes a module, and each folder in it too, so
+/// there is no `mod.rs`. Types have to be `pub`. Commands that are a subcommand of another one in the folder
+/// are left to that.
+///
+/// Cargo only notices a new file if the program has a `build.rs` that says so:
+///
+/// ```ignore
+/// fn main() {
+///     println!("cargo::rerun-if-changed=src/commands");
+/// }
+/// ```
+#[proc_macro]
+pub fn load(input: TokenStream) -> TokenStream {
+    let folder = parse_macro_input!(input as folder::Folder);
+    folder::expand(&folder).unwrap_or_else(syn::Error::into_compile_error).into()
 }
