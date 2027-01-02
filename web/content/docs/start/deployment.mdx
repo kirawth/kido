@@ -107,6 +107,6 @@ Kido writes to [`tracing`](https://docs.rs/tracing). With `tracing_subscriber::f
 
 ## Large bots
 
-Discord splits large bots into shards. Kido asks Discord how many it recommends and starts them all in one process, in the order that Discord allows. `Client::builder(token).shards(4)` sets the number yourself.
+Discord splits large bots into shards. Kido asks Discord how many it recommends and starts them all in one process, in the order that Discord allows. `Client::builder(token).shards(4)` sets the number yourself. It can also [change while the bot runs](/docs/guides/scaling#with-one-process), and a restart can go on without losing events.
 
 If one machine is not enough, or the bot should stay online while you update it, [run several processes](/docs/guides/scaling).

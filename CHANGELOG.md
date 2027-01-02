@@ -120,6 +120,8 @@ New:
 - Users see a code such as `ERR-7K2F` when something fails, and the log has it next to the error
 - Every line in the log says which command, user, server and shard it is about. These are spans of `tracing`, also around requests, so that OpenTelemetry can show a command as a timeline
 - The log warns about commands that take longer than 3 seconds, and says what took the time: checks, requests, rate limits, or what you measure with `monitor::timed`. `ClientBuilder::slow_after` changes the limit
+- `client.reshard(8)` changes the number of shards while the bot runs, and every event is still handled once. `ClientBuilder::auto_reshard` does it when the bot has grown
+- `ClientBuilder::keep_sessions` lets a bot with one process go on after a restart where it was. `cargo kido dev` uses it, so nothing is missed while you change the code
 - `cargo kido deploy kubernetes`, and health checks in the files for Docker Compose
 
 Changed:

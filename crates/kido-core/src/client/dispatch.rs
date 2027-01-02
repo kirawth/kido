@@ -22,7 +22,7 @@ use crate::context::{BaseContext, Origin, ResponseError};
 use crate::cooldown;
 use crate::denied::Denied;
 use crate::endpoint;
-use crate::gateway::{AnyEvent, Incoming};
+use crate::gateway::{AnyEvent, Incoming, Queue};
 use crate::handler::State;
 use crate::middleware::Flow;
 use crate::model::event::{Event, EventKind, GuildAuditLogEntryCreate, InteractionCreate, MessageCreate};
@@ -87,7 +87,7 @@ const LONG: Duration = Duration::from_micros(200);
 const APART: u32 = 1000;
 
 /// What the log says about everything in an event handler.
-fn span(name: &'static str, shard: u32) -> Span {
+fn span(name: &'static str, shard: Option<u32>) -> Span {
     tracing::info_span!(parent: None, "event", name, shard)
 }
 
@@ -181,17 +181,40 @@ where
     })
 }
 
+/// Handles the events of new shards when their number changes.
+pub(super) async fn run_sets<S: State>(
+    client: Client<S>,
+    dispatch: Arc<Dispatch<S>>,
+    mut sets: mpsc::UnboundedReceiver<Vec<Queue>>,
+) {
+    let mut running = JoinSet::new();
+    loop {
+        let queues = tokio::select! {
+            queues = sets.recv() => queues,
+            Some(_) = running.join_next() => continue,
+        };
+        let Some(queues) = queues else { break };
+        // They have waited for their guilds already.
+        client.all_loaded(queues.len() as u32);
+        for queue in queues {
+            running.spawn(run(client.clone(), dispatch.clone(), queue));
+        }
+    }
+    while running.join_next().await.is_some() {}
+}
+
 /// Handles the events of one shard in order. Handlers run on their own, so a slow one blocks nothing.
 pub(super) async fn run<S: State>(
     client: Client<S>,
     dispatch: Arc<Dispatch<S>>,
-    shard: u32,
-    mut events: mpsc::Receiver<Incoming>,
+    Queue { shard, first, mut events, down, end }: Queue,
 ) {
     let mut running = JoinSet::new();
-    let (mut guilds, mut loaded_by) = (GuildWatch::default(), None);
+    let (mut guilds, mut loaded_by) = (GuildWatch::with_down(down), None);
+    let mut first = first.into_iter();
     loop {
         let incoming = match loaded_by.filter(|_| guilds.is_loading()) {
+            _ if first.len() > 0 => first.next(),
             None => events.recv().await,
             Some(until) => match timeout_at(until, events.recv()).await {
                 Ok(incoming) => incoming,
@@ -259,6 +282,7 @@ pub(super) async fn run<S: State>(
         }
         while running.try_join_next().is_some() {}
     }
+    drop(end);
     if timeout(GRACE, async { while running.join_next().await.is_some() {} }).await.is_err() {
         tracing::warn!(handlers = running.len(), "stopped handlers that did not finish in time");
     }
@@ -326,7 +350,7 @@ impl<S: State> Dispatch<S> {
         client: &Client<S>,
         running: &mut JoinSet<()>,
         listener: &Listener<S>,
-        shard: u32,
+        shard: Option<u32>,
         kind: EventKind,
         event: &AnyEvent,
     ) {

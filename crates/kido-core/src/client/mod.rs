@@ -10,6 +10,7 @@ mod prefix;
 mod prefixes;
 mod reader;
 mod register;
+mod reshard;
 pub(crate) mod routes;
 mod streams;
 mod webhook;
@@ -362,8 +363,15 @@ impl<S> Client<S> {
         self.0.stop.send_replace(true);
     }
 
+    /// Notes that there are so many shards now, and that all have their guilds.
+    fn all_loaded(&self, shards: u32) {
+        *self.0.loaded.lock().unwrap_or_else(PoisonError::into_inner) = (0..shards).collect();
+    }
+
     /// Notes that a shard has its guilds, and tells whether all shards of this process do.
-    fn loaded(&self, shard: u32, missing: Vec<GuildId>) -> Emitted {
+    fn loaded(&self, shard: Option<u32>, missing: Vec<GuildId>) -> Emitted {
+        // Guilds come only from shards.
+        let shard = shard.unwrap_or_default();
         let mut loaded = self.0.loaded.lock().unwrap_or_else(PoisonError::into_inner);
         loaded.insert(shard);
         let here = |shard: &ShardInfo| !matches!(shard.status, ShardStatus::Elsewhere | ShardStatus::Stopped);

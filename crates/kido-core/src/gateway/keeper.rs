@@ -231,10 +231,8 @@ impl Keeper {
             // What was sent here the last time is no longer wanted.
             while runner.commands.try_recv().is_ok() {}
             let (session, count) = session.map_or_else(Default::default, |(session, count)| (Some(session), count));
-            super::lock(&runner.stats.census).continue_from(count);
-            *super::lock(&slot.progress) = session.clone();
             slot.before = session.clone();
-            runner.machine.continue_from(session);
+            runner.continue_from(session, count);
             slot.lost = false;
             slot.stop.send_replace(false);
             self.shards.set_status(shard, ShardStatus::Waiting);

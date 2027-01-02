@@ -2,6 +2,7 @@ use std::any::TypeId;
 use std::collections::HashMap;
 use std::fmt;
 use std::hash::Hash;
+use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
@@ -109,6 +110,8 @@ pub struct ClientBuilder<S> {
     cluster: Option<Cluster>,
     questions: Questions<S>,
     shards: Option<u32>,
+    keep_sessions: Option<PathBuf>,
+    auto_reshard: bool,
     max_handlers: usize,
     target: Target,
     on_other: Option<OtherHook<S>>,
@@ -223,6 +226,8 @@ impl<S: State> ClientBuilder<S> {
             cluster: None,
             questions: Questions::new(),
             shards: None,
+            keep_sessions: None,
+            auto_reshard: false,
             max_handlers: MAX_HANDLERS,
             target: Target::default(),
             on_other: None,
@@ -807,6 +812,28 @@ impl<S: State> ClientBuilder<S> {
         self
     }
 
+    /// Adds shards on its own when the bot has more than 2,000 servers for each. It looks once an hour, and uses
+    /// [`Client::reshard`] with the number that Discord recommends. Not in a [`cluster`](crate::cluster).
+    pub fn auto_reshard(mut self) -> Self {
+        self.auto_reshard = true;
+        self
+    }
+
+    /// Keeps the sessions of the shards in a file, so that a restart goes on where the bot was. Discord then sends
+    /// what happened in between, and no event is lost if the bot is back within a minute or two. Without it, a start
+    /// takes longer and everything until then is gone. A [`cluster`](crate::cluster) does this anyway.
+    ///
+    /// Discord does not send the servers again to a session that goes on. So keep the cache over the restart too, with
+    /// [`InMemory::saved_in`](crate::cache::InMemory::saved_in) or Redis, if you use it. Handlers of `Ready` and
+    /// [`GuildsLoaded`](crate::app_event::GuildsLoaded) are not called then.
+    ///
+    /// The file is encrypted with a key made from the token. After a crash, events of the last two seconds may come
+    /// twice.
+    pub fn keep_sessions(mut self, file: impl Into<PathBuf>) -> Self {
+        self.keep_sessions = Some(file.into());
+        self
+    }
+
     /// Sets how many handlers may run at once, 4096 by default. Further events wait in a queue, and
     /// when that is full, the bot stops reading events until handlers finish.
     pub fn max_handlers(mut self, handlers: usize) -> Self {
@@ -988,6 +1015,9 @@ impl<S: State> ClientBuilder<S> {
             let problem = |name| format!("`{name}` has `prefix_only`, but the bot has no prefix");
             self.problems.extend(unreachable.map(|route| problem(route.name)));
         }
+        if self.cluster.is_some() && (self.auto_reshard || self.keep_sessions.is_some()) {
+            self.problems.push("`auto_reshard` and `keep_sessions` are for a bot without a cluster".into());
+        }
         self.problems.extend(self.old_checks.iter().filter_map(|check| check(&self.caches).err()));
         if !self.gateway {
             self.check_without_gateway();
@@ -1075,7 +1105,7 @@ impl<S: State> ClientBuilder<S> {
         });
         let peers = cluster.as_ref().map(|(_, peers, _)| peers.clone());
         let mut dispatchers = JoinSet::new();
-        let Started { shards, mut events, tasks } = if self.gateway {
+        let Started { shards, mut queues, sets, tasks } = if self.gateway {
             let gateway = http.get_gateway_bot().await.map_err(failed("get the gateway address"))?;
             let (intents, presence) = (self.intents, self.presence);
             let shards = match (&cluster, self.shards) {
@@ -1087,17 +1117,26 @@ impl<S: State> ClientBuilder<S> {
                 }
                 (_, shards) => shards,
             };
-            let settings = gateway::Settings { token, intents, presence, shards, cluster };
+            // `cargo kido dev` sets this. A cache in memory would stay empty, because Discord sends the servers only once.
+            let during_development = || {
+                let file =
+                    std::env::var_os("KIDO_DEV_SESSIONS").filter(|_| cluster.is_none() && self.caches.is_empty());
+                file.map(PathBuf::from)
+            };
+            let keep =
+                self.keep_sessions.or_else(during_development).map(|file| gateway::Keep::new(file, Seal::new(&token)));
+            let settings = gateway::Settings { token, intents, presence, shards, cluster, keep };
             gateway::start(&gateway, settings, wanted.clone(), &stopped)
         } else {
             if let Some((cluster, peers, _)) = cluster {
                 dispatchers.spawn(super::peers::announce(cluster.lease, peers, stopped.clone()));
             }
-            Started { shards: Shards::none(), events: Vec::new(), tasks: JoinSet::new() }
+            let (_, sets) = mpsc::unbounded_channel();
+            Started { shards: Shards::none(), queues: Vec::new(), sets, tasks: JoinSet::new() }
         };
         // Requests over HTTP are one more source of events.
         let (requests, received) = mpsc::channel(EVENT_QUEUE);
-        events.push(received);
+        queues.push(received.into());
         let over_http = Arc::new(Requests::new(peers.is_some()));
         let intake = Intake::new(&requests, wanted, over_http.clone());
 
@@ -1150,6 +1189,9 @@ impl<S: State> ClientBuilder<S> {
             middleware_observers: self.middleware_observers,
             stop,
         }));
+        if self.auto_reshard && self.gateway {
+            client.spawn("auto_reshard", super::reshard::follow_growth(client.clone()));
+        }
         for hook in self.start_hooks {
             hook(client.clone()).await.map_err(ClientError::Hook)?;
         }
@@ -1184,9 +1226,10 @@ impl<S: State> ClientBuilder<S> {
         dispatchers.spawn(schedule::run(client.clone(), self.kinds, prepared, report));
         dispatchers.spawn(super::peers::run(client.clone()));
         dispatchers.spawn(dispatch::run_tasks(client.clone(), dispatch.clone(), spawned));
-        for (shard, events) in (0..).zip(events) {
-            dispatchers.spawn(dispatch::run(client.clone(), dispatch.clone(), shard, events));
+        for queue in queues {
+            dispatchers.spawn(dispatch::run(client.clone(), dispatch.clone(), queue));
         }
+        dispatchers.spawn(dispatch::run_sets(client.clone(), dispatch.clone(), sets));
         let stopping = client.clone();
         dispatchers.spawn(async move {
             stopping.stopping().await;

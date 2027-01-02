@@ -32,7 +32,7 @@ A name such as `admin/ban` puts the file into a folder. Because the bot uses [`l
 cargo kido dev
 ```
 
-This builds the bot and starts it. When you save a file, it builds again, and replaces the bot once the new one compiles. Until then, the old one keeps running. The bot gets the variables from `.env`.
+This builds the bot and starts it. When you save a file, it builds again, and replaces the bot once the new one compiles. Until then, the old one keeps running. The new one goes on with the session of the old one, so it also gets the events from in between, unless the bot has a cache. The bot gets the variables from `.env`.
 
 ### Faster builds
 

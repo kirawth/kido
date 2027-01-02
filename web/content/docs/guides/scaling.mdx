@@ -5,6 +5,28 @@ description: Spread a bot over processes and machines, and update it without a g
 
 One process is enough for most bots, even with many shards. Use several if one machine is too small, or if the bot should go on when a machine fails.
 
+## With one process
+
+### More shards while it runs
+
+Discord wants more shards when a bot grows, and lets no shard connect with more than 2,500 servers. The number can change without a restart:
+
+<include cwd>samples/src/cluster.rs#reshard</include>
+
+The new shards connect beside the old ones, which takes about 5 seconds for each. Until they are ready, everything goes on with the old ones. Then both listen for a few seconds and Kido compares what they get, so that every event is handled exactly once. Voice calls are silent for a few seconds.
+
+With `auto_reshard`, Kido looks once an hour and does this on its own.
+
+### A restart without a gap
+
+<include cwd>samples/src/cluster.rs#keep</include>
+
+`keep_sessions` writes down how far each shard is. A bot that is back within a minute or two goes on there, and Discord sends what happened in between. `cargo kido dev` does this for bots without a cache.
+
+Discord does not send the servers again in this case. If you use the cache, keep it too, with [`InMemory::saved_in`](/docs/guides/cache) or in Redis. If the bot was away for too long, it starts from the beginning.
+
+## With several processes
+
 The processes meet in Redis. All get the same program and the same settings:
 
 <include cwd>samples/src/cluster.rs#start</include>

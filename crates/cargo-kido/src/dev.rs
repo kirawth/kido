@@ -80,6 +80,8 @@ impl Bot {
         std::fs::copy(program, &copy)?;
         let mut command = Command::new(&copy);
         command.args(arguments).current_dir(&self.root);
+        // The next one goes on with the session of this one, and gets what happened in between.
+        command.env("KIDO_DEV_SESSIONS", folder.join("../kido-dev-sessions"));
         for (name, value) in project::variables(&self.root) {
             // What is set outside of the file counts more.
             if std::env::var_os(&name).is_none() {

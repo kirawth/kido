@@ -96,3 +96,16 @@ async fn move_one(client: Client<()>) -> kido::Result {
     // #endregion
     Ok(())
 }
+
+async fn reshard(client: Client<Songs>) -> kido::Result {
+    // #region reshard
+    client.reshard(8).await?;
+    // #endregion
+    Ok(())
+}
+
+fn keep(token: &str) -> ClientBuilder<()> {
+    // #region keep
+    Client::builder(token).keep_sessions("sessions").auto_reshard()
+    // #endregion
+}

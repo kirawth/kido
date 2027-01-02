@@ -132,6 +132,11 @@ pub(crate) struct GuildWatch {
 }
 
 impl GuildWatch {
+    /// For a shard that goes on, with the guilds that have an outage.
+    pub fn with_down(down: HashSet<GuildId>) -> Self {
+        Self { down, ..Self::default() }
+    }
+
     /// Whether the shard still waits for guilds.
     pub fn is_loading(&self) -> bool {
         self.loading
