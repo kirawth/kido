@@ -78,9 +78,16 @@ pub struct Received {
 }
 
 impl Received {
-    /// The body as JSON.
+    /// The body as JSON, without the random number that Kido gives each message, so that it can be compared.
     pub fn json(&self) -> Value {
-        serde_json::from_slice(&self.body).unwrap()
+        let mut body: Value = serde_json::from_slice(&self.body).unwrap();
+        let kidos = |nonce: &str| nonce.len() == 17 && nonce.starts_with('k');
+        if body.get("nonce").and_then(Value::as_str).is_some_and(kidos) {
+            let body = body.as_object_mut().unwrap();
+            body.remove("nonce");
+            body.remove("enforce_nonce");
+        }
+        body
     }
 
     /// A header as text.

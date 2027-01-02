@@ -1,5 +1,6 @@
 //! The REST client against a local server.
 
+use std::future::IntoFuture;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -128,11 +129,78 @@ async fn repeats_only_safe_requests() {
         discord.rest.take("GET", "/channels/5").await;
         discord.rest.take("GET", "/channels/5").await;
 
-        discord.rest.once("POST", "/channels/5/messages", reply);
-        assert!(http.create_message(CHANNEL, "hi").await.is_err());
-        discord.rest.take("POST", "/messages").await;
-        assert!(discord.rest.received("POST", "/messages").is_empty());
+        // Discord knows by the nonce that it is the same message.
+        discord.rest.once("POST", "/channels/5/messages", reply.clone());
+        assert!(http.create_message(CHANNEL, "hi").await.is_ok());
+        let nonce = |body: &[u8]| serde_json::from_slice::<serde_json::Value>(body).unwrap()["nonce"].clone();
+        let first = nonce(&discord.rest.take("POST", "/messages").await.body);
+        let second = nonce(&discord.rest.take("POST", "/messages").await.body);
+        assert!(first.is_string() && first == second);
+
+        discord.rest.once("POST", "/guilds/3/channels", reply);
+        assert!(http.create_guild_channel(3.into(), CreateGuildChannel::new("new")).await.is_err());
+        discord.rest.take("POST", "/guilds/3/channels").await;
+        assert!(discord.rest.received("POST", "/guilds/3/channels").is_empty());
     }
+}
+
+#[tokio::test]
+async fn retries_can_be_set() {
+    let discord = FakeDiscord::start().await;
+    let http = |retries| {
+        Http::builder("t").base_url(discord.rest.url()).retries(retries).retry_wait(Duration::from_millis(1)).build()
+    };
+    discord.rest.always("GET", "/channels/5", Reply::status(503));
+    for retries in [0, 1, 6] {
+        assert!(http(retries).get_channel(CHANNEL).await.is_err());
+        assert_eq!(discord.rest.received("GET", "/channels/5").len(), retries as usize + 1);
+        for _ in 0..=retries {
+            discord.rest.take("GET", "/channels/5").await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_same_question_is_asked_once() {
+    let (discord, http) = start().await;
+    let channel = Reply::json(json!({ "id": "5", "name": "general" })).after(Duration::from_millis(200));
+    discord.rest.always("GET", "/channels/5", channel);
+    let asked = futures_util::future::join_all((0..10).map(|_| http.get_channel(CHANNEL).into_future())).await;
+    assert!(asked.iter().all(|channel| channel.as_ref().unwrap().name.as_deref() == Some("general")));
+    assert_eq!(discord.rest.received("GET", "/channels/5").len(), 1);
+
+    // Who asks after a change must see it.
+    let before = tokio::spawn(http.get_channel(CHANNEL).into_future());
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    http.update_channel(CHANNEL, UpdateChannel::new().name("new")).await.unwrap();
+    http.get_channel(CHANNEL).await.unwrap();
+    before.await.unwrap().unwrap();
+    assert_eq!(discord.rest.received("GET", "/channels/5").len(), 3);
+
+    // Errors are shared as well, and somebody who stops waiting does not take the others along.
+    discord.rest.always("GET", "/channels/6", Reply::status(404).after(Duration::from_millis(200)));
+    let gone = || http.get_channel(ChannelId::new(6)).into_future();
+    let first = tokio::spawn(gone());
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let (second, third) = (tokio::spawn(gone()), tokio::spawn(gone()));
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    first.abort();
+    for waiting in [second, third] {
+        assert_eq!(waiting.await.unwrap().unwrap_err().discord().unwrap().status, 404);
+    }
+}
+
+#[tokio::test]
+async fn a_request_can_give_up_before_it_is_sent() {
+    let (discord, http) = start().await;
+    let refusal = Reply::status(429).body(json!({ "retry_after": 30.0, "global": false }));
+    discord.rest.once("DELETE", "/channels/5", refusal);
+    let waiting = tokio::spawn(http.delete_channel(CHANNEL).into_future());
+    discord.rest.take("DELETE", "/channels/5").await;
+    let error = http.delete_channel(CHANNEL).longest_wait(Duration::from_millis(100)).await.unwrap_err();
+    assert!(matches!(error, HttpError::WaitedTooLong(_)), "{error}");
+    waiting.abort();
+    assert!(discord.rest.received("DELETE", "/channels/5").is_empty());
 }
 
 #[tokio::test]

@@ -53,7 +53,7 @@ return 0";
 
 /// The entries of one projection in Redis.
 ///
-/// Each guild, or channel for messages, is a hash from ID to [`compact`] bytes. With a limit or a time, a sorted set
+/// Each guild, or channel for messages, is a hash from ID to bytes in a compact format. With a limit or a time, a sorted set
 /// remembers when each entry was written.
 pub struct RedisStore<P> {
     link: Link,

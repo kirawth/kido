@@ -25,6 +25,24 @@ Discord adds routes before a new version of Kido is out. `client.api()` reaches 
 
 Always give values to `param` and never put them into the path yourself. `param` escapes them, so that text from a user cannot turn the request into another one.
 
+## When it gets crowded
+
+Discord limits how much a bot may ask. Kido waits when it has to and keeps the order. Three things happen on their own:
+
+- If several handlers want to know the same thing at the same moment, Discord is asked once, and all of them get the answer.
+- A request that failed on the way is sent again, if that is safe. This includes new messages: each has a random number, by which Discord notices that it already has it.
+- Answers to commands and clicks have limits of their own, so nothing else can hold them up.
+
+For a job that writes to hundreds of channels, say that it can wait. Others then go first. And if something is pointless after a while, say how long it may wait:
+
+<include cwd>samples/src/raw.rs#priority</include>
+
+To stop waiting for another reason, drop the request, for example with `tokio::select!`. A request that still waited is not sent.
+
+The numbers behind this can be changed:
+
+<include cwd>samples/src/raw.rs#settings</include>
+
 ## Without a bot
 
 `Http` works alone, for example in a script or a web server: `kido::http::Http::new(token)`.

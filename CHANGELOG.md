@@ -96,6 +96,10 @@ New:
 - `client.take_use("weather", limit)` limits anything, with the same counting as cooldowns
 - `ClientBuilder::event_if_changed` runs a handler only if something in a projection of the cache is different
 - `Redis::near` holds what was read from Redis in memory for a few seconds, and hears from other processes when it changes
+- If several handlers ask Discord for the same thing at the same moment, one request is sent and all get the answer
+- `request.low_priority()` lets other requests go first, for jobs that write a lot. `request.longest_wait(..)` gives up instead of waiting too long for a rate limit
+- New messages are sent again if the connection or Discord fails, because Discord recognizes them by a random number. Before, the message was an error, as nobody could tell whether it arrived
+- `ClientBuilder::http` sets how long requests may take, how often they are repeated, how long to wait in between, and how many may wait
 
 Changed:
 

@@ -46,6 +46,14 @@ pub(super) struct Parts {
     pub method: Method,
     pub route: Route,
     pub content: Content,
+    pub low_priority: bool,
+    pub longest_wait: Option<Duration>,
+}
+
+impl Parts {
+    pub fn new(method: Method, route: Route) -> Self {
+        Self { method, route, content: Content::default(), low_priority: false, longest_wait: None }
+    }
 }
 
 /// Everything a request carries besides its route.
@@ -56,6 +64,8 @@ pub(super) struct Content {
     pub reason: Option<HeaderValue>,
     pub content_type: Option<HeaderValue>,
     pub body: Bytes,
+    /// Whether Discord does it only once, even if it gets the request twice.
+    pub once: bool,
 }
 
 impl<T, Q> Request<T, Q> {
@@ -68,6 +78,29 @@ impl<T, Q> Request<T, Q> {
     pub fn reason(mut self, reason: &str) -> Self {
         if let Ok(parts) = &mut self.parts {
             parts.content.reason(reason);
+        }
+        self
+    }
+}
+
+impl<T, Q> Request<T, Q> {
+    /// Lets other requests go first when there is not enough room in a rate limit. For work that nobody waits for,
+    /// such as a job that writes to every server.
+    pub fn low_priority(mut self) -> Self {
+        if let Ok(parts) = &mut self.parts {
+            parts.low_priority = true;
+        }
+        self
+    }
+
+    /// Fails with [`HttpError::WaitedTooLong`] instead of waiting longer than this for a rate limit. The request is
+    /// then not sent.
+    ///
+    /// To stop a request for another reason, drop its future, for example with `tokio::select!`. One that still
+    /// waits is never sent.
+    pub fn longest_wait(mut self, time: Duration) -> Self {
+        if let Ok(parts) = &mut self.parts {
+            parts.longest_wait = Some(time);
         }
         self
     }
@@ -128,9 +161,12 @@ impl Builder {
         self.change(|content| content.json(body))
     }
 
-    pub fn message(self, body: impl MessageBody) -> Self {
+    pub fn message(self, mut body: impl MessageBody) -> Self {
         let http = self.http.clone();
-        self.change(|content| content.message(body, &http.0.mentions))
+        self.change(|content| {
+            content.once = body.only_once();
+            content.message(body, &http.0.mentions)
+        })
     }
 
     /// An `application/x-www-form-urlencoded` body.

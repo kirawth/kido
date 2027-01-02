@@ -19,7 +19,7 @@
 //! Users without it see a button to buy it. During development,
 //! [`ClientBuilder::unlock_premium`](crate::client::ClientBuilder::unlock_premium) gives everything to everyone. To
 //! test the real thing, make test entitlements with
-//! [`Http::create_test_entitlement`](crate::http::Http::create_test_entitlement).
+//! [`Http::create_entitlement`](crate::http::Http::create_entitlement).
 
 use crate::Result;
 use crate::client::Client;

@@ -127,7 +127,7 @@ impl RawRequest {
             return Err(HttpError::InvalidRoute(format!("`{}` has no `{{{name}}}`", self.route)));
         }
         let parts =
-            Parts { route: Route::new(self.route.clone(), &values)?, method: self.method, content: self.content? };
+            Parts { content: self.content?, ..Parts::new(self.method, Route::new(self.route.clone(), &values)?) };
         let request: Request<T> = Builder { http: self.http, parts: Ok(parts) }.json_or_empty();
         request.await
     }

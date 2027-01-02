@@ -35,7 +35,7 @@ use crate::cooldown::{AnyCooldowns, CooldownStore, InMemoryCooldowns};
 use crate::denied::Denied;
 use crate::gateway::{self, EVENT_QUEUE, RawEvent, Shards, Started, Wanted};
 use crate::handler::{Run, State};
-use crate::http::{Http, RequestInfo};
+use crate::http::{Http, HttpBuilder, RequestInfo};
 use crate::jobs::{Job, JobKind};
 use crate::middleware::{Flow, Middleware, MiddlewareInfo};
 use crate::modal::Modal;
@@ -60,12 +60,14 @@ const MAX_HANDLERS: usize = 4096;
 
 type OldCheck = fn(&Caches) -> Result<(), String>;
 type RequestObserver = Box<dyn Fn(&RequestInfo<'_>) + Send + Sync>;
+type HttpSettings = Box<dyn FnOnce(HttpBuilder) -> HttpBuilder + Send>;
 
 /// Describes a bot. Made by [`Client::builder`].
 #[must_use = "a bot does nothing until `run` or `start`"]
 pub struct ClientBuilder<S> {
     token: String,
     api_url: Option<String>,
+    http: Option<HttpSettings>,
     mentions: AllowedMentions,
     state: S,
     routes: Routes<S>,
@@ -148,6 +150,7 @@ impl ClientBuilder<()> {
                 .push("`state` has to be called before commands, components, events and plugins are added".into());
         }
         builder.api_url = self.api_url;
+        builder.http = self.http;
         builder.answer_expired = self.answer_expired;
         builder.auto_defer = self.auto_defer;
         builder.check_autocomplete = self.check_autocomplete;
@@ -177,6 +180,7 @@ impl<S: State> ClientBuilder<S> {
         Self {
             token,
             api_url: None,
+            http: None,
             mentions: AllowedMentions::direct(),
             state,
             routes: Routes::default(),
@@ -836,6 +840,18 @@ impl<S: State> ClientBuilder<S> {
         self
     }
 
+    /// Changes how REST requests are sent: how long they may take, how often they are repeated, and how many may
+    /// wait for a rate limit.
+    ///
+    /// ```
+    /// # use kido_core::client::Client;
+    /// let bot = Client::builder("token").http(|http| http.retries(5).most_waiting(10_000));
+    /// ```
+    pub fn http(mut self, settings: impl FnOnce(HttpBuilder) -> HttpBuilder + Send + 'static) -> Self {
+        self.http = Some(Box::new(settings));
+        self
+    }
+
     /// Sends REST requests to another server, such as a proxy.
     pub fn api_url(mut self, url: impl Into<String>) -> Self {
         self.api_url = Some(url.into());
@@ -1001,6 +1017,9 @@ impl<S: State> ClientBuilder<S> {
     pub async fn start(mut self) -> Result<Running<S>, ClientError> {
         self.prepare()?;
         let mut http = Http::builder(&self.token).allowed_mentions(self.mentions);
+        if let Some(settings) = self.http {
+            http = settings(http);
+        }
         if let Some(url) = &self.api_url {
             http = http.base_url(url);
         }

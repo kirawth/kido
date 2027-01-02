@@ -32,6 +32,9 @@ pub enum HttpError {
     /// Discord asked to wait longer than Kido is willing to hold a request.
     #[error("rate limited for another {} seconds", .0.as_secs())]
     RateLimited(Duration),
+    /// The request would have waited for a rate limit for longer than it was allowed to. Nothing was sent.
+    #[error("the request was not sent, because it waited for a rate limit for {} ms", .0.as_millis())]
+    WaitedTooLong(Duration),
     /// Too many requests are waiting for the same rate limit.
     #[error("too many requests are waiting for this rate limit")]
     QueueFull,

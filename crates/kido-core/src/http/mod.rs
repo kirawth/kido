@@ -14,6 +14,7 @@ mod ratelimit;
 mod raw;
 mod request;
 mod route;
+mod together;
 mod user;
 
 use std::fmt::Display;
@@ -41,15 +42,14 @@ use crate::cluster::AnyHub;
 use crate::model::Secret;
 use crate::model::body::AllowedMentions;
 use ratelimit::RateLimiter;
+use request::Parts;
 pub(crate) use request::{Builder, encode};
-use request::{Content, Parts};
 use route::Route;
+use together::Together;
 
 const BASE_URL: &str = "https://discord.com/api/v10";
 const AGENT: &str = concat!("DiscordBot (https://github.com/kirawth/kido, ", env!("CARGO_PKG_VERSION"), ")");
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-/// How often a request is sent at most, counting the first time.
-const MAX_ATTEMPTS: u32 = 4;
 /// No answer of Discord comes near this. It stops a broken proxy from filling the memory.
 const MAX_ANSWER: usize = 64 * 1024 * 1024;
 
@@ -65,6 +65,17 @@ struct Inner {
     timeout: Duration,
     mentions: AllowedMentions,
     observer: Option<Observer>,
+    retries: Retries,
+    together: Together,
+}
+
+/// How to repeat what failed.
+#[derive(Clone, Copy)]
+struct Retries {
+    /// How often, not counting the first time.
+    most: u32,
+    /// How long to wait the first time. It doubles each time.
+    wait: Duration,
 }
 
 type Observer = Arc<dyn Fn(&RequestInfo<'_>) + Send + Sync>;
@@ -92,6 +103,8 @@ pub struct HttpBuilder {
     mentions: AllowedMentions,
     observer: Option<Observer>,
     hub: Option<Arc<dyn AnyHub>>,
+    retries: Retries,
+    most_waiting: u32,
 }
 
 // The token stays out of this.
@@ -120,6 +133,29 @@ impl HttpBuilder {
     /// Who is notified by messages that do not say. [`AllowedMentions::direct`] by default.
     pub fn allowed_mentions(mut self, mentions: AllowedMentions) -> Self {
         self.mentions = mentions;
+        self
+    }
+
+    /// How often a request is sent again if Discord is down or limits it. 3 times by default, 0 for never.
+    ///
+    /// This is only done where it is safe: Discord must not have got a request that would do something twice.
+    /// New messages are safe, because Kido gives each a [nonce](crate::model::body::CreateMessage::nonce).
+    pub fn retries(mut self, retries: u32) -> Self {
+        self.retries.most = retries;
+        self
+    }
+
+    /// How long to wait before a request is sent again. Half a second by default. It doubles each time, and a part of
+    /// it is random, so that not all requests come back at once. Rate limits have their own time.
+    pub fn retry_wait(mut self, wait: Duration) -> Self {
+        self.retries.wait = wait;
+        self
+    }
+
+    /// How many requests may wait for the same rate limit. 2,000 by default. More fail at once with
+    /// [`HttpError::QueueFull`].
+    pub fn most_waiting(mut self, requests: u32) -> Self {
+        self.most_waiting = requests;
         self
     }
 
@@ -164,12 +200,14 @@ impl HttpBuilder {
             .build(connector);
         Http(Arc::new(Inner {
             client,
-            limiter: RateLimiter::new(self.hub),
+            limiter: RateLimiter::new(self.hub, self.most_waiting),
             token: self.token,
             base_url: self.base_url,
             timeout: self.timeout,
             mentions: self.mentions,
             observer: self.observer,
+            retries: self.retries,
+            together: Together::default(),
         }))
     }
 }
@@ -206,6 +244,8 @@ impl Http {
             mentions: AllowedMentions::direct(),
             observer: None,
             hub: None,
+            retries: Retries { most: 3, wait: Duration::from_millis(500) },
+            most_waiting: ratelimit::MOST_WAITING,
         }
     }
 
@@ -233,21 +273,40 @@ impl Http {
             timeout: inner.timeout,
             mentions: inner.mentions.clone(),
             observer: inner.observer.clone(),
+            retries: inner.retries,
+            together: Together::default(),
         }))
     }
 
     pub(crate) fn request(&self, method: Method, template: &'static str, params: &[&dyn Display]) -> Builder {
-        let parts =
-            Route::new(template.into(), params).map(|route| Parts { method, route, content: Content::default() });
+        let parts = Route::new(template.into(), params).map(|route| Parts::new(method, route));
         Builder { http: self.clone(), parts }
     }
 
-    /// Sends a request, repeating it where that is safe.
+    /// Sends a request, or shares the answer if the same question is already on its way.
     async fn send(&self, parts: &Parts) -> Result<(StatusCode, Bytes), HttpError> {
-        let repeatable = parts.method != Method::POST && parts.method != Method::PATCH;
-        let mut attempt = 1;
+        if parts.method == Method::GET {
+            let question = format!("{}{}", parts.route.path, parts.content.query);
+            return self.0.together.ask(question, self.send_this(parts)).await;
+        }
+        let result = self.send_this(parts).await;
+        self.0.together.changed();
+        result
+    }
+
+    /// Sends a request, repeating it where that is safe.
+    async fn send_this(&self, parts: &Parts) -> Result<(StatusCode, Bytes), HttpError> {
+        let repeatable = parts.content.once || parts.method != Method::POST && parts.method != Method::PATCH;
+        let Retries { most, wait } = self.0.retries;
+        let mut retry = 0;
         loop {
-            let permit = self.0.limiter.acquire(&parts.method, &parts.route).await?;
+            let permit = self.0.limiter.acquire(&parts.method, &parts.route, parts.low_priority);
+            let permit = match parts.longest_wait {
+                Some(longest) => {
+                    tokio::time::timeout(longest, permit).await.map_err(|_| HttpError::WaitedTooLong(longest))??
+                }
+                None => permit.await?,
+            };
             let sent = Instant::now();
             let result = self.attempt(parts).await;
             if let Some(observer) = &self.0.observer {
@@ -266,11 +325,11 @@ impl Http {
                         return Ok((status, body));
                     }
                     if let Some(limited) = limited {
-                        if limited.too_long || attempt == MAX_ATTEMPTS {
+                        if limited.too_long || retry == most {
                             return Err(HttpError::RateLimited(limited.retry_after));
                         }
                         // The limiter holds the next attempt back for as long as needed.
-                        attempt += 1;
+                        retry += 1;
                         continue;
                     }
                     let error =
@@ -285,13 +344,13 @@ impl Http {
                 Err(Failure { error, sent }) if repeatable || !sent => error,
                 Err(Failure { error, .. }) => return Err(error),
             };
-            if attempt == MAX_ATTEMPTS {
+            if retry == most {
                 return Err(error);
             }
-            let wait = Duration::from_millis(250 << attempt).mul_f64(0.5 + fastrand::f64() / 2.0);
+            let wait = wait.saturating_mul(1 << retry.min(16)).mul_f64(0.5 + fastrand::f64() / 2.0);
             tracing::debug!(route = %parts.route.template, %error, ?wait, "request failed, trying again");
             tokio::time::sleep(wait).await;
-            attempt += 1;
+            retry += 1;
         }
     }
 

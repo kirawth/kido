@@ -670,6 +670,12 @@ impl State {
                 Ok(Value::Null)
             }
             ("POST", ["messages"]) => {
+                let nonce = (body["enforce_nonce"] == true).then_some(&body["nonce"]);
+                if let Some(message) =
+                    nonce.and_then(|nonce| self.messages.values().find(|known| known["nonce"] == *nonce))
+                {
+                    return Some(Ok(message.clone()));
+                }
                 let message = self.write(channel, &bot, body);
                 self.show(Origin::Channel(channel.to_owned()), What::Message(text(&message["id"])));
                 Ok(message)

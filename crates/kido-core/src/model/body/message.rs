@@ -42,6 +42,10 @@ pub trait MessageBody: Serialize {
     fn default_mentions(&mut self, mentions: &AllowedMentions) {
         let _ = mentions;
     }
+    /// Makes sure that Discord does not do it again if it gets the request twice, if that is possible.
+    fn only_once(&mut self) -> bool {
+        false
+    }
 }
 
 /// Which mentions in a message notify someone.
@@ -344,6 +348,14 @@ impl MessageBody for CreateMessage {
 
     fn default_mentions(&mut self, mentions: &AllowedMentions) {
         self.allowed_mentions.get_or_insert_with(|| mentions.clone());
+    }
+
+    fn only_once(&mut self) -> bool {
+        if self.nonce.is_none() {
+            self.nonce = Some(format!("k{:016x}", fastrand::u64(..)));
+            self.enforce_nonce = true;
+        }
+        self.enforce_nonce
     }
 }
 

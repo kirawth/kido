@@ -1,5 +1,8 @@
 //! Requests to Discord.
 
+use std::time::Duration;
+
+use kido::client::ClientBuilder;
 use kido::http::Http;
 use kido::prelude::*;
 
@@ -87,5 +90,37 @@ mod lists {
         println!("{} members, {} begin with mi", all.len(), some.len());
         Ok(())
     }
+    // #endregion
+}
+
+async fn priority<S: State>(
+    client: &Client<S>,
+    channels: &[ChannelId],
+    user: UserId,
+) -> kido::Result {
+    // #region priority
+    for channel in channels {
+        channel.send(client, "The bot is back.").low_priority().await?;
+    }
+
+    let role = RoleId::new(123456789012345678);
+    let guild = GuildId::new(123456789012345678);
+    client
+        .http()
+        .add_guild_member_role(guild, user, role)
+        .longest_wait(Duration::from_secs(5))
+        .await?;
+    // #endregion
+    Ok(())
+}
+
+fn settings(token: &str) -> ClientBuilder<()> {
+    // #region settings
+    Client::builder(token).http(|http| {
+        http.retries(5)
+            .retry_wait(Duration::from_secs(1))
+            .most_waiting(10_000)
+            .timeout(Duration::from_secs(10))
+    })
     // #endregion
 }
