@@ -104,6 +104,10 @@ New:
 - `call.set_filters(..)` changes bass, treble, any frequency, speed and pitch, moves the sound around the head, and makes all songs about as loud. `call.set_fade(..)` lets one song go over into the next
 - `call.play_over(..)` plays speech or an effect at the same time as the music, which gets quieter
 - `call.pause_when_alone(true)` and `call.leave_when_alone(..)`, for when everybody has left
+- `Source::public_url` plays from addresses that users give, and never connects to a private network
+- `call.record(..)` and `call.record_mixed(..)` write what people say to files, but only of those who agreed
+- `Speaker` and `Transcriber` connect programs that speak and understand speech: `call.say(..)` and `call.transcribe(..)`
+- `call.start_stage(..)`, `ask_to_speak`, `speak_on_stage`, `let_speak`, `set_status` and `play_soundboard` do in one call what took a request with a body
 
 Changed:
 

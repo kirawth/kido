@@ -7,7 +7,9 @@ use std::time::{Duration, Instant};
 
 use kido_core::client::{Client, Running};
 use kido_core::model::{ChannelId, GuildId, UserId};
-use kido_core::voice::{Call, CallEvent, Filters, Repeat, Source, SourceError, TrackState, VoiceError};
+use kido_core::voice::{
+    Call, CallEvent, Filters, Repeat, Source, SourceError, Speaker, Speech, TrackState, Transcriber, VoiceError,
+};
 use kido_test::{APPLICATION_ID, Connection, FakeDiscord, VoiceConnection, VoiceServer};
 use kodecs_opus::{Decoder, Mapping};
 use serde_json::{Value, json};
@@ -555,4 +557,172 @@ async fn waits_and_leaves_when_it_is_alone() {
     let start = Instant::now();
     assert!(matches!(call.ended().await, VoiceError::Left));
     assert!(start.elapsed() > Duration::from_millis(250));
+}
+
+/// Two people speak: user 1 with source 5, user 2 with source 6. Sends what the bot plays back as their words.
+async fn company_speaks(setup: &Setup, connection: &mut VoiceConnection, frames: u32) {
+    loop {
+        if connection.expect(15).await["d"]["any"] == 100 {
+            break;
+        }
+    }
+    for (user, ssrc) in [("1", 5), ("2", 6)] {
+        connection.send(json!({ "op": 5, "d": { "user_id": user, "ssrc": ssrc, "speaking": 1 } })).await;
+    }
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    while tokio::time::timeout(Duration::from_millis(5), setup.voice.sound()).await.is_ok() {}
+    for _ in 0..frames {
+        let sound = setup.voice.sound().await;
+        for ssrc in [5, 6] {
+            setup.voice.send_sound(sound.from, ssrc, sound.sequence, sound.timestamp, &sound.opus).await;
+        }
+    }
+}
+
+/// How loud each frame of a recording is, and how many there are.
+fn read_recording(path: &std::path::Path) -> Vec<f32> {
+    let file = std::fs::read(path).unwrap();
+    let (mut rest, mut packets) = (file.as_slice(), Vec::new());
+    while !rest.is_empty() {
+        assert_eq!(&rest[..4], b"OggS");
+        let count = usize::from(rest[26]);
+        let (sizes, mut data) = rest[27..].split_at(count);
+        let mut packet = Vec::new();
+        for size in sizes {
+            let (part, after) = data.split_at((*size).into());
+            (packet, data) = ([packet, part.to_vec()].concat(), after);
+            if *size < 255 {
+                packets.push(std::mem::take(&mut packet));
+            }
+        }
+        rest = data;
+    }
+    assert!(packets[0].starts_with(b"OpusHead") && packets[1].starts_with(b"OpusTags"));
+    let mut decoder = Decoder::new(48_000, &Mapping::family0(2).unwrap()).unwrap();
+    let loudness = |packet: &Vec<u8>| {
+        let mut samples = [0.0; 1_920];
+        decoder.decode_float(packet, &mut samples).unwrap();
+        (samples.iter().map(|sample| sample * sample).sum::<f32>() / 1_920.0).sqrt()
+    };
+    packets[2..].iter().map(loudness).collect()
+}
+
+#[tokio::test]
+async fn records_those_who_agreed() {
+    let mut setup = setup().await;
+    let (call, mut connection) = join_company(&mut setup).await;
+    let folder = std::env::temp_dir().join(format!("kido-record-{}", fastrand::u64(..)));
+    call.play(tone(8_000.0, 20));
+
+    let recording = call.record(&folder);
+    recording.allow(1);
+    assert_eq!(recording.allowed(), [UserId::new(1)]);
+    company_speaks(&setup, &mut connection, 50).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(recording.stop().await.unwrap(), [folder.join("1.opus")], "nobody asked the other one");
+    let frames = read_recording(&folder.join("1.opus"));
+    // They began to speak after the recording did.
+    assert!(frames[0] < 0.001, "{frames:?}");
+    let loud = frames.iter().filter(|loud| (**loud - 0.17).abs() < 0.03).count();
+    assert!((45..=51).contains(&loud), "{loud} of {} frames: {frames:?}", frames.len());
+
+    let recording = call.record_mixed(folder.join("all.ogg"));
+    recording.allow(1);
+    recording.allow(2);
+    company_speaks(&setup, &mut connection, 50).await;
+    recording.forbid(2);
+    assert_eq!(recording.stop().await.unwrap(), [folder.join("all.ogg")]);
+    // Both say the same at almost the same time, so it is louder than one, and at most twice as loud.
+    let loudest = read_recording(&folder.join("all.ogg")).into_iter().fold(0.0, f32::max);
+    assert!((0.19..0.37).contains(&loudest), "{loudest}");
+    assert!(matches!(call.record(&folder).stop().await.as_deref(), Ok([])));
+
+    // It can be played like any other file.
+    call.stop();
+    let length = Instant::now();
+    call.play(Source::file(folder.join("all.ogg"))).ended().await.unwrap();
+    assert!(length.elapsed() > Duration::from_secs(1));
+    if let Ok(path) = std::env::var("KEEP_RECORDING") {
+        std::fs::copy(folder.join("all.ogg"), path).unwrap();
+    }
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+struct Parrot;
+
+impl Speaker for Parrot {
+    async fn speak(&self, text: &str) -> kido_core::Result<Source> {
+        if text.is_empty() { Err("nothing to say".into()) } else { Ok(tone(8_000.0, text.len() as u32)) }
+    }
+}
+
+impl Transcriber for Parrot {
+    async fn transcribe(&self, speech: Speech) -> kido_core::Result<String> {
+        Ok(format!(" {} s from {} ", speech.length().as_secs(), speech.user))
+    }
+}
+
+#[tokio::test]
+async fn speaks_and_understands() {
+    let mut setup = setup().await;
+    let (call, mut connection) = join_company(&mut setup).await;
+    call.say(&Parrot, "hello").await.unwrap();
+    assert!(call.say(&Parrot, "").await.is_err());
+    let mut transcripts = call.transcribe(Parrot, |user| user.get() == 2);
+    company_speaks(&setup, &mut connection, 60).await;
+    let heard = transcripts.next().await.unwrap().unwrap();
+    assert_eq!((heard.user.get(), heard.text.as_str()), (2, "1 s from 2"));
+    assert!(!format!("{heard:?}").contains("1 s"), "what people say stays out of the log");
+    call.leave().await;
+    assert!(transcripts.next().await.is_none());
+}
+
+#[tokio::test]
+async fn speaks_on_a_stage_and_sets_the_status() {
+    use kido_test::Reply;
+
+    let mut setup = setup().await;
+    let (call, _connection) = setup.join().await;
+    let rest = &setup._discord.rest;
+    let state = "/guilds/5/voice-states/@me";
+    for (method, path) in [
+        ("DELETE", "/stage-instances/6"),
+        ("PATCH", state),
+        ("PATCH", "/guilds/5/voice-states/9"),
+        ("PUT", "/channels/6/voice-status"),
+        ("POST", "/channels/6/send-soundboard-sound"),
+    ] {
+        rest.always(method, path, Reply::status(204));
+    }
+    let stage = json!({
+        "id": "1", "guild_id": "5", "channel_id": "6", "topic": "Rust", "privacy_level": 2,
+        "discoverable_disabled": false, "guild_scheduled_event_id": null,
+    });
+    rest.always("POST", "/stage-instances", Reply::json(stage));
+    assert_eq!(call.start_stage("Rust").await.unwrap().topic, "Rust");
+    call.ask_to_speak().await.unwrap();
+    call.speak_on_stage().await.unwrap();
+    call.let_speak(9, true).await.unwrap();
+    call.leave_stage().await.unwrap();
+    call.end_stage().await.unwrap();
+    call.set_status("Now: a song").await.unwrap();
+    let sound = json!({ "name": "quack", "sound_id": "1", "volume": 1.0, "emoji_id": null, "emoji_name": "🦆",
+        "guild_id": "77", "available": true });
+    call.play_soundboard(&serde_json::from_value(sound).unwrap()).await.unwrap();
+
+    let body =
+        |method: &str, path: &str| rest.received(method, path).into_iter().map(|sent| sent.json()).collect::<Vec<_>>();
+    assert_eq!(body("POST", "/stage-instances"), [json!({ "topic": "Rust", "channel_id": "6" })]);
+    let own = body("PATCH", state);
+    assert!(own[0]["request_to_speak_timestamp"].is_string() && own[0]["channel_id"] == "6");
+    assert_eq!(
+        own[1..],
+        [json!({ "channel_id": "6", "suppress": false }), json!({ "channel_id": "6", "suppress": true })]
+    );
+    assert_eq!(body("PATCH", "/guilds/5/voice-states/9"), [json!({ "channel_id": "6", "suppress": false })]);
+    assert_eq!(body("PUT", "/channels/6/voice-status"), [json!({ "status": "Now: a song" })]);
+    assert_eq!(
+        body("POST", "/channels/6/send-soundboard-sound"),
+        [json!({ "sound_id": "1", "source_guild_id": "77" })]
+    );
 }

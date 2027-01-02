@@ -23,6 +23,7 @@ cargo add kido --features voice
 | `Source::file("a.wav")` with 48 kHz | nothing |
 | `Source::file("a.mp3")` and all other sound and video files | FFmpeg |
 | `Source::url("https://…")`, a file or a radio station | FFmpeg |
+| `Source::public_url("https://…")`, the same for addresses from users | FFmpeg, except for the first two formats |
 | `Source::reader(reader)`, anything that implements `AsyncRead` | FFmpeg, except for the first two formats |
 | `Source::pcm(reader)`, plain samples that your bot makes | nothing |
 
@@ -37,7 +38,9 @@ ffmpeg -i song.mp3 -c:a libopus -b:a 96k song.opus
 Kido does not download from YouTube or other sites, and will not.
 
 <Callout type="warn">
-Do not pass an address from a user to `Source::url` without a check. It could lead into the network that your bot runs in. For the same reason, do not build the path of a file from what a user typed. Let them choose from a list.
+Never pass an address from a user to `Source::url`. It could lead into the network that your bot runs in. `Source::public_url` only connects to the public internet, also if the server sends it somewhere else or the name changes its mind. Playlists (`.m3u8`) do not work with it.
+
+For the same reason, do not build the path of a file from what a user typed. Let them choose from a list.
 </Callout>
 
 ## The player
@@ -92,9 +95,33 @@ Each person has a stream of their own. Nothing comes while they are silent, and 
 
 Until you call `listen`, the bot is deafened. Everybody can see that in the channel, and Discord does not send it any sound. When you drop the listener, it is deafened again.
 
+### Recording
+
+<include cwd>samples/src/voice.rs#files</include>
+
+The files are Opus in Ogg, about 0.5 MB for each minute, and `Source::file` can play them. All of them begin with the recording, so they fit together in a sound editor.
+
 <Callout type="warn">
 Ask everybody for their consent before you record them, and tell those who join later. Discord's Developer Policy demands it, and in many countries the law does too.
 </Callout>
+
+That is why nobody is in a recording until `allow` is called for them. A button does that:
+
+<include cwd>samples/src/voice.rs#record</include>
+
+`forbid` leaves somebody out again. What was recorded until then stays.
+
+## Speaking and understanding
+
+Kido does not speak itself, but it has a place for programs and services that do:
+
+<include cwd>samples/src/voice.rs#speech</include>
+
+Then the bot can talk over its music, and write down what others say:
+
+<include cwd>samples/src/voice.rs#talk</include>
+
+A sentence ends when somebody pauses for 0.8 seconds. The function at the end says who agreed to this. Nobody else is heard.
 
 ## Encryption
 
@@ -104,7 +131,13 @@ Discord requires that calls are encrypted from end to end, with a protocol calle
 
 ## Stage channels
 
-A bot joins a stage as part of the audience. To let it speak, a moderator invites it, or the bot does it itself with `update_self_voice_state` if it has the permission **Mute Members**.
+A bot joins a stage as part of the audience.
+
+<include cwd>samples/src/voice.rs#stage</include>
+
+`speak_on_stage` needs the permission **Mute Members**. Without it, `ask_to_speak` raises the bot's hand, and a moderator lets it speak. `let_speak` does the same for others, `leave_stage` goes back to the audience, and `end_stage` closes the stage.
+
+`set_status` writes the line under the name of any voice channel. `play_soundboard` plays a sound of the soundboard.
 
 ## Several processes
 

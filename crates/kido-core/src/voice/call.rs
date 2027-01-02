@@ -14,6 +14,7 @@ use super::listen::Ears;
 use super::player::{Player, Track};
 use super::udp::Sealer;
 use super::{VoiceError, lock};
+use crate::http::Http;
 use crate::model::{ChannelId, GuildId, Secret, UserId};
 
 /// How long [`Call::join`] waits in all.
@@ -29,6 +30,7 @@ pub struct Call(pub(super) Arc<Shared>);
 /// What the parts of a call share: its handles, the connection, and whatever sends and receives sound.
 pub(super) struct Shared {
     pub guild: GuildId,
+    pub http: Http,
     pub wants: watch::Sender<Wants>,
     pub signals: watch::Sender<Signals>,
     pub status: watch::Sender<Status>,
@@ -176,10 +178,11 @@ impl fmt::Debug for Call {
 }
 
 impl Call {
-    pub(super) fn new(guild: GuildId, channel: ChannelId) -> Self {
+    pub(super) fn new(guild: GuildId, channel: ChannelId, http: Http) -> Self {
         let wants = Wants { channel, asked: 0, speaking: false, listening: false, leave: false };
         Self(Arc::new(Shared {
             guild,
+            http,
             wants: watch::Sender::new(wants),
             signals: watch::Sender::default(),
             status: watch::Sender::new(Status::Connecting),

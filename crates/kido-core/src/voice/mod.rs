@@ -17,14 +17,18 @@
 //! reconnects on its own, and follows when somebody moves the bot to another channel.
 
 mod call;
+mod channel;
 mod dave;
 mod driver;
 mod filters;
 mod listen;
 mod player;
 mod protocol;
+mod public;
 mod queue;
+mod record;
 mod source;
+mod speech;
 mod udp;
 
 use std::collections::HashMap;
@@ -41,10 +45,13 @@ pub use self::filters::Filters;
 pub use self::listen::{Heard, Listener, UserAudio};
 pub use self::player::{Stats, Track, TrackState};
 pub use self::queue::Repeat;
+pub use self::record::Recording;
 pub use self::source::{Source, SourceError};
+pub use self::speech::{Speaker, Speech, Transcriber, Transcript, Transcripts};
 use crate::client::{Client, ClientBuilder};
 use crate::gateway::{GatewayError, RawEvent, ShardStatus, Shards};
 use crate::handler::State;
+use crate::http::Http;
 use crate::model::{ChannelId, GuildId, Intents, Secret, UserId};
 
 /// How long calls get to end when the bot stops.
@@ -103,6 +110,7 @@ struct Inner {
 struct Bot {
     shards: Shards,
     user: UserId,
+    http: Http,
 }
 
 impl fmt::Debug for Voice {
@@ -117,7 +125,7 @@ impl Voice {
     /// The bot is deafened, so that everybody can see that it does not listen.
     pub async fn join(&self, guild: impl Into<GuildId>, channel: impl Into<ChannelId>) -> Result<Call, VoiceError> {
         let (guild, channel) = (guild.into(), channel.into());
-        let Bot { shards, user } = self.0.bot.get().ok_or(VoiceError::NotEnabled)?;
+        let Bot { shards, user, http } = self.0.bot.get().ok_or(VoiceError::NotEnabled)?;
         match shards.get(shards.of_guild(guild)).map(|shard| shard.status) {
             None => return Err(GatewayError::NotRunning.into()),
             Some(ShardStatus::Elsewhere) => return Err(VoiceError::WrongProcess),
@@ -133,7 +141,7 @@ impl Voice {
                 // Somebody else was faster since the look above.
                 Some(call) => (call.clone(), false),
                 None => {
-                    let call = Call::new(guild, channel);
+                    let call = Call::new(guild, channel, http.clone());
                     let mut drivers = lock(&self.0.drivers);
                     while drivers.try_join_next().is_some() {}
                     drivers.spawn(Driver::new(call.clone(), shards.clone(), *user).run());
@@ -186,7 +194,7 @@ impl Voice {
         if !matches!(event.name, "READY" | "VOICE_STATE_UPDATE" | "VOICE_SERVER_UPDATE") {
             return;
         }
-        let Some(Bot { shards, user }) = self.0.bot.get() else { return };
+        let Some(Bot { shards, user, .. }) = self.0.bot.get() else { return };
         let calls = self.calls();
         let call = |guild| calls.iter().find(|call| call.guild() == guild);
         match event.name {
@@ -235,7 +243,11 @@ impl<S: State> ClientBuilder<S> {
             .extension(voice)
             .observe_events(move |event| observer.observe(event))
             .on_start(async move |client: Client<S>| {
-                let _ = starting.0.bot.set(Bot { shards: client.shards().clone(), user: client.user_id() });
+                let _ = starting.0.bot.set(Bot {
+                    shards: client.shards().clone(),
+                    user: client.user_id(),
+                    http: client.http().clone(),
+                });
                 Ok(())
             })
             .on_stop(async move |_| {

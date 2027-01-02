@@ -177,18 +177,8 @@ impl HttpBuilder {
         connector.enforce_http(false);
         connector.set_nodelay(true);
         connector.set_connect_timeout(Some(CONNECT_TIMEOUT));
-        #[allow(
-            deprecated,
-            reason = "deprecated only for lacking post-quantum keys; the alternative builds four times as long"
-        )]
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
-        let tls = rustls::ClientConfig::builder_with_provider(provider)
-            .with_safe_default_protocol_versions()
-            .expect("ring supports the default TLS versions")
-            .with_root_certificates(webpki_roots::TLS_SERVER_ROOTS.iter().cloned().collect::<rustls::RootCertStore>())
-            .with_no_client_auth();
         let connector = hyper_rustls::HttpsConnectorBuilder::new()
-            .with_tls_config(tls)
+            .with_tls_config(tls())
             .https_or_http()
             .enable_all_versions()
             .wrap_connector(connector);
@@ -210,6 +200,20 @@ impl HttpBuilder {
             together: Together::default(),
         }))
     }
+}
+
+/// How connections are encrypted.
+pub(crate) fn tls() -> rustls::ClientConfig {
+    #[allow(
+        deprecated,
+        reason = "deprecated only for lacking post-quantum keys; the alternative builds four times as long"
+    )]
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .expect("ring supports the default TLS versions")
+        .with_root_certificates(webpki_roots::TLS_SERVER_ROOTS.iter().cloned().collect::<rustls::RootCertStore>())
+        .with_no_client_auth()
 }
 
 impl std::fmt::Debug for Http {
