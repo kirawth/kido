@@ -37,6 +37,8 @@
 //!   [`settings`] belong to each server. The [`storage`] remembers all of it.
 //! - [`languages!`] makes methods from files with texts in several languages.
 //! - [`premium`] is for what users buy.
+//! - [`automod`] finds spam, links and raids, [`webhooks`] speaks with other names, and [`page`] saves a channel
+//!   as a web page.
 //! - [`lock`] is for what only one process may do.
 //! - [`help`] is a ready command that explains the others.
 //! - [`cache`] keeps what Discord sends, only as much as you choose.
@@ -82,9 +84,9 @@ pub use kido_core::config;
 pub use kido_core::voice;
 #[doc(inline)]
 pub use kido_core::{
-    Error, Reply, Result, app_event, cache, client, clock, cluster, collector, command, component, context, cooldown,
-    denied, dialog, endpoint, gateway, handler, http, invites, jobs, languages, lock, middleware, modal, model, oauth2,
-    plugin, premium, schedule, settings, stash, storage, switches, text,
+    Error, Reply, Result, app_event, automod, cache, client, clock, cluster, collector, command, component, context,
+    cooldown, denied, dialog, endpoint, gateway, handler, http, invites, jobs, languages, lock, middleware, modal,
+    model, oauth2, page, plugin, premium, schedule, settings, stash, storage, switches, text, webhooks,
 };
 pub use kido_core::{client::Client, context::Context};
 pub use kido_macros::{Choice, Command, Component, Modal, TextOption, command_fn, event_fn, languages, load};

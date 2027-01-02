@@ -12,6 +12,7 @@
 
 mod access;
 pub mod app_event;
+pub mod automod;
 pub mod cache;
 pub mod client;
 pub mod clock;
@@ -39,6 +40,7 @@ pub mod middleware;
 pub mod modal;
 pub mod model;
 pub mod oauth2;
+pub mod page;
 pub mod plugin;
 pub mod premium;
 mod reply;
@@ -51,6 +53,7 @@ pub mod switches;
 pub mod text;
 #[cfg(feature = "voice")]
 pub mod voice;
+pub mod webhooks;
 
 use std::pin::Pin;
 

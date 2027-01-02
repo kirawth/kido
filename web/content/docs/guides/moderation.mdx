@@ -1,0 +1,31 @@
+---
+title: Moderation
+description: Find spam, bad words, links and raids, and know who did what.
+---
+
+## Messages that break a rule
+
+Discord has AutoMod, which stops messages with certain words before anybody sees them. Use that first. Kido's plugin is for the rest: spam over several messages, and answers of your own.
+
+<include cwd>samples/src/tools.rs#automod</include>
+
+The plugin only looks. Your handler decides what happens: delete, warn, time out, or tell the team.
+
+- `words` finds whole words, in large and small letters. `worse*` also finds `worsening`.
+- `links` finds every link, except to the hosts that you allow.
+- `spam` and `repeats` count for each person. `violation.messages` has all of the messages that were counted.
+- Edited messages are checked as well.
+- Bots and everyone who may manage messages can write what they want.
+
+The bot needs the intent for message content, which has to be switched on in the Developer Portal.
+
+## Raids
+
+<include cwd>samples/src/tools.rs#raid</include>
+
+## More for moderators
+
+- [Who banned, kicked or deleted](/docs/guides/events#who-did-it), from the audit log
+- [Which invite somebody used](/docs/guides/events#which-invite)
+- [Bans that end by themselves](/docs/guides/later)
+- [Who stands above whom](/docs/guides/middleware), so that nobody bans their boss

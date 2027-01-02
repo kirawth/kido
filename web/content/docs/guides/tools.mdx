@@ -1,0 +1,34 @@
+---
+title: Small tools
+description: Speak with another name, save a ticket as a web page, and limit anything.
+---
+
+## Messages with another name
+
+Through a webhook, a message can have any name and picture:
+
+<include cwd>samples/src/tools.rs#webhook</include>
+
+Kido finds the bot's webhook in the channel or makes one, and uses it again. If somebody deletes it, Kido makes a new one. In a thread, use `send_in_thread(channel, thread, message)`. The bot needs the permission to manage webhooks.
+
+## A channel as a web page
+
+Before you delete a ticket, save it:
+
+<include cwd>samples/src/tools.rs#transcript</include>
+
+The file looks about like Discord and opens in every browser. It has no scripts, and what people wrote cannot do anything in it. Pictures and files are only linked, and Discord's links stop working after about a day.
+
+## Look at a message without sending it
+
+While you design an embed or a message with components, write it into a file and open that in a browser:
+
+<include cwd>samples/src/tools.rs#preview</include>
+
+## Limits for anything
+
+Cooldowns limit commands. `take_use` limits whatever you want, such as requests to a website that allows 100 in an hour:
+
+<include cwd>samples/src/tools.rs#limit</include>
+
+`client.wait_for_use(..)` waits instead. With [Redis](/docs/guides/redis#cooldowns), all processes count together.

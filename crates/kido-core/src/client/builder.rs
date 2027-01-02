@@ -1058,6 +1058,7 @@ impl<S: State> ClientBuilder<S> {
             storage: self.storage,
             settings: Default::default(),
             locks: Default::default(),
+            webhooks: Default::default(),
             clock: self.clock,
             planned: Default::default(),
             signer: Signer::new(&signing_key),

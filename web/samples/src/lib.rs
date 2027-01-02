@@ -28,6 +28,7 @@ mod raw;
 mod state;
 #[cfg(test)]
 mod testing;
+mod tools;
 mod tour;
 mod voice;
 

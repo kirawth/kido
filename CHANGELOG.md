@@ -90,6 +90,10 @@ New:
 - `Clock::manual` turns the time forward in tests
 - `kido::languages!` makes a method for each text in a folder with a file per language. Names and values are checked while compiling, and each language counts in its own way. `Texts::of(&ctx)` picks the user's language, the server's, or what `ClientBuilder::language` says
 - `middleware = HasSku<123>` is for what users and servers buy, and shows others the button to buy it. `ctx.has_sku(..)` and `ctx.entitlements()` ask inside a handler, and `unlock_premium` gives everything to everyone during development
+- The plugin `AutoMod` finds words, links, invites, mentions, spam, repeated messages and raids, and your handler decides what to do
+- `client.webhooks().send(..)` sends messages with another name and picture. It finds or makes the webhook, and repairs it if somebody deletes it
+- `client.transcript(channel, 5_000)` saves a channel as a web page, and `CreateMessage::preview` shows a message in the browser before you send it
+- `client.take_use("weather", limit)` limits anything, with the same counting as cooldowns
 
 Changed:
 

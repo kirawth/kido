@@ -60,7 +60,7 @@ use crate::settings::SettingsCache;
 use crate::signature::Signer;
 use crate::stash::AnyStash;
 use crate::storage::AnyStorage;
-use crate::{BoxFuture, Error};
+use crate::{BoxFuture, Error, webhooks};
 use prefixes::PrefixRules;
 use register::{CommandIds, Target};
 use routes::Routes;
@@ -105,6 +105,7 @@ pub(crate) struct Shared<S> {
     storage: Box<dyn AnyStorage>,
     pub settings: SettingsCache,
     pub locks: Locks,
+    pub webhooks: webhooks::Known,
     clock: Clock,
     /// Something was added to the storage that may be due soon.
     pub planned: Notify,

@@ -37,6 +37,7 @@ use std::time::Duration;
 
 use tokio::time::{Instant, timeout};
 
+use crate::client::Client;
 use crate::context::BaseContext;
 use crate::denied::Denied;
 use crate::handler::State;
@@ -132,10 +133,14 @@ impl Limit {
             (Scope::Role(role), guild) => format!("role:{}:{role}", guild.unwrap_or(GuildId::new(0))),
             (Scope::Global, _) => "global".to_owned(),
         };
+        self.named(&format!("{}:{who}", ctx.name()))
+    }
+
+    fn named(&self, name: &str) -> Bucket {
         let (uses, per, refill) = (self.uses.max(1), self.per.max(Duration::from_millis(1)), self.refill);
         // With another limit, the old count would make no sense.
         let kind = if refill { "refill" } else { "window" };
-        Bucket { key: format!("{}:{who}:{kind}:{uses}:{}", ctx.name(), per.as_millis()), uses, per, refill }
+        Bucket { key: format!("{name}:{kind}:{uses}:{}", per.as_millis()), uses, per, refill }
     }
 }
 
@@ -235,6 +240,38 @@ impl<S: State, R: CooldownRule<S>> Middleware<S> for CooldownBy<R> {
             Some(limit) => count(ctx, limit).await,
             None => Ok(Flow::Continue(())),
         }
+    }
+}
+
+impl<S> Client<S> {
+    /// Counts one use of something of your own, such as a request to a website that allows 100 in an hour. If there is
+    /// none left, it counts nothing and returns how long to wait.
+    ///
+    /// The uses are counted in the same place as cooldowns, so with
+    /// [`ClientBuilder::cooldowns`](crate::client::ClientBuilder::cooldowns) all processes count together. The name
+    /// says what is limited, so [`Limit::scope`] has no meaning here.
+    ///
+    /// ```
+    /// # use std::time::Duration;
+    /// # use kido_core::{Result, client::Client, cooldown::Limit};
+    /// # async fn example(client: &Client) -> Result {
+    /// let limit = Limit::new(100, Duration::from_secs(3600));
+    /// if let Some(wait) = client.take_use("weather", limit).await? {
+    ///     return Err(format!("no more weather for {} seconds", wait.as_secs()).into());
+    /// }
+    /// # Ok(()) }
+    /// ```
+    pub async fn take_use(&self, name: &str, limit: Limit) -> Result<Option<Duration>> {
+        self.cooldowns().take(&limit.named(&format!("own:{name}"))).await
+    }
+
+    /// Like [`take_use`](Self::take_use), and waits until there is a use left.
+    pub async fn wait_for_use(&self, name: &str, limit: Limit) -> Result {
+        while let Some(wait) = self.take_use(name, limit).await? {
+            // Others wait for the same moment.
+            tokio::time::sleep(wait + Duration::from_millis(fastrand::u64(0..20))).await;
+        }
+        Ok(())
     }
 }
 
