@@ -167,6 +167,7 @@ pub struct Shared {
     defer: Option<TokenStream>,
     bot_permissions: Option<Expr>,
     timeout: Option<LitInt>,
+    pub require: Option<Expr>,
 }
 
 impl Shared {
@@ -175,6 +176,8 @@ impl Shared {
             self.middleware = Some(value(meta)?);
         } else if meta.path.is_ident("bot_permissions") {
             self.bot_permissions = Some(value(meta)?);
+        } else if meta.path.is_ident("require") {
+            self.require = Some(value(meta)?);
         } else if meta.path.is_ident("timeout") {
             let seconds: LitInt = value(meta)?;
             if seconds.base10_parse::<u64>()? == 0 {
@@ -209,13 +212,17 @@ impl Shared {
     pub fn handler(&self, name: &Ident, kind: &TokenStream) -> TokenStream {
         let middleware = self.middleware();
         let defer = self.defer.clone().unwrap_or_else(|| quote!(No));
-        let bot_permissions = self.bot_permissions.as_ref().map(|permissions| {
-            quote_spanned! {permissions.span()=>
-                fn bot_permissions() -> ::kido::model::Permissions {
-                    #permissions
+        let permissions = |who: TokenStream, permissions: &Option<Expr>| {
+            permissions.as_ref().map(|permissions| {
+                quote_spanned! {permissions.span()=>
+                    fn #who() -> ::kido::model::Permissions {
+                        #permissions
+                    }
                 }
-            }
-        });
+            })
+        };
+        let user_permissions = permissions(quote!(user_permissions), &self.require);
+        let bot_permissions = permissions(quote!(bot_permissions), &self.bot_permissions);
         let timeout = self.timeout.as_ref().map(|seconds| {
             quote! {
                 const TIMEOUT: ::core::option::Option<::std::time::Duration> =
@@ -229,6 +236,7 @@ impl Shared {
                 type Kind = ::kido::handler::kind::#kind;
                 const DEFER: ::kido::handler::Defer = ::kido::handler::Defer::#defer;
                 #timeout
+                #user_permissions
                 #bot_permissions
             }
         }

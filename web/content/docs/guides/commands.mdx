@@ -69,7 +69,7 @@ While you develop, Kido also writes a warning to the log if a handler ends witho
 
 <include cwd>samples/src/commands.rs#settings</include>
 
-`permissions` decides who sees the command by default. Moderators of a server can change that, so do not rely on it for anything dangerous. [Middleware](/docs/guides/middleware) checks for certain.
+`permissions` decides who sees the command by default. Moderators of a server can change that, so do not rely on it for anything dangerous. `require = Permissions::BAN_MEMBERS` also hides the command, and Kido then checks the permission each time. It works on buttons and forms too.
 
 All settings are listed at the [derive macro](https://docs.rs/kido/latest/kido/derive.Command.html).
 

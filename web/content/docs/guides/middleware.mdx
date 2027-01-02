@@ -14,9 +14,18 @@ Middleware runs before a command, component or modal. It can stop the handler, o
 | `GuildOnly` | Anyone in a server |
 | `OwnerOnly` | The owner of the application, or members of its team |
 | `RequirePermissions<{ … }>` | Members with these permissions in the channel |
+| `HasRole<123>` | Members with this role |
+| `InChannel<123>` | Anyone in this channel |
+| `Alone`, `AloneInGuild` | Nobody while the same thing still runs for the user, or for anyone in the server |
+| `Any<(A, B)>` | Whoever gets through one of these |
+| `Not<A>` | Whoever does not get through this one |
 | `Cooldown<30>`, `Cooldown<60, 3>` | Once in 30 seconds, or three times in 60, for each user |
 
-Several run in order, and the first one that stops the handler answers the user.
+Several run in order, and the first one that stops the handler answers the user. A tuple takes up to twelve, and may contain further tuples.
+
+`Any` and `Not` put checks together. Nobody hears about a check in them that fails, and if all in an `Any` do, the user gets the reason of the first:
+
+<include cwd>samples/src/middleware.rs#combined</include>
 
 ## Cooldowns
 
@@ -76,11 +85,11 @@ Middleware runs before the options are read. A check that needs them goes into `
 
 <include cwd>samples/src/middleware.rs#check</include>
 
-A moderator should not be able to act on somebody above them, and Discord does not let the bot do so either. `can_moderate` compares their highest roles:
+A moderator should not be able to act on somebody above them, and Discord does not let the bot do so either. `require_above` compares the highest roles of both with the one of the target:
 
 <include cwd>samples/src/middleware.rs#can-moderate</include>
 
-With [`keep_permissions`](/docs/guides/cache#permissions), this needs no requests.
+With [`keep_permissions`](/docs/guides/cache#permissions), this needs no requests. `ctx.can_moderate(..)` and `ctx.bot_can_moderate(..)` only give you the answer.
 
 ## In your words
 

@@ -92,7 +92,7 @@ pub fn derive(tokens: DeriveInput) -> TokenStream {
             title = text(meta)?;
             Ok(true)
         },
-        "title, middleware, defer, timeout, bot_permissions",
+        "title, middleware, defer, timeout, require, bot_permissions",
     );
     let title = title.unwrap_or_else(|| {
         errors.add(name, "add a title: `#[modal(\"…\", title = \"…\")]`");

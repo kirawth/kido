@@ -46,7 +46,8 @@ use syn::{DeriveInput, parse_macro_input};
 /// | `defer`, `defer = "ephemeral"` | Show "thinking" from the start |
 /// | `defer = "never"` | Do not show it either if the command is slow |
 /// | `timeout = 30` | Stops the command after this many seconds and tells the user |
-/// | `permissions = …` | `Permissions` a member needs to see the command |
+/// | `permissions = …` | `Permissions` a member needs to see the command. Servers can change that |
+/// | `require = …` | The same, and checked each time, whatever the server has changed |
 /// | `contexts(Guild, BotDm, PrivateChannel)` | Where the command can be used |
 /// | `integrations(GuildInstall, UserInstall)` | For which kinds of installation it exists |
 /// | `nsfw` | Only for age-restricted channels |
@@ -110,7 +111,7 @@ pub fn choice(input: TokenStream) -> TokenStream {
 /// and `FromStr`.
 ///
 /// After the pattern, `#[component(…)]` takes `middleware = Type`, `defer`, `defer = "ephemeral"`,
-/// `timeout = 30` and `bot_permissions = Permissions::…`.
+/// `timeout = 30`, `require = Permissions::…` for the user and `bot_permissions = Permissions::…`.
 ///
 /// Users can send any custom ID they like. Check that the user is allowed to do what the values say.
 #[proc_macro_derive(Component, attributes(component))]
@@ -137,7 +138,7 @@ pub fn component(input: TokenStream) -> TokenStream {
 /// The derive adds a function `form` that takes the fields in the pattern and returns the form to open.
 ///
 /// After the pattern, `#[modal(…)]` takes `title`, `middleware`, `defer`, `defer = "ephemeral"`,
-/// `timeout` and `bot_permissions`.
+/// `timeout`, `require` and `bot_permissions`.
 ///
 /// # `#[input(…)]`
 ///

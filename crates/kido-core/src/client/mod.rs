@@ -10,9 +10,9 @@ pub(crate) mod routes;
 mod webhook;
 
 use std::any::{Any, TypeId};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tokio::sync::watch;
@@ -69,6 +69,8 @@ pub(crate) struct Shared<S> {
     dev_guild: Option<GuildId>,
     extensions: Extensions,
     pub typing: Typing,
+    /// Handlers that may run only once at a time and do.
+    pub running: Arc<Mutex<HashSet<String>>>,
     cooldowns: Box<dyn AnyCooldowns>,
     on_denied: DeniedHook<S>,
     middleware_observers: Vec<MiddlewareObserver>,

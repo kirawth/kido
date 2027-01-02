@@ -32,6 +32,11 @@ New:
 - `timeout = 30` on commands, components and modals stops them after this many seconds
 - `Run::after` and `ClientBuilder::on_finish` run when a handler has ended, and know how it went
 - `command::best_matches` finds suggestions even if letters are missing. `Settled` waits until the user stops typing, and `Remembered` keeps suggestions
+- `permissions`, `contexts` and `nsfw` work on subcommands, where Kido checks them, because Discord does not
+- `require = Permissions::…` on commands, components and modals checks what the user may do each time, also if the server has changed who sees the command
+- Middleware that puts others together: `Any<(A, B)>` and `Not<A>`. And `HasRole`, `InChannel`, and `Alone`, which runs something only once at a time
+- A tuple of middleware takes up to twelve instead of six
+- `ctx.require_above(user)` stops unless both the user and the bot stand above somebody
 
 Changed:
 

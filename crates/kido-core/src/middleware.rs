@@ -1,6 +1,9 @@
 //! Checks that run before a handler and can pass data to it.
 
 use std::any::type_name;
+use std::collections::HashSet;
+use std::marker::PhantomData;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use tokio::time::Instant;
@@ -10,7 +13,7 @@ use crate::context::BaseContext;
 pub use crate::cooldown::Cooldown;
 use crate::denied::Denied;
 use crate::handler::State;
-use crate::model::Permissions;
+use crate::model::{ChannelId, Permissions, RoleId};
 
 /// Runs before a handler.
 ///
@@ -146,6 +149,154 @@ tuples! {
     (A a, B b, C c, D d)
     (A a, B b, C c, D d, E e)
     (A a, B b, C c, D d, E e, F f)
+    (A a, B b, C c, D d, E e, F f, G g)
+    (A a, B b, C c, D d, E e, F f, G g, H h)
+    (A a, B b, C c, D d, E e, F f, G g, H h, I i)
+    (A a, B b, C c, D d, E e, F f, G g, H h, I i, J j)
+    (A a, B b, C c, D d, E e, F f, G g, H h, I i, J j, K k)
+    (A a, B b, C c, D d, E e, F f, G g, H h, I i, J j, K k, L l)
+}
+
+/// Runs the handler if one of several checks lets it through: `Any<(OwnerOnly, HasRole<123>)>`.
+///
+/// Nobody hears about the ones that did not. If all refuse, the user gets the reason of the first. This works
+/// with middleware that refuses with [`BaseContext::deny`].
+#[derive(Debug)]
+pub struct Any<T>(PhantomData<fn() -> T>);
+
+macro_rules! any {
+    ($(($($name:ident),+))*) => {$(
+        impl<S: State, $($name: Middleware<S>),+> Middleware<S> for Any<($($name,)+)> {
+            type Output = ();
+
+            async fn call(ctx: &BaseContext<S>) -> Result<Flow> {
+                let mut first = None;
+                $(
+                    let (flow, denied) = trial::<S, $name>(ctx).await;
+                    if let Flow::Continue(_) = flow? {
+                        return Ok(Flow::Continue(()));
+                    }
+                    first = first.or(denied);
+                )+
+                ctx.deny(first.unwrap_or(Denied::NotAllowed)).await
+            }
+        }
+    )*};
+}
+
+any! {
+    (A, B)
+    (A, B, C)
+    (A, B, C, D)
+    (A, B, C, D, E)
+    (A, B, C, D, E, F)
+    (A, B, C, D, E, F, G)
+    (A, B, C, D, E, F, G, H)
+}
+
+/// Makes a check without telling the user if it fails.
+async fn trial<S: State, M: Middleware<S>>(ctx: &BaseContext<S>) -> (Result<Flow<M::Output>>, Option<Denied>) {
+    ctx.begin_trial();
+    let flow = M::observed(ctx).await;
+    (flow, ctx.end_trial())
+}
+
+/// Runs the handler if a check would not: `Not<InChannel<123>>`.
+#[derive(Debug)]
+pub struct Not<M>(PhantomData<fn() -> M>);
+
+impl<S: State, M: Middleware<S>> Middleware<S> for Not<M> {
+    type Output = ();
+
+    async fn call(ctx: &BaseContext<S>) -> Result<Flow> {
+        match trial::<S, M>(ctx).await.0? {
+            Flow::Stop => Ok(Flow::Continue(())),
+            Flow::Continue(_) => ctx.deny(Denied::NotAllowed).await,
+        }
+    }
+}
+
+/// Only runs for members with this role.
+#[derive(Debug)]
+pub struct HasRole<const ID: u64>;
+
+impl<S: State, const ID: u64> Middleware<S> for HasRole<ID> {
+    type Output = ();
+
+    async fn call(ctx: &BaseContext<S>) -> Result<Flow> {
+        let role = RoleId::new(ID);
+        if ctx.member().is_some_and(|member| member.roles.contains(&role)) {
+            return Ok(Flow::Continue(()));
+        }
+        ctx.deny(Denied::Role(role)).await
+    }
+}
+
+/// Only runs in this channel.
+#[derive(Debug)]
+pub struct InChannel<const ID: u64>;
+
+impl<S: State, const ID: u64> Middleware<S> for InChannel<ID> {
+    type Output = ();
+
+    async fn call(ctx: &BaseContext<S>) -> Result<Flow> {
+        if ctx.channel_id() == ChannelId::new(ID) {
+            return Ok(Flow::Continue(()));
+        }
+        ctx.deny(format!("This only works in <#{ID}>.")).await
+    }
+}
+
+/// Runs a handler only once at a time for each user, so that a double click does nothing twice.
+///
+/// It counts in this process. Interactions of one server always arrive in the same one.
+#[derive(Debug)]
+pub struct Alone;
+
+/// Like [`Alone`], once at a time for everyone in a server.
+#[derive(Debug)]
+pub struct AloneInGuild;
+
+/// Nobody else can run the handler until this is dropped, with its context.
+#[derive(Debug)]
+pub struct Turn(Option<(Arc<Mutex<HashSet<String>>>, String)>);
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        if let Some((running, key)) = &self.0 {
+            running.lock().unwrap_or_else(PoisonError::into_inner).remove(key);
+        }
+    }
+}
+
+async fn take_turn<S: State>(ctx: &BaseContext<S>, who: String) -> Result<Flow<Turn>> {
+    if ctx.is_autocomplete() {
+        return Ok(Flow::Continue(Turn(None)));
+    }
+    let running = ctx.client().shared().running.clone();
+    let key = format!("{}:{who}", ctx.name());
+    let free = running.lock().unwrap_or_else(PoisonError::into_inner).insert(key.clone());
+    if free { Ok(Flow::Continue(Turn(Some((running, key))))) } else { ctx.deny(Denied::Running).await }
+}
+
+impl<S: State> Middleware<S> for Alone {
+    type Output = Turn;
+
+    async fn call(ctx: &BaseContext<S>) -> Result<Flow<Turn>> {
+        take_turn(ctx, format!("user:{}", ctx.user().id)).await
+    }
+}
+
+impl<S: State> Middleware<S> for AloneInGuild {
+    type Output = Turn;
+
+    async fn call(ctx: &BaseContext<S>) -> Result<Flow<Turn>> {
+        let who = match ctx.guild_id() {
+            Some(guild) => format!("guild:{guild}"),
+            None => format!("channel:{}", ctx.channel_id()),
+        };
+        take_turn(ctx, who).await
+    }
 }
 
 /// Only runs in guilds.

@@ -37,6 +37,11 @@ pub trait Handler: Sized + Send + Sync + 'static {
     /// How long it may run.
     const TIMEOUT: Option<Duration> = None;
 
+    /// What the user has to be allowed to do in the channel. Nobody has this outside of servers.
+    fn user_permissions() -> Permissions {
+        Permissions::empty()
+    }
+
     /// What the bot itself has to be allowed to do in the channel. Not checked outside of servers.
     fn bot_permissions() -> Permissions {
         Permissions::empty()

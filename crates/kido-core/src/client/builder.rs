@@ -732,6 +732,7 @@ impl<S: State> ClientBuilder<S> {
             dev_guild: self.dev_guild,
             extensions: self.extensions,
             typing: Typing::default(),
+            running: Arc::default(),
             cooldowns: self.cooldowns,
             on_denied: self.on_denied,
             middleware_observers: self.middleware_observers,

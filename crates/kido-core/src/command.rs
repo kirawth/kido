@@ -12,6 +12,7 @@ use crate::context::AutocompleteContext;
 use crate::handler::{Handler, State, kind};
 use crate::model::*;
 pub use info::CommandInfo;
+pub(crate) use info::Rules;
 pub(crate) use suggest::Typing;
 pub use suggest::{Remembered, Settled, best_matches};
 

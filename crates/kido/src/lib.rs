@@ -94,7 +94,9 @@ pub mod prelude {
     pub use kido_core::cooldown::{Cooldown, CooldownBy, CooldownRule};
     pub use kido_core::denied::Denied;
     pub use kido_core::handler::{Run, State};
-    pub use kido_core::middleware::{Flow, GuildOnly, Middleware, OwnerOnly, RequirePermissions};
+    pub use kido_core::middleware::{
+        Alone, AloneInGuild, Any, Flow, GuildOnly, HasRole, InChannel, Middleware, Not, OwnerOnly, RequirePermissions,
+    };
     pub use kido_core::modal::Modal;
     pub use kido_core::model::component::*;
     pub use kido_core::model::event::*;

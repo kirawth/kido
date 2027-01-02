@@ -225,6 +225,13 @@ where
         // Discord waits 3 seconds, and the checks may need some of them.
         defer::<S, H>(ctx).await?;
     }
+    let needed = H::user_permissions();
+    if !needed.is_empty() {
+        let missing = ctx.permissions().await?.missing(needed);
+        if !missing.is_empty() {
+            return ctx.deny(Denied::UserPermissions(missing)).await;
+        }
+    }
     let needed = H::bot_permissions();
     if !needed.is_empty() && ctx.guild_id().is_some() {
         let missing = ctx.bot_permissions().await?.missing(needed);

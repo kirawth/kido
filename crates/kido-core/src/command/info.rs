@@ -8,7 +8,7 @@ use crate::model::*;
 /// Everything about a command, from [`BaseContext::command`](crate::context::BaseContext::command) and
 /// [`Client::commands`](crate::client::Client::commands).
 ///
-/// A subcommand has the settings of the command it belongs to, unless it has its own.
+/// A subcommand has the settings of the command it belongs to, and its own on top.
 #[derive(Clone)]
 #[non_exhaustive]
 pub struct CommandInfo {
@@ -47,6 +47,37 @@ pub struct CommandInfo {
     /// Its subcommands and groups.
     pub subcommands: Vec<CommandInfo>,
     data: Vec<Arc<dyn Any + Send + Sync>>,
+    /// What subcommands ask for beyond the whole command. Discord does not know about this.
+    pub(crate) extra: Option<Box<Rules>>,
+}
+
+/// Who may use a command where.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Rules {
+    pub permissions: Option<Permissions>,
+    pub contexts: Option<Vec<InteractionContext>>,
+    pub nsfw: bool,
+}
+
+impl Rules {
+    /// Both together.
+    fn and(&self, other: &Self) -> Self {
+        // No permissions listed means only administrators.
+        let listed = |permissions: Permissions| {
+            if permissions.is_empty() { Permissions::ADMINISTRATOR } else { permissions }
+        };
+        Self {
+            permissions: match (self.permissions, other.permissions) {
+                (Some(one), Some(two)) => Some(listed(one) | listed(two)),
+                (one, two) => one.or(two),
+            },
+            contexts: match (&self.contexts, &other.contexts) {
+                (Some(one), Some(two)) => Some(one.iter().filter(|place| two.contains(place)).copied().collect()),
+                (one, two) => one.as_ref().or(two.as_ref()).cloned(),
+            },
+            nsfw: self.nsfw || other.nsfw,
+        }
+    }
 }
 
 impl fmt::Debug for CommandInfo {
@@ -78,6 +109,7 @@ impl CommandInfo {
             options: if C::DEPTH == 0 { definition.options } else { Vec::new() },
             subcommands: Vec::new(),
             data: Vec::new(),
+            extra: None,
         }
     }
 
@@ -103,17 +135,28 @@ impl CommandInfo {
 
     /// Gives subcommands what they have from this one.
     pub(crate) fn hand_down(&mut self) {
+        let rules = self.rules();
         for child in &mut self.subcommands {
             child.name = format!("{} {}", self.name, child.name);
             child.category = child.category.or(self.category);
             child.hidden |= self.hidden;
-            child.permissions = self.permissions;
+            let own = child.rules();
+            let has_own = own.permissions.is_some() || own.contexts.is_some() || own.nsfw;
+            child.extra = match &self.extra {
+                Some(extra) => Some(Box::new(extra.and(&own))),
+                None => has_own.then(|| Box::new(own.clone())),
+            };
+            Rules { permissions: child.permissions, contexts: child.contexts, nsfw: child.nsfw } = rules.and(&own);
             child.bot_permissions |= self.bot_permissions;
-            child.contexts.clone_from(&self.contexts);
-            (child.prefix, child.slash, child.guild, child.nsfw) = (self.prefix, self.slash, self.guild, self.nsfw);
+            (child.prefix, child.slash, child.guild) = (self.prefix, self.slash, self.guild);
             child.data.extend(self.data.iter().cloned());
             child.hand_down();
         }
+    }
+
+    /// Who may use it where.
+    pub(crate) fn rules(&self) -> Rules {
+        Rules { permissions: self.permissions, contexts: self.contexts.clone(), nsfw: self.nsfw }
     }
 
     /// Goes down to a subcommand.

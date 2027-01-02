@@ -5,7 +5,7 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::ops::Deref;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use crate::access;
 use crate::cache::Caches;
@@ -100,6 +100,9 @@ pub(crate) struct Call<S> {
     pub responder: Responder,
     /// What middleware returned, by the handler it belongs to.
     outputs: Mutex<Vec<(TypeId, Box<dyn Any + Send>)>>,
+    /// Refusals that nobody hears about while several checks are tried, for each [`Any`](crate::middleware::Any)
+    /// or [`Not`](crate::middleware::Not) that is running.
+    trials: Mutex<Vec<Option<Denied>>>,
     /// How far the handler got.
     pub progress: AtomicU8,
     /// Whether the handler wants to answer late on its own.
@@ -130,6 +133,7 @@ impl<S> BaseContext<S> {
             responder: Responder::default(),
             outputs: Mutex::default(),
             uses: Mutex::default(),
+            trials: Mutex::default(),
             progress: AtomicU8::new(Ending::Stopped as u8),
             never_defer: AtomicBool::new(false),
         }))
@@ -352,6 +356,10 @@ impl<S> BaseContext<S> {
 
     /// Like [`deny`](Self::deny), without an answer for a middleware. Not reaching the user is no error.
     pub(crate) async fn tell(&self, denied: Denied) -> Result {
+        if let Some(trial) = self.trials().last_mut() {
+            trial.get_or_insert(denied);
+            return Ok(());
+        }
         // Before the answer, because the user may try again at once.
         cooldown::settle(self).await;
         if self.is_autocomplete() {
@@ -361,6 +369,32 @@ impl<S> BaseContext<S> {
             tracing::warn!(handler = self.name(), %error, "could not tell the user why this did not run");
         }
         Ok(())
+    }
+
+    fn trials(&self) -> MutexGuard<'_, Vec<Option<Denied>>> {
+        self.0.trials.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// From here on, refusals are kept instead of told. Every call needs its [`end_trial`](Self::end_trial).
+    pub(crate) fn begin_trial(&self) {
+        self.trials().push(None);
+    }
+
+    /// The first refusal since the trial began.
+    pub(crate) fn end_trial(&self) -> Option<Denied> {
+        self.trials().pop().flatten()
+    }
+
+    /// Goes on only if both the user and the bot stand above somebody, and tells the user otherwise. This is
+    /// for [`Run::check`](crate::handler::Run::check) of commands such as `ban`.
+    pub async fn require_above(&self, target: UserId) -> Result<Flow> {
+        if !self.can_moderate(target).await? {
+            return self.deny(Denied::TargetAboveUser).await;
+        }
+        if !self.bot_can_moderate(target).await? {
+            return self.deny(Denied::TargetAboveBot).await;
+        }
+        Ok(Flow::Continue(()))
     }
 
     pub(crate) fn keep_output<H: 'static>(&self, output: Box<dyn Any + Send>) {

@@ -222,6 +222,17 @@ impl<S: State> Dispatch<S> {
         Ok(true)
     }
 
+    /// Makes the checks for slash commands that Discord does not make.
+    async fn refuse(&self, ctx: &BaseContext<S>) -> Result<Option<Denied>> {
+        if !self.is_on(ctx).await? {
+            return Ok(Some(Denied::Disabled));
+        }
+        match ctx.command().and_then(|command| command.extra.as_deref()) {
+            Some(rules) => prefix::refuse(ctx, rules).await,
+            None => Ok(None),
+        }
+    }
+
     /// Runs the global middleware, then a command, component or modal.
     pub fn call<Fut: Future<Output = Result> + Send + 'static>(
         self: &Arc<Self>,
@@ -283,8 +294,8 @@ impl<S: State> Dispatch<S> {
                 };
                 let (dispatch, guard, invoke) = (self.clone(), route.guard, route.invoke);
                 Some(self.call(context(&full_name(data)), async move |ctx| {
-                    if !dispatch.is_on(&ctx).await? {
-                        return ctx.tell(Denied::Disabled).await;
+                    if let Some(denied) = dispatch.refuse(&ctx).await? {
+                        return ctx.tell(denied).await;
                     }
                     if guard(&ctx).await? == Flow::Stop { Ok(()) } else { invoke(ctx).await }
                 }))
@@ -297,7 +308,7 @@ impl<S: State> Dispatch<S> {
                     let result = async {
                         let allowed = !dispatch.check_autocomplete
                             || dispatch.all_middleware(&ctx).await? != Flow::Stop
-                                && dispatch.is_on(&ctx).await?
+                                && dispatch.refuse(&ctx).await?.is_none()
                                 && guard(&ctx).await? != Flow::Stop;
                         let mut choices = if allowed { suggest(ctx.clone()).await? } else { Vec::new() };
                         choices.truncate(25);

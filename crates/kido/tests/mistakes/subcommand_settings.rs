@@ -2,7 +2,7 @@ use kido::prelude::*;
 
 /// Close
 #[derive(Command)]
-#[command(permissions = Permissions::MANAGE_CHANNELS)]
+#[command(prefix)]
 struct Close;
 
 impl<S: State> Run<S> for Close {

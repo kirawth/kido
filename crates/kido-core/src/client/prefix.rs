@@ -13,7 +13,7 @@ use super::dispatch::{Dispatch, catch_panic, full_name};
 use super::prefixes::{Prefixes, UnknownCommand, similar};
 use super::routes::CommandRoute;
 use crate::access;
-use crate::command::CommandInfo;
+use crate::command::{CommandInfo, Rules};
 use crate::context::{BaseContext, Origin};
 use crate::denied::{Denied, Problem};
 use crate::handler::State;
@@ -118,7 +118,8 @@ async fn run<S: State>(dispatch: &Dispatch<S>, ctx: BaseContext<S>, command: &'s
     let client = ctx.client().clone();
     let Some(route) = client.shared().routes.commands.get(&(CommandType::Chat, command)) else { return Ok(()) };
     let Origin::Message { message, data, .. } = &ctx.0.origin else { return Ok(()) };
-    if let Some(denied) = refuse(&client, &route.definition, message).await? {
+    let rules = ctx.command().map(CommandInfo::rules).unwrap_or_default();
+    if let Some(denied) = refuse(&ctx, &rules).await? {
         return ctx.tell(denied).await;
     }
     let mut names = ctx.name().split(' ').skip(1);
@@ -188,27 +189,28 @@ fn is_subcommand(option: &CommandOption) -> bool {
     matches!(option.kind, CommandOptionType::SubCommand | CommandOptionType::SubCommandGroup)
 }
 
-/// Makes the checks Discord makes before it offers a slash command.
-async fn refuse<S>(
-    client: &Client<S>,
-    command: &ApplicationCommand,
-    message: &Message,
-) -> Result<Option<Denied>, HttpError> {
-    let place = if message.guild_id.is_some() { InteractionContext::Guild } else { InteractionContext::BotDm };
-    if command.contexts.as_ref().is_some_and(|contexts| !contexts.contains(&place)) {
+/// Makes the checks Discord makes before it offers a slash command. For subcommands, it makes none.
+pub(super) async fn refuse<S>(ctx: &BaseContext<S>, rules: &Rules) -> Result<Option<Denied>> {
+    let place = match ctx.interaction() {
+        Some(interaction) => interaction.context,
+        None if ctx.guild_id().is_some() => Some(InteractionContext::Guild),
+        None => Some(InteractionContext::BotDm),
+    };
+    if let (Some(contexts), Some(place)) = (&rules.contexts, place)
+        && !contexts.contains(&place)
+    {
         return Ok(Some(Denied::WrongPlace));
     }
-    let Some(guild) = message.guild_id else { return Ok(None) };
-    if let Some(needed) = command.default_member_permissions {
+    let Some(guild) = ctx.guild_id() else { return Ok(None) };
+    if let Some(needed) = rules.permissions {
         // No permissions listed means only administrators, as with slash commands.
         let needed = if needed.is_empty() { Permissions::ADMINISTRATOR } else { needed };
-        let (user, member) = (message.author.id, message.member.as_ref());
-        let missing = access::permissions(client, guild, message.channel_id, user, member).await?.missing(needed);
+        let missing = ctx.permissions().await?.missing(needed);
         if !missing.is_empty() {
             return Ok(Some(Denied::UserPermissions(missing)));
         }
     }
-    let refused = command.nsfw && !access::nsfw(client, guild, message.channel_id).await?;
+    let refused = rules.nsfw && !access::nsfw(ctx.client(), guild, ctx.channel_id()).await?;
     Ok(refused.then_some(Denied::AgeRestricted))
 }
 

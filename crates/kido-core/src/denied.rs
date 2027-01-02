@@ -6,7 +6,7 @@
 use std::fmt;
 use std::time::Duration;
 
-use crate::model::{Number, Permissions};
+use crate::model::{Number, Permissions, RoleId};
 
 /// Why something did not run. As text, it is what users see by default.
 ///
@@ -26,6 +26,16 @@ pub enum Denied {
     UserPermissions(Permissions),
     /// The bot does not have these permissions.
     BotPermissions(Permissions),
+    /// The user does not have this role.
+    Role(RoleId),
+    /// It is not for this user or place, as [`Not`](crate::middleware::Not) says.
+    NotAllowed,
+    /// The same thing is still running for the user or the server.
+    Running,
+    /// The user may not act on somebody whose highest role is not below their own.
+    TargetAboveUser,
+    /// The bot may not do that either.
+    TargetAboveBot,
     /// It was used too often. This is how long to wait.
     Cooldown(Duration),
     /// A prefix command was used without one of its subcommands. These are the full names.
@@ -94,6 +104,11 @@ impl fmt::Display for Denied {
             Self::AgeRestricted => f.write_str("This command only works in age-restricted channels."),
             Self::UserPermissions(missing) => write!(f, "You need these permissions: {}.", missing.names()),
             Self::BotPermissions(missing) => write!(f, "I need these permissions: {}.", missing.names()),
+            Self::Role(role) => write!(f, "You need the role <@&{role}>."),
+            Self::NotAllowed => f.write_str("You cannot use this here."),
+            Self::Running => f.write_str("This is still running. Wait until it is done."),
+            Self::TargetAboveUser => f.write_str("You can only do this to members whose highest role is below yours."),
+            Self::TargetAboveBot => f.write_str("I can only do this to members whose highest role is below mine."),
             Self::Cooldown(wait) => match wait.as_secs_f64().ceil() {
                 1.0 => f.write_str("Try again in 1 second."),
                 seconds => write!(f, "Try again in {seconds} seconds."),

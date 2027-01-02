@@ -61,7 +61,7 @@ impl Settings {
                 }
                 Ok(true)
             },
-            "name, description, middleware, defer, timeout, permissions, bot_permissions, contexts, integrations, nsfw, names, descriptions, \
+            "name, description, middleware, defer, timeout, permissions, require, bot_permissions, contexts, integrations, nsfw, names, descriptions, \
              prefix, prefix_only, aliases, entry_point, category, examples, hidden, long_description, data",
         );
         if !read.aliases.is_empty() && read.prefix.is_none() {
@@ -156,7 +156,7 @@ pub fn derive(input: DeriveInput) -> TokenStream {
     let Body { kind, options, parse, depth, subcommands, extra, .. } = body;
     let Settings { names, descriptions, aliases, description, .. } = &set;
     let description = description.as_ref().map(|text| quote!(command.description = #text.into();));
-    let permissions = set.permissions.as_ref().map(|permissions| {
+    let permissions = set.permissions.as_ref().or(set.shared.require.as_ref()).map(|permissions| {
         quote_spanned!(permissions.span()=> command.default_member_permissions = ::core::option::Option::Some(#permissions);)
     });
     let contexts = set.contexts.as_ref().map(|contexts| {
@@ -174,12 +174,7 @@ pub fn derive(input: DeriveInput) -> TokenStream {
         .then(|| quote!(command.handler = ::core::option::Option::Some(::kido::model::CommandHandler::AppHandler);));
     let nsfw = set.nsfw.then(|| quote!(command.nsfw = true;));
     let (prefix, slash) = (set.prefix.is_some(), !set.prefix_only);
-    let top_level = !body.slash
-        || prefix
-        || permissions.is_some()
-        || contexts.is_some()
-        || integrations.is_some()
-        || nsfw.is_some();
+    let top_level = !body.slash || prefix || integrations.is_some();
     let long_description = set.long_description.clone().or_else(|| more_docs(&input.attrs));
     let long_description =
         long_description.map(|text| quote!(info.long_description = ::core::option::Option::Some(#text);));
@@ -313,8 +308,8 @@ fn subcommands(input: &DeriveInput, data: &DataEnum, set: &Settings, errors: &mu
             );
             const _: () = ::core::assert!(
                 !<#ty as ::kido::command::Command>::TOP_LEVEL,
-                "a subcommand cannot be a context menu command or have `prefix`, `permissions`, `contexts`, \
-                 `integrations` or `nsfw`, set them on the command it belongs to"
+                "a subcommand cannot be a context menu command or have `prefix` or `integrations`, set them on the \
+                 command it belongs to"
             );
         }
     });

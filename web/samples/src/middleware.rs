@@ -18,6 +18,24 @@ mod built_in {
     // #endregion
 }
 
+mod combined {
+    use kido::prelude::*;
+
+    // #region combined
+    /// The owner, a helper, or a trainee in the training channel
+    type Team = Any<(
+        OwnerOnly,
+        HasRole<111111111111111111>,
+        (HasRole<222222222222222222>, InChannel<333333333333333333>),
+    )>;
+
+    /// Delete the newest messages
+    #[derive(Command)]
+    #[command(middleware = (Team, Not<InChannel<444444444444444444>>))]
+    struct Clean;
+    // #endregion
+}
+
 mod needs {
     use kido::prelude::*;
 
@@ -223,13 +241,7 @@ mod moderation {
     impl<S: State> Run<S> for Kick {
         // #region can-moderate
         async fn check(&self, ctx: &Context<S>) -> kido::Result<Flow> {
-            if !ctx.can_moderate(self.user.id).await? {
-                return ctx.deny("Their role is not below yours.").await;
-            }
-            if !ctx.bot_can_moderate(self.user.id).await? {
-                return ctx.deny("Their role is not below mine.").await;
-            }
-            Ok(Flow::Continue(()))
+            ctx.require_above(self.user.id).await
         }
         // #endregion
 
