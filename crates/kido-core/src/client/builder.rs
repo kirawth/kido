@@ -14,11 +14,11 @@ use super::dispatch::{
     self, Dispatch, ErrorHook, EventHandler, FinishHook, Finished, GlobalMiddleware, Listener, OldHandler, OtherHook,
     Switch,
 };
-use super::peers::{Question, Questions};
+use super::peers::{Answerer, Questions};
 use super::prefixes::{PrefixRules, Prefixes, UnknownCommand, UnknownHook};
 use super::register::Target;
 use super::routes::Routes;
-use super::webhook::Intake;
+use super::webhook::{Click, Intake, Requests};
 use super::{
     Client, ClientError, DeniedHook, ErrorContext, Extensions, Hook, LanguageHook, MiddlewareObserver, PrivateAnswers,
     Running, SHARED, Shared, register, streams,
@@ -26,7 +26,7 @@ use super::{
 use crate::app_event::AppEvent;
 use crate::cache::{Caches, Caching, Old, Projection};
 use crate::clock::Clock;
-use crate::cluster::{Cluster, Peers, Seal};
+use crate::cluster::{Cluster, Peers, Question, Seal};
 use crate::collector::Collectors;
 use crate::command::{Complete, Typing};
 use crate::component::Component;
@@ -423,7 +423,7 @@ impl<S: State> ClientBuilder<S> {
         F: Fn(Client<S>, Arc<E>) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result> + Send + 'static,
     {
-        let receive: Question<S> = Arc::new(|client, data| {
+        let receive: Answerer<S> = Arc::new(|client, data| {
             Box::pin(async move {
                 client.emit(serde_json::from_value::<E>(data)?);
                 Ok(serde_json::Value::Null)
@@ -758,19 +758,22 @@ impl<S: State> ClientBuilder<S> {
         self
     }
 
-    /// Answers questions about a topic that a process of the cluster asks with
-    /// [`Peers::ask`](crate::cluster::Peers::ask).
+    /// Answers a [`Question`] that a process of the cluster asks with [`Peers::ask`] or [`Client::ask_guild`].
     ///
     /// Only processes with the same bot token can ask.
-    pub fn on_ask<F, Fut>(mut self, topic: impl Into<String>, handler: F) -> Self
+    pub fn on_ask<Q, F, Fut>(mut self, handler: F) -> Self
     where
-        F: Fn(Client<S>, serde_json::Value) -> Fut + Send + Sync + 'static,
-        Fut: Future<Output = Result<serde_json::Value>> + Send + 'static,
+        Q: Question,
+        F: Fn(Client<S>, Q) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<Q::Answer>> + Send + 'static,
     {
-        let topic = topic.into();
-        let handler: Question<S> = Arc::new(move |client, data| Box::pin(handler(client, data)));
-        if self.questions.insert(topic.clone(), handler).is_some() {
-            self.problems.push(format!("there are two handlers for questions about `{topic}`"));
+        let handler = Arc::new(handler);
+        let answer: Answerer<S> = Arc::new(move |client, data| {
+            let handler = handler.clone();
+            Box::pin(async move { Ok(crate::model::to_value(&handler(client, serde_json::from_value(data)?).await?)?) })
+        });
+        if self.questions.insert(Q::NAME.to_owned(), answer).is_some() {
+            self.problems.push(format!("there are two handlers for the question `{}`", Q::NAME));
         }
         self
     }
@@ -1016,6 +1019,7 @@ impl<S: State> ClientBuilder<S> {
     /// [`Running::run`] then keeps it going until it is told to stop.
     pub async fn start(mut self) -> Result<Running<S>, ClientError> {
         self.prepare()?;
+        self = self.on_ask(async |client, Click(body)| client.take_click(&body).await);
         let mut http = Http::builder(&self.token).allowed_mentions(self.mentions);
         if let Some(settings) = self.http {
             http = settings(http);
@@ -1072,8 +1076,16 @@ impl<S: State> ClientBuilder<S> {
         // Requests over HTTP are one more source of events.
         let (requests, received) = mpsc::channel(EVENT_QUEUE);
         events.push(received);
-        let intake = Intake::new(&requests, wanted);
+        let over_http = Arc::new(Requests::new(peers.is_some()));
+        let intake = Intake::new(&requests, wanted, over_http.clone());
 
+        let changed: Answerer<S> = Arc::new(|client, data| {
+            Box::pin(async move {
+                client.shared().settings.forget(&serde_json::from_value(data)?);
+                Ok(serde_json::Value::Null)
+            })
+        });
+        self.questions.insert(settings::CHANGED.to_owned(), changed);
         let user_id = application.bot.as_ref().map_or(UserId::new(application.id.get()), |bot| bot.id);
         self.caches.set_bot(user_id);
         let (spawner, spawned) = mpsc::unbounded_channel();
@@ -1094,6 +1106,8 @@ impl<S: State> ClientBuilder<S> {
             loaded: Default::default(),
             tasks: spawner,
             peers,
+            questions: self.questions,
+            over_http,
             target: self.target,
             command_ids: RwLock::new(command_ids),
             extensions: self.extensions,
@@ -1134,13 +1148,6 @@ impl<S: State> ClientBuilder<S> {
             on_unknown: self.on_unknown,
             slots: Arc::new(Semaphore::new(self.max_handlers)),
         });
-        let changed: Question<S> = Arc::new(|client, data| {
-            Box::pin(async move {
-                client.shared().settings.forget(&serde_json::from_value(data)?);
-                Ok(serde_json::Value::Null)
-            })
-        });
-        self.questions.insert(settings::CHANGED.to_owned(), changed);
         if !self.every.is_empty() {
             self.kinds.push(Arc::new(EveryKind(self.every)));
         }
@@ -1151,7 +1158,7 @@ impl<S: State> ClientBuilder<S> {
         });
         let prepared = schedule::prepare(&client, &self.kinds).await;
         dispatchers.spawn(schedule::run(client.clone(), self.kinds, prepared, report));
-        dispatchers.spawn(super::peers::run(client.clone(), self.questions));
+        dispatchers.spawn(super::peers::run(client.clone()));
         dispatchers.spawn(dispatch::run_tasks(client.clone(), dispatch.clone(), spawned));
         for (shard, events) in (0..).zip(events) {
             dispatchers.spawn(dispatch::run(client.clone(), dispatch.clone(), shard, events));

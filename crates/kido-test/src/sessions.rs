@@ -111,7 +111,7 @@ impl Sessions {
     }
 
     /// Closes all connections. Clients can resume their sessions.
-    pub(crate) fn disconnect(&self) {
+    pub fn disconnect(&self) {
         for session in lock(&self.log.shards).values_mut() {
             session.connection += 1;
             session.ready = false;

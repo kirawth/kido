@@ -8,6 +8,7 @@
 //! far behind that the queue is full, the shard stops reading and only keeps the connection alive,
 //! so memory stays bounded.
 
+mod census;
 mod command;
 mod envelope;
 mod identify;
@@ -35,6 +36,7 @@ use crate::cluster::{About, Cluster, Peers, Seal};
 use crate::model::event::{Event, EventKind};
 use crate::model::presence::UpdatePresence;
 use crate::model::{GatewayBotInfo, GuildId, Intents, Timestamp, parse};
+use census::{Census, Count};
 use identify::IdentifyQueue;
 use keeper::{Keeper, Slot};
 use serde::{Deserialize, Serialize};
@@ -215,6 +217,12 @@ pub struct ShardInfo {
     pub resumes: u32,
     /// Connections that were dropped because Discord stopped answering heartbeats.
     pub missed_heartbeats: u32,
+    /// Guilds of the shard. Zero until it is connected.
+    #[serde(default)]
+    pub guilds: u32,
+    /// Members of those guilds, as of when Discord sent them.
+    #[serde(default)]
+    pub members: u64,
 }
 
 #[derive(Default)]
@@ -224,6 +232,7 @@ struct Stats {
     identifies: AtomicU32,
     resumes: AtomicU32,
     missed_heartbeats: AtomicU32,
+    census: Mutex<Census>,
 }
 
 struct Handle {
@@ -330,6 +339,7 @@ pub(crate) fn start(
                 about: about(total, cluster.most),
                 alone: false,
                 short: false,
+                wished: Vec::new(),
             };
             tasks.spawn(keeper.run(stop.clone()));
         }
@@ -346,7 +356,16 @@ pub(crate) fn about(total_shards: u32, max_shards: u32) -> About {
         version: env!("CARGO_PKG_VERSION").to_owned(),
         total_shards,
         max_shards,
+        extra: 0,
+        memory: None,
     }
+}
+
+/// Bytes of memory that this process uses. Only Linux says so without `unsafe` code.
+fn memory() -> Option<u64> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    let used = status.lines().find_map(|line| line.strip_prefix("VmRSS:"))?;
+    Some(used.trim().strip_suffix("kB")?.trim().parse::<u64>().ok()? * 1024)
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -358,6 +377,10 @@ impl Shards {
     /// For bots without a gateway connection.
     pub(crate) fn none() -> Self {
         Self { handles: Arc::new([]), peers: None }
+    }
+
+    fn count(&self, shard: usize) -> Count {
+        self.handles.get(shard).map(|handle| lock(&handle.stats.census).count).unwrap_or_default()
     }
 
     fn set_status(&self, shard: usize, status: ShardStatus) {
@@ -379,6 +402,12 @@ impl Shards {
     /// A look at every shard.
     pub fn iter(&self) -> impl Iterator<Item = ShardInfo> + '_ {
         (0..).zip(self.handles.iter()).map(|(id, handle)| handle.info(id))
+    }
+
+    /// What this process says about itself.
+    pub(crate) fn about(&self, most: u32) -> About {
+        let here = self.iter().filter(|shard| shard.status != ShardStatus::Elsewhere);
+        About { shards: here.collect(), memory: memory(), ..about(self.len(), most) }
     }
 
     /// A look at one shard.
@@ -455,6 +484,7 @@ impl Handle {
             _ => ShardStatus::Waiting,
         };
         let latency = stats.latency_micros.load(Ordering::Relaxed);
+        let count = lock(&stats.census).count;
         ShardInfo {
             id,
             status,
@@ -462,6 +492,8 @@ impl Handle {
             identifies: stats.identifies.load(Ordering::Relaxed),
             resumes: stats.resumes.load(Ordering::Relaxed),
             missed_heartbeats: stats.missed_heartbeats.load(Ordering::Relaxed),
+            guilds: count.guilds,
+            members: count.members,
         }
     }
 }

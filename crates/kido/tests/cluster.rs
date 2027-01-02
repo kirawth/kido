@@ -10,12 +10,13 @@ use std::time::Duration;
 
 use fastrand::Rng;
 use kido::client::{ClientBuilder, Running};
-use kido::cluster::Cluster;
+use kido::cluster::{AskError, Cluster, Question};
 use kido::gateway::ShardStatus;
 use kido::model::presence::{Activity, UpdatePresence};
 use kido::prelude::*;
 use kido_core::cluster::conformance::TestHub;
 use kido_test::{FakeDiscord, Reply, Sessions};
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use support::message;
 use tokio::time::{Instant, sleep};
@@ -25,6 +26,24 @@ const LEASE: Duration = Duration::from_secs(1);
 
 /// How often each message was handled.
 type Seen = Arc<Mutex<HashMap<String, u32>>>;
+
+/// Asks how many shards a process runs.
+#[derive(Serialize, Deserialize)]
+struct Shards(String);
+
+impl Question for Shards {
+    const NAME: &'static str = "shards";
+    type Answer = (String, usize);
+}
+
+/// Nobody answers this.
+#[derive(Serialize, Deserialize)]
+struct Nothing;
+
+impl Question for Nothing {
+    const NAME: &'static str = "nothing";
+    type Answer = ();
+}
 
 struct Cloud {
     discord: Arc<FakeDiscord>,
@@ -59,9 +78,9 @@ impl Cloud {
         Client::builder("test.token")
             .api_url(self.discord.rest.url())
             .cluster(Cluster::new(self.hub.clone()).lease(LEASE))
-            .on_ask("shards", |client, data| async move {
+            .on_ask(async |client, Shards(greeting)| {
                 let shards = client.shards().iter().filter(|shard| shard.status == ShardStatus::Connected);
-                Ok(json!([data, shards.count()]))
+                Ok((greeting, shards.count()))
             })
     }
 
@@ -179,13 +198,34 @@ async fn shards_are_shared_evenly_and_reached_from_everywhere() {
     let client = http_only.client().clone();
     let peers = client.peers().unwrap();
     assert_eq!(peers.list().await.unwrap().len(), 4);
-    let answers = peers.ask("shards", "hi", Duration::from_secs(5)).await.unwrap();
-    let count = |(_, answer): &(String, Result<serde_json::Value, String>)| {
-        let answer = answer.as_ref().unwrap();
-        assert_eq!(answer[0], "hi");
-        answer[1].as_u64().unwrap()
+    let answers = peers.ask(&Shards("hi".into()), Duration::from_secs(5)).await.unwrap();
+    let count = |(_, answer): &(String, Result<(String, usize), AskError>)| {
+        let (greeting, shards) = answer.as_ref().unwrap();
+        assert_eq!(greeting, "hi");
+        *shards
     };
     assert_eq!((answers.len(), answers.iter().map(count).sum()), (4, 8));
+
+    // Nobody waits for answers that cannot come.
+    let started = Instant::now();
+    let answers = peers.ask(&Nothing, Duration::from_secs(30)).await.unwrap();
+    assert!(answers.len() == 4 && answers.iter().all(|(_, answer)| matches!(answer, Err(AskError::NoHandler))));
+    assert!(started.elapsed() < Duration::from_secs(5));
+    let gone = peers.ask_one("gone", &Nothing, Duration::from_secs(5)).await;
+    assert!(matches!(gone, Err(AskError::NoProcess)));
+
+    // Whatever belongs to a server is reached from everywhere.
+    for shard in 0..8_u64 {
+        let guild = GuildId::new(shard << 22 | 1);
+        let process = client.process_of(guild).await.unwrap().unwrap();
+        assert!(process.shards.iter().any(|running| u64::from(running.id) == shard));
+        for asking in [&client, cloud.bots[0].client()] {
+            let answer = asking.ask_guild(guild, &Shards("there".into()), Duration::from_secs(5)).await.unwrap();
+            assert_eq!(answer, ("there".to_owned(), process.shards.len()));
+        }
+    }
+    let totals = client.totals().await.unwrap();
+    assert_eq!((totals.processes, totals.shards), (4, 8));
 
     // Two thirds of the shards belong to somebody else.
     cloud.bots[0].client().shards().update_presence(UpdatePresence::new(Activity::playing("chess"))).await.unwrap();
@@ -193,6 +233,49 @@ async fn shards_are_shared_evenly_and_reached_from_everywhere() {
     let mut reached: Vec<_> = cloud.sessions.record().commands.iter().map(|(shard, _)| *shard).collect();
     reached.sort_unstable();
     assert_eq!(reached, (0..8).collect::<Vec<_>>());
+    cloud.check().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shard_can_be_moved_by_hand_without_losing_events() {
+    let mut cloud = Cloud::start(2).await;
+    sleep(LEASE * 2).await;
+    cloud.settle().await;
+    let client = cloud.bots[0].client().clone();
+    let peers = client.peers().unwrap();
+    let (me, other) = (peers.id().to_owned(), cloud.bots[1].client().peers().unwrap().id().to_owned());
+    let shards_of = async |process: &str| -> Vec<u32> {
+        let all = peers.list().await.unwrap();
+        all.iter().find(|one| one.id == process).unwrap().shards.iter().map(|shard| shard.id).collect()
+    };
+    for _ in 0..2 {
+        let shard = shards_of(&me).await[0];
+        peers.move_shard(shard, &other).await.unwrap();
+        cloud.talk(LEASE * 2).await;
+        cloud.settle().await;
+        assert!(shards_of(&other).await.contains(&shard));
+    }
+    assert_eq!(cloud.mine(), [2, 6]);
+    assert!(matches!(peers.move_shard(0, "gone").await, Err(AskError::NoProcess)));
+
+    // The rest still goes to whoever is left.
+    drop(cloud.bots.remove(1));
+    cloud.talk(LEASE * 3).await;
+    cloud.check().await;
+    assert_eq!(cloud.mine(), [8]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slow_hub_and_lost_connections_lose_nothing() {
+    let mut cloud = Cloud::start(3).await;
+    cloud.hub.set_delay(Duration::from_millis(250));
+    for _ in 0..6 {
+        cloud.sessions.disconnect();
+        cloud.talk(Duration::from_millis(400)).await;
+    }
+    cloud.add().await;
+    drop(cloud.bots.remove(0));
+    cloud.talk(LEASE * 2).await;
     cloud.check().await;
 }
 

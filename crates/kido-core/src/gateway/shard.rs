@@ -298,6 +298,11 @@ impl Runner {
             for observe in &self.wanted.observers {
                 observe(&RawEvent { shard: Some(self.id), name, data: payload.data });
             }
+            if let Some(kind @ (EventKind::Ready | EventKind::GuildCreate | EventKind::GuildDelete)) =
+                EventKind::from_name(name)
+            {
+                super::lock(&self.stats.census).read(kind, payload.data);
+            }
             *waiting = self.pass_on(name, payload.data);
         }
         if waiting.is_none() {

@@ -13,7 +13,7 @@
 //! ```
 //!
 //! Anybody can send requests to such a URL. An endpoint checks Discord's signature over the raw body
-//! before it reads anything, and refuses requests that are older than five minutes.
+//! before it reads anything, and refuses requests that are older than five minutes and interactions that came before.
 //!
 //! [`Running::interactions`]: crate::client::Running::interactions
 //! [`Running::webhook_events`]: crate::client::Running::webhook_events
@@ -42,7 +42,7 @@ const MAX_BODY: usize = 4 * 1024 * 1024;
 const MAX_READ: Duration = Duration::from_secs(3);
 /// How far the clocks of Discord and this computer may be apart. It also limits how long a request that
 /// somebody recorded could be sent again.
-const MAX_AGE_SECS: i64 = 300;
+pub(crate) const MAX_AGE: Duration = Duration::from_secs(300);
 
 /// The public key of an application, which proves that a request comes from Discord.
 ///
@@ -92,7 +92,7 @@ impl PublicKey {
             return false;
         };
         let (Some(signature), Ok(sent)) = (unhex::<64>(signature), timestamp.parse::<i64>()) else { return false };
-        if Timestamp::now().as_secs().abs_diff(sent) > MAX_AGE_SECS.unsigned_abs() {
+        if Timestamp::now().as_secs().abs_diff(sent) > MAX_AGE.as_secs() {
             tracing::debug!("refused an old request, or the clock of this computer is wrong");
             return false;
         }

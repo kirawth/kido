@@ -59,7 +59,35 @@ The methods on `http()` are all still there.
 
 It can hold the reason why a text was refused, so it no longer implements `Eq`. `PartialEq` still works.
 
+### Questions between processes
+
+A question is a struct now, and says what comes back:
+
+```rust
+// 3.0
+bot.on_ask("songs", |client, _| async move { Ok(json!(client.state().count())) });
+let answers = peers.ask("songs", (), wait).await?;
+
+// 4.0
+#[derive(Serialize, Deserialize)]
+struct Songs;
+
+impl Question for Songs {
+    const NAME: &'static str = "songs";
+    type Answer = usize;
+}
+
+bot.on_ask(async |client, _: Songs| Ok(client.state().count()));
+let answers = peers.ask(&Songs, wait).await?;
+```
+
+To ask the process of one server, use `client.ask_guild(guild, &question, wait)`.
+
 ## What works differently
+
+### Several processes
+
+What the processes store in Redis is encrypted now. Version 3 cannot read it, so stop all old processes first and then start the new ones, this one time. They begin with new sessions.
 
 ### Optional options of prefix commands
 

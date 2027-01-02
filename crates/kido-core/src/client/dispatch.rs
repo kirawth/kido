@@ -12,12 +12,15 @@ use tokio::time::{Instant, sleep, timeout, timeout_at};
 
 use super::answers::SHOW;
 use super::prefixes::UnknownHook;
+use super::webhook::Click;
 use super::{Client, ErrorContext, GRACE, Task, prefix};
 use crate::app_event::{Emitted, GuildWatch};
 use crate::cache::{Caches, Old, Projection};
+use crate::cluster::Window;
 use crate::context::{BaseContext, Origin, ResponseError};
 use crate::cooldown;
 use crate::denied::Denied;
+use crate::endpoint;
 use crate::gateway::{AnyEvent, Incoming};
 use crate::handler::State;
 use crate::middleware::Flow;
@@ -42,6 +45,8 @@ pub(super) type OtherHook<S> = Arc<dyn Fn(BaseContext<S>) -> BoxFuture<'static, 
 
 /// Discord waits 3 seconds for the first answer. The rest is for the way there.
 const SLOW: Duration = Duration::from_secs(2);
+/// How long the other processes have to say that they wait for a click.
+const PASSING: Duration = Duration::from_millis(1500);
 /// How long the next guild may take while a shard starts. Others have an outage.
 const LOADING: Duration = Duration::from_secs(10);
 
@@ -210,8 +215,16 @@ pub(super) async fn run<S: State>(
         }
         if kind == EventKind::InteractionCreate {
             if let Ok(interaction) = event.clone().downcast::<InteractionCreate>()
-                && let Some(task) = dispatch.interaction(&client, interaction)
+                && let Some(mut task) = dispatch.interaction(&client, interaction.clone())
             {
+                if client.shared().over_http.is_shared(interaction.id) {
+                    let client = client.clone();
+                    task = Box::pin(async move {
+                        if client.is_first(interaction.id).await {
+                            task.await;
+                        }
+                    });
+                }
                 dispatch.spawn(&mut running, task).await;
             }
         } else if kind == EventKind::MessageCreate
@@ -514,19 +527,8 @@ impl<S: State> Dispatch<S> {
     ) -> Option<BoxFuture<'static, ()>> {
         let ctx = context(route.map_or(custom_id, |route| route.pattern));
         let user = ctx.user().id;
-        if custom_id.starts_with(SHOW)
-            && let Some((owner, answer)) = client.hidden().get(custom_id)
-        {
-            return Some(Box::pin(async move {
-                let shown = if owner == user {
-                    ctx.reply(answer.ephemeral()).await.map(drop)
-                } else {
-                    ctx.tell(Denied::NotYours).await
-                };
-                if let Err(error) = shown {
-                    tracing::warn!(%error, "could not show a hidden answer");
-                }
-            }));
+        if let Some(show) = client.show_hidden(&ctx) {
+            return Some(show);
         }
         let refused = match client.shared().signer.check(custom_id, user) {
             Verdict::Fine => None,
@@ -544,6 +546,15 @@ impl<S: State> Dispatch<S> {
         }
         let Some(route) = route else {
             tracing::debug!("nothing handles this custom ID");
+            let (client, answer_expired) = (client.clone(), self.answer_expired);
+            let body = ctx.interaction().and_then(|click| client.shared().over_http.take_click(click.id));
+            if let Some(body) = body {
+                return Some(Box::pin(async move {
+                    if !client.pass_click(body).await && answer_expired {
+                        let _ = ctx.tell(Denied::Expired).await;
+                    }
+                }));
+            }
             let expired = async move {
                 // Not reaching the user is logged there.
                 let _ = ctx.tell(Denied::Expired).await;
@@ -551,6 +562,69 @@ impl<S: State> Dispatch<S> {
             return self.answer_expired.then(|| Box::pin(expired) as BoxFuture<'static, ()>);
         };
         Some(self.call(ctx, route.invoke))
+    }
+}
+
+fn custom_id(data: &InteractionData) -> Option<&str> {
+    match data {
+        InteractionData::Component(data) => Some(&data.custom_id),
+        InteractionData::Modal(data) => Some(&data.custom_id),
+        _ => None,
+    }
+}
+
+impl<S: State> Client<S> {
+    /// Whether no other process has had this request. It is recorded and sent again otherwise.
+    async fn is_first(&self, id: InteractionId) -> bool {
+        let Some(peers) = self.peers().filter(|_| self.shared().over_http.is_shared(id)) else { return true };
+        let once = Window::new(format!("interaction:{id}"), 1, 2 * endpoint::MAX_AGE);
+        // Without the hub, the bot goes on.
+        let is_first = peers.hub().take(vec![once]).await.map_or(true, |wait| wait.is_zero());
+        if !is_first {
+            tracing::warn!("refused an interaction that another process has had");
+        }
+        is_first
+    }
+
+    /// Shows the rest of an answer if this is the button for it.
+    fn show_hidden(&self, ctx: &BaseContext<S>) -> Option<BoxFuture<'static, ()>> {
+        let (owner, answer) =
+            self.hidden().get(custom_id(&ctx.interaction()?.data).filter(|id| id.starts_with(SHOW))?)?;
+        let ctx = ctx.clone();
+        Some(Box::pin(async move {
+            let shown = if owner == ctx.user().id {
+                ctx.reply(answer.ephemeral()).await.map(drop)
+            } else {
+                ctx.tell(Denied::NotYours).await
+            };
+            if let Err(error) = shown {
+                tracing::warn!(%error, "could not show a hidden answer");
+            }
+        }))
+    }
+
+    /// Hands a click that came over HTTP to the process that waits for it. Returns whether one did.
+    async fn pass_click(&self, body: String) -> bool {
+        let Some(peers) = self.peers() else { return false };
+        match peers.ask(&Click(body), PASSING).await {
+            Ok(answers) => answers.iter().any(|(_, answer)| matches!(answer, Ok(true))),
+            Err(error) => {
+                tracing::warn!(%error, "could not ask the other processes about a click");
+                false
+            }
+        }
+    }
+
+    /// Takes a click from another process, which has checked it, if something here waits for it.
+    pub(super) async fn take_click(&self, body: &str) -> Result<bool> {
+        let click = Arc::new(InteractionCreate(parse(body)?));
+        let Some(custom_id) = custom_id(&click.data) else { return Ok(false) };
+        let ctx = BaseContext::new(self.clone(), Origin::Interaction(click.clone()), custom_id.into());
+        if let Some(show) = self.show_hidden(&ctx) {
+            show.await;
+            return Ok(true);
+        }
+        Ok(self.shared().collectors.interactions.offer(&ctx))
     }
 }
 

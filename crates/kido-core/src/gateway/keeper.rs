@@ -9,6 +9,7 @@ use tokio::sync::watch;
 use tokio::task::JoinSet;
 use tokio::time::{MissedTickBehavior, interval};
 
+use super::census::Count;
 use super::session::Session;
 use super::shard::{Runner, stopped};
 use super::{GatewayError, ShardStatus, Shards};
@@ -24,6 +25,8 @@ struct Stored {
     session: Session,
     /// A session keeps the intents it was started with.
     intents: Intents,
+    /// Discord does not say it again.
+    count: Count,
 }
 
 /// A shard of the bot, which this process may or may not run.
@@ -52,6 +55,8 @@ pub(super) struct Keeper {
     /// Whether the last try to reach the hub failed, and whether shards had no process. Logged once.
     pub alone: bool,
     pub short: bool,
+    /// Shards that somebody wants this process to run.
+    pub wished: Vec<usize>,
 }
 
 type Running = JoinSet<(Runner, Result<(), GatewayError>)>;
@@ -119,7 +124,9 @@ impl Keeper {
 
     fn entry(&self, shard: usize, session: Option<Session>) -> Entry {
         let key = self.key(shard);
-        let stored = session.and_then(|session| serde_json::to_string(&Stored { session, intents: self.intents }).ok());
+        let count = self.shards.count(shard);
+        let stored =
+            session.and_then(|session| serde_json::to_string(&Stored { session, intents: self.intents, count }).ok());
         let value = stored.map(|text| self.seal.close(&key, &text));
         Entry::new(key, value)
     }
@@ -149,7 +156,9 @@ impl Keeper {
 
     /// Tells the others that this process is alive, and takes or gives up shards.
     async fn beat(&mut self, running: &mut Running) -> Result<(), crate::cluster::HubError> {
-        self.about.shards = self.shards.iter().filter(|shard| shard.status != ShardStatus::Elsewhere).collect();
+        self.move_shards();
+        let About { shards, memory, .. } = self.shards.about(0);
+        (self.about.shards, self.about.memory) = (shards, memory);
         let processes = self.peers.announce(&self.about, self.lease).await?;
         let mine: Vec<usize> =
             (0..).zip(&self.slots).filter(|(_, slot)| slot.runner.is_none()).map(|(id, _)| id).collect();
@@ -175,8 +184,10 @@ impl Keeper {
         self.short = !enough;
         let share = share as usize;
         if mine.len() > share {
-            let leaving = mine.iter().rev().take(mine.len() - share).filter_map(|&shard| self.slots.get(shard));
-            for slot in leaving {
+            let mut leaving: Vec<_> = mine.iter().rev().filter_map(|&shard| self.slots.get(shard)).collect();
+            // Those that were sent away come first.
+            leaving.sort_by_key(|slot| !*slot.stop.borrow());
+            for slot in leaving.into_iter().take(mine.len() - share) {
                 slot.stop.send_replace(true);
             }
         } else if mine.len() < share {
@@ -185,19 +196,42 @@ impl Keeper {
         Ok(())
     }
 
+    /// Lets go of shards that belong to somebody else now, and remembers those that should come here.
+    fn move_shards(&mut self) {
+        for (shard, to) in self.peers.take_moves() {
+            let shard = shard as usize;
+            let Some(slot) = self.slots.get(shard) else { continue };
+            let is_mine = slot.runner.is_none() && !*slot.stop.borrow();
+            if is_mine && to != self.peers.id() {
+                tracing::info!(shard, to, "another process should run this shard");
+                slot.stop.send_replace(true);
+                self.about.extra -= 1;
+            } else if !is_mine && to == self.peers.id() {
+                self.wished.push(shard);
+                self.about.extra += 1;
+            }
+        }
+    }
+
     async fn claim(&mut self, most: usize, running: &mut Running) -> Result<(), crate::cluster::HubError> {
-        let free = (0..).zip(&self.slots).filter(|(_, slot)| slot.runner.is_some()).map(|(shard, _)| self.key(shard));
-        for entry in self.hub.claim(self.lease(), free.collect(), most).await? {
+        let mut free: Vec<usize> =
+            (0..).zip(&self.slots).filter(|(_, slot)| slot.runner.is_some()).map(|(shard, _)| shard).collect();
+        free.sort_by_key(|shard| !self.wished.contains(shard));
+        let free = free.into_iter().map(|shard| self.key(shard)).collect();
+        for entry in self.hub.claim(self.lease(), free, most).await? {
             let Some(shard) = (0..self.slots.len()).find(|&shard| self.key(shard) == entry.key) else { continue };
             let session = entry.value.and_then(|value| {
-                let stored: Stored = serde_json::from_str(self.seal.open(&entry.key, &value)?).ok()?;
-                (stored.intents == self.intents).then_some(stored.session)
+                let stored: Stored = serde_json::from_str(&self.seal.open(&entry.key, &value)?).ok()?;
+                (stored.intents == self.intents).then_some((stored.session, stored.count))
             });
+            self.wished.retain(|wished| *wished != shard);
             let Some(slot) = self.slots.get_mut(shard) else { continue };
             let Some(mut runner) = slot.runner.take() else { continue };
             tracing::info!(shard, resume = session.is_some(), "took over a shard");
             // What was sent here the last time is no longer wanted.
             while runner.commands.try_recv().is_ok() {}
+            let (session, count) = session.map_or_else(Default::default, |(session, count)| (Some(session), count));
+            super::lock(&runner.stats.census).continue_from(count);
             *super::lock(&slot.progress) = session.clone();
             slot.before = session.clone();
             runner.machine.continue_from(session);
@@ -213,19 +247,25 @@ impl Keeper {
     }
 }
 
-/// How many of `total` shards a process should run: the same as the others, as far as they can. What cannot
-/// be divided stays with those that have more already. Also whether all of them together are enough.
+/// How many of `total` shards a process should run: the same as the others, as far as they can, and more or less if
+/// shards were moved. What cannot be divided stays with those that have more already. Also whether all of them together
+/// are enough.
 fn share(processes: &[Process], total: u32, me: &str) -> (u32, bool) {
     let mut others: Vec<_> = processes.iter().filter(|process| process.total_shards == total).collect();
-    let most = others.iter().find(|process| process.id == me).map_or(0, |process| process.max_shards);
-    let covered = |level: u32| others.iter().map(|process| u64::from(process.max_shards.min(level))).sum::<u64>();
-    let Some(level) = (0..=total).rev().find(|&level| covered(level) <= total.into()) else { return (0, false) };
-    let rest = u64::from(total) - covered(level);
-    others.retain(|process| process.max_shards > level);
+    let at = |process: &Process, level: i64| (level + i64::from(process.extra)).clamp(0, process.max_shards.into());
+    let covered = |level| others.iter().map(|process| at(process, level)).sum::<i64>();
+    // Nobody has more extra shards than there are.
+    let Some(level) = (-i64::from(total)..=2 * i64::from(total)).rev().find(|&level| covered(level) <= total.into())
+    else {
+        return (0, false);
+    };
+    let rest = i64::from(total) - covered(level);
+    let mine = others.iter().find(|process| process.id == me).map_or(0, |process| at(process, level));
+    others.retain(|process| at(process, level + 1) > at(process, level));
     let enough = rest == 0 || !others.is_empty();
     others.sort_by_key(|process| (Reverse(process.shards.len()), &process.id));
     let more = others.iter().zip(0..rest).any(|(process, _)| process.id == me);
-    (most.min(level) + u32::from(more), enough)
+    (mine as u32 + u32::from(more), enough)
 }
 
 #[cfg(test)]
@@ -237,6 +277,10 @@ mod tests {
     fn shards_are_spread_evenly() {
         /// Limits and current shards of each process.
         fn share(processes: &[(u32, usize)], total: u32) -> Vec<u32> {
+            let processes: Vec<_> = processes.iter().map(|&(most, runs)| (most, runs, 0)).collect();
+            share_with_extra(&processes, total)
+        }
+        fn share_with_extra(processes: &[(u32, usize, i32)], total: u32) -> Vec<u32> {
             let info = |id| super::super::ShardInfo {
                 id,
                 status: ShardStatus::Connected,
@@ -244,14 +288,18 @@ mod tests {
                 identifies: 0,
                 resumes: 0,
                 missed_heartbeats: 0,
+                guilds: 0,
+                members: 0,
             };
-            let process = |(id, &(max_shards, runs)): (usize, &(u32, usize))| Process {
+            let process = |(id, &(max_shards, runs, extra)): (usize, &(u32, usize, i32))| Process {
                 id: id.to_string(),
                 shards: (0..runs as u32).map(info).collect(),
                 started_at: Timestamp::now(),
                 version: String::new(),
                 total_shards: total,
                 max_shards,
+                extra,
+                memory: None,
             };
             let processes: Vec<_> = processes.iter().enumerate().map(process).collect();
             processes.iter().map(|process| super::share(&processes, total, &process.id).0).collect()
@@ -265,5 +313,14 @@ mod tests {
         assert_eq!(share(&[(0, 0), (ANY, 0)], 4), [0, 4], "a process may run none");
         assert_eq!(share(&[(2, 2), (2, 0)], 9), [2, 2]);
         assert_eq!(share(&[(ANY, 1), (ANY, 0), (ANY, 1)], 2), [1, 0, 1]);
+
+        let extra = share_with_extra;
+        assert_eq!(extra(&[(ANY, 4, -1), (ANY, 4, 1)], 8), [3, 5], "a shard was moved");
+        assert_eq!(extra(&[(ANY, 4, -4), (ANY, 4, 4)], 8), [0, 8]);
+        assert_eq!(extra(&[(ANY, 0, 3)], 8), [8], "who gave them is gone");
+        assert_eq!(extra(&[(ANY, 0, -3)], 8), [8]);
+        assert_eq!(extra(&[(ANY, 0, 3), (ANY, 0, 3)], 4), [2, 2]);
+        assert_eq!(extra(&[(ANY, 3, -1), (4, 3, 1), (ANY, 3, 0)], 9), [2, 4, 3]);
+        assert_eq!(extra(&[(ANY, 3, -1), (3, 3, 1), (ANY, 3, 0)], 9), [3, 3, 3], "no more than its limit");
     }
 }

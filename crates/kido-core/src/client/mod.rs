@@ -32,6 +32,7 @@ pub use builder::ClientBuilder;
 pub(crate) use dispatch::catch_panic;
 pub use dispatch::{Ending, Finished};
 pub use members::Members;
+pub use peers::Totals;
 pub use prefixes::{Prefixes, UnknownCommand};
 pub use register::CommandChanges;
 pub use routes::RouteInfo;
@@ -64,7 +65,7 @@ use crate::{BoxFuture, Error, webhooks};
 use prefixes::PrefixRules;
 use register::{CommandIds, Target};
 use routes::Routes;
-use webhook::Intake;
+use webhook::{Intake, Requests};
 
 /// Topic of events from other processes, followed by their name.
 const SHARED: &str = "kido.event.";
@@ -94,6 +95,8 @@ pub(crate) struct Shared<S> {
     /// Shards that have received their guilds.
     loaded: Mutex<HashSet<u32>>,
     peers: Option<Peers>,
+    questions: peers::Questions<S>,
+    over_http: Arc<Requests>,
     target: Target,
     command_ids: RwLock<CommandIds>,
     extensions: Extensions,

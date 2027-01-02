@@ -39,17 +39,43 @@ The processes go on with the shards they have. Only starting a new session waits
 
 ## Talking to each other
 
-A process can ask all of them, itself included:
+A question is a struct, and it says what comes back:
 
-<include cwd>samples/src/cluster.rs#ask</include>
+<include cwd>samples/src/cluster.rs#question</include>
+
+Every process answers it:
 
 <include cwd>samples/src/cluster.rs#answer</include>
 
-Processes without such a handler do not answer. [gyo](/docs/gyo/modes#several-processes) uses this to run input everywhere.
+`ask_guild` runs that in the process that has the shard of a server, such as the one with its voice call. It works the same in a bot with one process:
 
-Messages are signed with the bot's token, so access to Redis is not enough to give the bot orders. They are not encrypted.
+<include cwd>samples/src/cluster.rs#ask</include>
 
-Clicks and forms arrive at the process that has the shard of their server. A [collector](/docs/guides/components) therefore works as before, unless interactions come [over HTTP](/docs/guides/http).
+`client.process_of(guild)` only says which process that is. And this asks all of them, itself included:
+
+<include cwd>samples/src/cluster.rs#ask_all</include>
+
+It does not wait for processes that have no handler, for example because they run an older version of the bot. [gyo](/docs/gyo/modes#several-processes) uses this to run input everywhere.
+
+Messages and sessions are encrypted with a key made from the bot's token. Whoever gets into Redis can neither read them nor give the bot orders.
+
+## Numbers of the whole bot
+
+<include cwd>samples/src/cluster.rs#totals</include>
+
+`client.processes()` has the same for each process and shard. They cost nothing, because the processes tell each other once a second anyway.
+
+## When one process has more to do
+
+The shards are spread by their number. If some are much busier than others, move them by hand:
+
+<include cwd>samples/src/cluster.rs#move</include>
+
+No event is lost on the way. The process keeps one shard more than the others from then on, until it stops.
+
+## Clicks and forms
+
+They arrive at the process that has the shard of their server. If interactions come [over HTTP](/docs/guides/http), any process may get them. When a [collector](/docs/guides/components) in another one waits for a click, it is passed on.
 
 ## Changing the number of shards
 

@@ -21,7 +21,7 @@ default = ["eval"]
 ## The `eval` mode, which runs Rhai scripts.
 eval = ["dep:rhai"]
 ## Settings in the table `[gyo]` of a TOML file.
-config = ["dep:serde", "kido/config"]
+config = ["kido/config"]
 ## The `sh` and `git` modes. They run commands on the machine of the bot, so whoever gets into an
 ## owner's Discord account gets into the machine.
 shell = ["dep:rustix", "dep:win32job", "tokio/io-util", "tokio/process"]
@@ -41,7 +41,7 @@ memory-stats = "1.2"
 regex-lite = "0.1.6"
 rhai = { version = "1.27", features = ["sync"], optional = true }
 rustls.workspace = true
-serde = { workspace = true, optional = true }
+serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 tracing.workspace = true
