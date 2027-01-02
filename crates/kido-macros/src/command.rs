@@ -423,7 +423,10 @@ fn chat(ident: &Ident, fields: &Fields, errors: &mut Errors) -> Body {
         quote_spanned!(ty.span()=> #field: options.get::<#ty>(#name)?)
     });
     let texts: usize = options.iter().map(|option| option.name.len() + option.description.len()).sum();
-    let types = options.iter().map(|option| option.ty);
+    let sizes = options.iter().map(|option| {
+        let ty = option.ty;
+        quote_spanned!(ty.span()=> <#ty as ::kido::command::OptionValue>::SIZE)
+    });
     let unused = options.is_empty().then(|| quote!(let _ = options;));
     let suggestions = options.iter().filter_map(|option| Some((&option.name, option.autocomplete.as_ref()?)));
     let (suggested, sources): (Vec<_>, Vec<_>) = suggestions.unzip();
@@ -445,7 +448,7 @@ fn chat(ident: &Ident, fields: &Fields, errors: &mut Errors) -> Body {
         options: quote!(::kido::__private::required_first(::std::vec![#(#definitions),*])),
         parse: quote!(#unused ::core::result::Result::Ok(Self { #(#reads),* })),
         depth: quote!(0),
-        size: quote!(#texts #(+ <#types as ::kido::command::OptionValue>::SIZE)*),
+        size: quote!(#texts #(+ #sizes)*),
         subcommands: Vec::new(),
         extra: quote! {
             #(#checks)*

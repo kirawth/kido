@@ -16,6 +16,7 @@ use crate::middleware::{Flow, Middleware};
 use crate::modal::{Inputs, Modal};
 use crate::model::*;
 use crate::reply::Phase;
+use crate::signature::{self, Sign};
 use crate::{BoxFuture, Result};
 
 type Guard<S> = for<'a> fn(&'a BaseContext<S>) -> BoxFuture<'a, Result<Flow>>;
@@ -333,11 +334,16 @@ where
     })
 }
 
+/// The values in a custom ID that fits. Whether a signature is right was checked before.
+fn captures<'a>(custom_id: &'a str, pattern: &'static str, sign: Sign) -> Option<Captures<'a>> {
+    let id = signature::split(custom_id).0;
+    let signed = sign == Sign::No || signature::claims(custom_id) == sign;
+    (signed && custom_id::matches(pattern, id)).then(|| Captures::new(pattern, id))
+}
+
 pub(crate) fn parse_component<S, C: Component>(ctx: &BaseContext<S>) -> Option<C> {
     match &ctx.interaction()?.data {
-        InteractionData::Component(data) if custom_id::matches(C::PATTERN, &data.custom_id) => {
-            C::parse(Captures::new(C::PATTERN, &data.custom_id))
-        }
+        InteractionData::Component(data) => C::parse(captures(&data.custom_id, C::PATTERN, C::SIGN)?),
         _ => None,
     }
 }
@@ -361,9 +367,7 @@ where
 
 pub(crate) fn parse_modal<S, M: Modal>(ctx: &BaseContext<S>) -> Option<Result<M, OptionError>> {
     match &ctx.interaction()?.data {
-        InteractionData::Modal(data) if custom_id::matches(M::PATTERN, &data.custom_id) => {
-            M::parse(Captures::new(M::PATTERN, &data.custom_id), Inputs(data))
-        }
+        InteractionData::Modal(data) => M::parse(captures(&data.custom_id, M::PATTERN, M::SIGN)?, Inputs(data)),
         _ => None,
     }
 }

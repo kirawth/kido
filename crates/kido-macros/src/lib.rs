@@ -112,7 +112,11 @@ pub fn choice(input: TokenStream) -> TokenStream {
 /// fixed text or a field in braces, and every field has to be in the pattern. Fields need `Display`
 /// and `FromStr`.
 ///
-/// After the pattern, `#[component(…)]` takes `middleware = Type`, `defer`, `defer = "ephemeral"`,
+/// With `owner_only` after the pattern, only the user it was made for can use it, and nobody can change its
+/// values. `signed` is for everybody, and only protects the values. Both need `ctx.sign(..)` to make the
+/// button: `ctx.sign(CloseTicket { id }).button("Close")`.
+///
+/// Further settings are `middleware = Type`, `defer`, `defer = "ephemeral"`,
 /// `timeout = 30`, `require = Permissions::…` for the user and `bot_permissions = Permissions::…`.
 ///
 /// Users can send any custom ID they like. Check that the user is allowed to do what the values say.
@@ -139,7 +143,7 @@ pub fn component(input: TokenStream) -> TokenStream {
 /// Fields in the pattern travel in the custom ID, like those of a component. The others are inputs.
 /// The derive adds a function `form` that takes the fields in the pattern and returns the form to open.
 ///
-/// After the pattern, `#[modal(…)]` takes `title`, `middleware`, `defer`, `defer = "ephemeral"`,
+/// After the pattern, `#[modal(…)]` takes `title`, `signed`, which protects the values in the custom ID, `middleware`, `defer`, `defer = "ephemeral"`,
 /// `timeout`, `require` and `bot_permissions`.
 ///
 /// # `#[input(…)]`

@@ -33,6 +33,7 @@ use crate::cache::Caches;
 use crate::cluster::{HubError, Peers};
 use crate::collector::Collectors;
 use crate::command::{CommandInfo, Typing};
+use crate::component::{Component, Sign, Signed};
 use crate::context::BaseContext;
 use crate::cooldown::AnyCooldowns;
 use crate::denied::Denied;
@@ -41,6 +42,8 @@ use crate::gateway::{GatewayError, Shards};
 use crate::http::{Http, HttpError, Raw};
 use crate::middleware::MiddlewareInfo;
 use crate::model::{ApplicationId, ChannelId, CommandType, GuildId, Intents, Permissions, UserId};
+use crate::signature::Signer;
+use crate::stash::AnyStash;
 use crate::{BoxFuture, Error};
 use prefixes::PrefixRules;
 use register::{CommandIds, Target};
@@ -75,6 +78,8 @@ pub(crate) struct Shared<S> {
     /// Handlers that may run only once at a time and do.
     pub running: Arc<Mutex<HashSet<String>>>,
     cooldowns: Box<dyn AnyCooldowns>,
+    stash: Box<dyn AnyStash>,
+    pub signer: Signer,
     on_denied: DeniedHook<S>,
     middleware_observers: Vec<MiddlewareObserver>,
     stop: watch::Sender<bool>,
@@ -254,6 +259,23 @@ impl<S> Client<S> {
         Ok(id.map(|id| format!("</{name}:{id}>")))
     }
 
+    /// Signs a component with `signed`, for when there is no context. See
+    /// [`BaseContext::sign`](crate::context::BaseContext::sign).
+    pub fn sign<C: Component>(&self, component: C) -> Signed<C> {
+        const {
+            assert!(
+                !matches!(C::SIGN, Sign::Owner),
+                "a component with `owner_only` needs its user: `client.sign_for(user, ..)`"
+            );
+        }
+        Signed::new(self.0.signer.sign(&component.write_id(), None))
+    }
+
+    /// Signs a component so that only this user can use it.
+    pub fn sign_for<C: Component>(&self, user: UserId, component: C) -> Signed<C> {
+        Signed::new(self.0.signer.sign(&component.write_id(), Some(user)))
+    }
+
     /// Waits until the bot begins to stop. Handlers that run for long can use this to finish in time.
     pub async fn stopping(&self) {
         // The sender lives as long as this handle, so there is always an answer.
@@ -267,6 +289,10 @@ impl<S> Client<S> {
 
     pub(crate) fn shared(&self) -> &Shared<S> {
         &self.0
+    }
+
+    pub(crate) fn stashed(&self) -> &dyn AnyStash {
+        &*self.0.stash
     }
 
     pub(crate) fn cooldowns(&self) -> &dyn AnyCooldowns {

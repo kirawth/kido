@@ -45,6 +45,9 @@ New:
 - `kido::load!` turns a folder into a module and adds all commands, components and modals in it
 - `commands![A, B]`, `components![..]` and `modals![..]` add several at once. Any function that takes and returns the builder is a plugin
 - Two subcommands with the same name, and commands with too much text, no longer compile
+- `owner_only` on components lets only the user click for whom they were made, and `signed` keeps others from changing the values. `ctx.sign(..)` makes such a button. Forms can be `signed` too
+- `client.stash(..)` stores a value that is too large for a custom ID and gives a short key for it, in memory, in Redis or in a place of your own
+- `ClientBuilder::signing_key` signs custom IDs with a secret that outlives the token
 
 Changed:
 
@@ -62,6 +65,7 @@ Changed:
 - Members from options, menus, forms and the cache have `guild_id`. The member in `Mentionable::User` has its `user`
 - Middleware also runs before the suggestions for an option, which were open to everybody who sees the command. Denying shows an empty list. `BaseContext::is_autocomplete` tells the two apart, and `ClientBuilder::check_autocomplete` turns this off
 - `Defer` has the variant `Never`
+- `Component` has `write_id`, which the derive writes, instead of `custom_id`, which calls it
 
 Faster:
 

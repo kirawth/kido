@@ -11,17 +11,43 @@ A button or menu is a struct with a pattern for its custom ID. The same struct m
 
 The values are part of the custom ID, which Discord stores with the message. A button therefore still works after a restart, with no database.
 
-## Check who clicked
+## Who may click
 
-<Callout type="warn" title="Values from custom IDs are untrusted">
-Everyone who sees a message can use its buttons, and a changed client can send any custom ID it likes. Kido makes sure that the values have the right type. Whether this user may do this is for you to check, as the example above does.
+Everyone who sees a message can use its buttons. `owner_only` lets only the user through for whom it was made, and tells others "This is not for you.". `ctx.sign(..)` writes that user into the custom ID. Without it, the program does not build.
+
+With a signature, nobody can change the values either. It is made from the bot's token and checked before your code runs.
+
+| Setting | Who can click | Can the values be made up? |
+|---|---|---|
+| none | Everyone | Yes |
+| `signed` | Everyone | No |
+| `owner_only` | One user | No |
+
+`ctx.sign(..)` takes the user who is there right now. `ctx.client().sign_for(user, ..)` takes another one, and `ctx.client().sign(..)` is for `signed` when there is no context.
+
+Forms can have `signed` too: `#[modal("report:{user}", title = "Report", signed)]`. Nothing else has to change, because the form is signed when it opens.
+
+If you reset the bot's token, old signatures no longer fit, and those buttons have expired. Give the bot a secret of its own with `.signing_key(..)` to avoid that.
+
+<Callout type="warn" title="Without a signature, values are untrusted">
+A changed client can send any custom ID it likes. Kido makes sure that the values have the right type. Whether this user may do this is then for you to check.
 </Callout>
+
+A signature says that the bot made the button, but not when. If something has changed since, such as the price of an item, check that as well.
 
 ## What fits in
 
-A custom ID has at most 100 characters. Put IDs and small numbers in it, and keep everything else in your database. Fields need `Display` and `FromStr`, so your own types work too. Text may contain any character, because Kido escapes the ones that separate the parts.
+A custom ID has at most 100 characters, and a signature takes up to 29 of them. Put IDs and small numbers in it. Fields need `Display` and `FromStr`, so your own types work too. Text may contain any character, because Kido escapes the ones that separate the parts.
 
 If you change the pattern, buttons on old messages no longer match. Use a new first word for a new meaning.
+
+## Larger values
+
+`stash` stores a value and gives you a short key for it, which is a field like any other:
+
+<include cwd>samples/src/components.rs#stash</include>
+
+Values are kept in memory and are gone after a restart. With `.stash(redis)` on the builder, they are in Redis and every process finds them. For a place of your own, implement `StashStore`, which has three functions.
 
 ## Menus
 

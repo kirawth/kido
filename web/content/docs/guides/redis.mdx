@@ -25,6 +25,10 @@ When a server becomes available again, Discord sends its channels, roles and emo
 
 All [cooldowns](/docs/guides/middleware#cooldowns) are then counted in Redis. They survive a restart, and several processes count together.
 
+## Large values of buttons
+
+`.stash(redis.clone())` keeps the values that are [too large for a custom ID](/docs/guides/components#larger-values), so that buttons with them work after a restart and in every process.
+
 ## If Redis is away
 
 The bot goes on without its cache and without cooldowns: reads find nothing, and a warning is in the log. Kido connects again on its own and removes what may have become outdated in between.

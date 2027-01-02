@@ -3,21 +3,39 @@
 //! A component is a struct with a pattern for its custom ID. The same type builds the button and
 //! handles the click, so the two always fit together. Use `#[derive(Component)]` from the `kido` crate.
 
+use std::marker::PhantomData;
+
 use crate::command::{Choice, Mentionable};
 use crate::custom_id::Captures;
 use crate::handler::{Handler, kind};
 use crate::model::component::*;
 use crate::model::*;
+pub use crate::signature::Sign;
 
 /// A button or select menu. Written by `#[derive(Component)]`.
 ///
-/// Users can send any custom ID they like, so check that the user is allowed to do what the values say.
+/// Users can send any custom ID they like, so check that the user is allowed to do what the values say, or let
+/// Kido sign it.
 pub trait Component: Handler<Kind = kind::Component> {
     /// Pattern of the custom ID.
     const PATTERN: &'static str;
+    /// Whether the custom ID is signed.
+    const SIGN: Sign = Sign::No;
+
+    /// Writes the custom ID without a signature.
+    #[doc(hidden)]
+    fn write_id(&self) -> String;
 
     /// The custom ID with this value's fields. Discord allows 100 characters, checked when sending.
-    fn custom_id(&self) -> String;
+    fn custom_id(&self) -> String {
+        const {
+            assert!(
+                matches!(Self::SIGN, Sign::No),
+                "a component with `signed` or `owner_only` has to be signed first: `ctx.sign(component).button(..)`"
+            );
+        }
+        self.write_id()
+    }
     /// Reads the fields from a custom ID.
     fn parse(captures: Captures<'_>) -> Option<Self>;
 
@@ -110,4 +128,35 @@ select_values! {
     Channel: |id, resolved| resolved.channels.get(&id).cloned();
     Attachment: |id, resolved| resolved.attachments.get(&id).cloned();
     Mentionable: |id, resolved| Mentionable::find(id, resolved);
+}
+
+/// A component that was signed, from [`BaseContext::sign`](crate::context::BaseContext::sign). Make the button
+/// or menu with it.
+#[derive(Clone, Debug)]
+pub struct Signed<C> {
+    custom_id: String,
+    component: PhantomData<fn() -> C>,
+}
+
+impl<C> Signed<C> {
+    pub(crate) fn new(custom_id: String) -> Self {
+        Self { custom_id, component: PhantomData }
+    }
+}
+
+impl<C: Component> Handler for Signed<C> {
+    type Middleware = C::Middleware;
+    type Kind = kind::Component;
+}
+
+impl<C: Component> Component for Signed<C> {
+    const PATTERN: &'static str = C::PATTERN;
+
+    fn write_id(&self) -> String {
+        self.custom_id.clone()
+    }
+
+    fn parse(_: Captures<'_>) -> Option<Self> {
+        None
+    }
 }

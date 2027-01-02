@@ -78,7 +78,7 @@ pub fn derive(tokens: DeriveInput) -> TokenStream {
     let mut errors = Errors::default();
     let Some(fields) = named_fields(&tokens, "modal", &mut errors) else { return errors.into_tokens() };
     let name = &tokens.ident;
-    let (mut shared, mut title) = (Shared::default(), None);
+    let (mut shared, mut title, mut signed) = (Shared::default(), None, false);
     let pattern = pattern::read(
         &tokens.attrs,
         "modal",
@@ -86,13 +86,17 @@ pub fn derive(tokens: DeriveInput) -> TokenStream {
         &fields,
         &mut errors,
         |meta| {
+            if meta.path.is_ident("signed") {
+                signed = true;
+                return Ok(true);
+            }
             if !meta.path.is_ident("title") {
                 return shared.read(meta);
             }
             title = text(meta)?;
             Ok(true)
         },
-        "title, middleware, defer, timeout, require, bot_permissions",
+        "title, signed, middleware, defer, timeout, require, bot_permissions",
     );
     let title = title.unwrap_or_else(|| {
         errors.add(name, "add a title: `#[modal(\"…\", title = \"…\")]`");
@@ -122,6 +126,8 @@ pub fn derive(tokens: DeriveInput) -> TokenStream {
     let handler = shared.handler(name, &quote!(Modal));
     let (visibility, text, reads) = (&tokens.vis, pattern.text(), pattern.captures());
     let custom_id = pattern.custom_id(|field| quote!(#field));
+    let (custom_id, sign) =
+        if signed { (quote!(::kido::__private::to_sign(&#custom_id)), quote!(Owner)) } else { (custom_id, quote!(No)) };
     let parameters = pattern.fields().map(|field| {
         let (name, ty) = (&field.ident, &field.ty);
         quote!(#name: #ty)
@@ -142,6 +148,7 @@ pub fn derive(tokens: DeriveInput) -> TokenStream {
         #[automatically_derived]
         impl ::kido::modal::Modal for #name {
             const PATTERN: &'static str = #text;
+            const SIGN: ::kido::component::Sign = ::kido::component::Sign::#sign;
 
             fn parse(
                 mut __captures: ::kido::__private::Captures<'_>,

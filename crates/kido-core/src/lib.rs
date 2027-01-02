@@ -34,6 +34,8 @@ pub mod model;
 pub mod oauth2;
 pub mod plugin;
 mod reply;
+mod signature;
+pub mod stash;
 pub mod switches;
 pub mod text;
 #[cfg(feature = "voice")]

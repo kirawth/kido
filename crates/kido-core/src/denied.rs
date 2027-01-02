@@ -30,6 +30,8 @@ pub enum Denied {
     Role(RoleId),
     /// It is not for this user or place, as [`Not`](crate::middleware::Not) says.
     NotAllowed,
+    /// The button, menu or form is for somebody else.
+    NotYours,
     /// The same thing is still running for the user or the server.
     Running,
     /// The user may not act on somebody whose highest role is not below their own.
@@ -106,6 +108,7 @@ impl fmt::Display for Denied {
             Self::BotPermissions(missing) => write!(f, "I need these permissions: {}.", missing.names()),
             Self::Role(role) => write!(f, "You need the role <@&{role}>."),
             Self::NotAllowed => f.write_str("You cannot use this here."),
+            Self::NotYours => f.write_str("This is not for you."),
             Self::Running => f.write_str("This is still running. Wait until it is done."),
             Self::TargetAboveUser => f.write_str("You can only do this to members whose highest role is below yours."),
             Self::TargetAboveBot => f.write_str("I can only do this to members whose highest role is below mine."),

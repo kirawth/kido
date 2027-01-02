@@ -9,6 +9,7 @@ use std::time::{Duration, Instant, SystemTime};
 use kido_core::cache::conformance::{self, Note};
 use kido_core::cache::{Cache, Key, Policy, Projection, Store};
 use kido_core::model::{ChannelId, GuildId};
+use kido_core::stash::StashStore;
 use kido_core::switches::{Place, SwitchStore};
 use kido_core::{cluster, cooldown};
 use kido_redis::{Redis, RedisStore};
@@ -81,6 +82,22 @@ async fn remembers_what_is_switched_off() {
     assert_eq!(redis.off_in(guild).await.unwrap(), ["ticket"]);
     redis.set(guild, "ticket", false).await.unwrap();
     assert!(!redis.any_off(&here, &["ticket"]).await.unwrap());
+    assert_eq!(keys(&address, &prefix).await, [""; 0]);
+}
+
+#[tokio::test]
+async fn stashes_values() {
+    let Some(address) = address() else { return };
+    let prefix = prefix();
+    let redis = Redis::connect(&address).await.unwrap().prefix(prefix.as_str());
+    redis.put("a", "one".into(), Duration::from_millis(300)).await.unwrap();
+    redis.put("b", "two".into(), Duration::from_secs(60)).await.unwrap();
+    assert_eq!(redis.get("a").await.unwrap().as_deref(), Some("one"));
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(redis.get("a").await.unwrap(), None);
+    assert_eq!(redis.get("b").await.unwrap().as_deref(), Some("two"));
+    redis.remove("b").await.unwrap();
+    redis.remove("b").await.unwrap();
     assert_eq!(keys(&address, &prefix).await, [""; 0]);
 }
 

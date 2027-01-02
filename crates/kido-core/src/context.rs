@@ -11,7 +11,7 @@ use crate::access;
 use crate::cache::Caches;
 use crate::client::{Client, Ending};
 use crate::command::{Autocomplete, CommandInfo, Options};
-use crate::component::SelectValue;
+use crate::component::{Component, SelectValue, Sign, Signed};
 use crate::cooldown::{self, Taken};
 use crate::denied::Denied;
 use crate::handler::{State, kind};
@@ -20,6 +20,7 @@ use crate::middleware::{Flow, Middleware};
 use crate::model::event::{InteractionCreate, MessageCreate};
 use crate::model::*;
 use crate::reply::{Phase, Place, Reply, Responder};
+use crate::signature;
 use crate::{Error, Result};
 
 /// The context of a command. `S` is the bot's state, `M` the middleware of the command.
@@ -345,6 +346,24 @@ impl<S> BaseContext<S> {
         }
     }
 
+    /// Signs a component, so that nobody can change its values. Make the button or menu with the result:
+    /// `ctx.sign(CloseTicket { id }).button("Close")`.
+    ///
+    /// With `owner_only`, only the user of this context can use it. For somebody else, use
+    /// [`Client::sign_for`].
+    pub fn sign<C: Component>(&self, component: C) -> Signed<C> {
+        let owner = (C::SIGN == Sign::Owner).then(|| self.user().id);
+        Signed::new(self.client().shared().signer.sign(&component.write_id(), owner))
+    }
+
+    /// Signs the custom ID of a form if it wants that.
+    fn finish_form(&self, mut form: ModalForm) -> ModalForm {
+        if signature::is_marked(&form.custom_id) {
+            form.custom_id = self.client().shared().signer.sign(&form.custom_id, Some(self.user().id));
+        }
+        form
+    }
+
     /// Tells the user why this does not run, and stops. For middleware and [`Run::check`](crate::handler::Run::check).
     ///
     /// The reason can be a text of your own. What the user sees is up to
@@ -552,7 +571,7 @@ enum ResponseError {
 impl<S, M: Middleware<S>> Context<S, M, kind::Command> {
     /// Opens a form. It has to be the first response.
     pub async fn open(&self, form: ModalForm) -> Result {
-        self.respond_first(InteractionResponse::Modal(form), "a form").await
+        self.respond_first(InteractionResponse::Modal(self.finish_form(form)), "a form").await
     }
 
     /// Launches the app's Activity. It has to be the first response.
@@ -566,7 +585,7 @@ impl<S, M: Middleware<S>> Context<S, M, kind::Command> {
 impl<S, M: Middleware<S>> Context<S, M, kind::Component> {
     /// Opens a form. It has to be the first response.
     pub async fn open(&self, form: ModalForm) -> Result {
-        self.respond_first(InteractionResponse::Modal(form), "a form").await
+        self.respond_first(InteractionResponse::Modal(self.finish_form(form)), "a form").await
     }
 
     /// Launches the app's Activity. It has to be the first response.

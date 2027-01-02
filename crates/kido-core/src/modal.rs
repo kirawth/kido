@@ -6,11 +6,14 @@ use crate::custom_id::Captures;
 use crate::handler::{Handler, kind};
 use crate::model::component::*;
 use crate::model::*;
+use crate::signature::Sign;
 
 /// A form. Written by `#[derive(Modal)]`, together with a `form` function that builds it.
 pub trait Modal: Handler<Kind = kind::Modal> {
     /// Pattern of the custom ID.
     const PATTERN: &'static str;
+    /// Whether the custom ID is signed.
+    const SIGN: Sign = Sign::No;
 
     /// Reads the fields from the custom ID and the submitted inputs.
     ///

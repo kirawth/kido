@@ -34,6 +34,8 @@ use crate::model::event::{Event, EventKind, InteractionCreate, MessageCreate, Me
 use crate::model::presence::UpdatePresence;
 use crate::model::*;
 use crate::plugin::Plugin;
+use crate::signature::Signer;
+use crate::stash::{AnyStash, InMemoryStash, StashStore};
 use crate::{BoxFuture, Error, Result};
 
 /// Handlers that may run at the same time by default.
@@ -67,6 +69,8 @@ pub struct ClientBuilder<S> {
     wanted: Wanted,
     caches: Caches,
     cooldowns: Box<dyn AnyCooldowns>,
+    stash: Box<dyn AnyStash>,
+    signing_key: Option<Vec<u8>>,
     extensions: Extensions,
     intents: Intents,
     presence: Option<UpdatePresence>,
@@ -126,6 +130,8 @@ impl ClientBuilder<()> {
         builder.caches = self.caches;
         builder.cooldowns = self.cooldowns;
         builder.extensions = self.extensions;
+        builder.stash = self.stash;
+        builder.signing_key = self.signing_key;
         builder.prefixes.fixed = self.prefixes.fixed;
         builder.prefixes.mention = self.prefixes.mention;
         builder.prefixes.ignore_case = self.prefixes.ignore_case;
@@ -165,6 +171,8 @@ impl<S: State> ClientBuilder<S> {
             wanted: Wanted::default(),
             caches: Caches::default(),
             cooldowns: Box::new(InMemoryCooldowns::default()),
+            stash: Box::new(InMemoryStash::default()),
+            signing_key: None,
             extensions: Extensions::new(),
             intents: Intents::empty(),
             presence: None,
@@ -437,6 +445,23 @@ impl<S: State> ClientBuilder<S> {
     /// If the place does not answer, commands run without a cooldown.
     pub fn cooldowns(mut self, store: impl CooldownStore) -> Self {
         self.cooldowns = Box::new(store);
+        self
+    }
+
+    /// Keeps [stashed](crate::stash) values somewhere else than in memory, such as in Redis.
+    pub fn stash(mut self, store: impl StashStore) -> Self {
+        self.stash = Box::new(store);
+        self
+    }
+
+    /// Signs custom IDs with this secret instead of the bot's token. Buttons with `signed` or `owner_only` then
+    /// go on working after the token was reset. Use at least 32 random bytes, and keep them like the token.
+    pub fn signing_key(mut self, secret: impl Into<Vec<u8>>) -> Self {
+        let secret = secret.into();
+        if secret.len() < 16 {
+            self.problems.push("the signing key is too short, use at least 32 random bytes".into());
+        }
+        self.signing_key = Some(secret);
         self
     }
 
@@ -720,6 +745,7 @@ impl<S: State> ClientBuilder<S> {
         self.wanted.message_collectors = collectors.messages.count.clone();
         let wanted = Arc::new(self.wanted);
         let token: Box<str> = self.token.trim().trim_start_matches("Bot ").into();
+        let signing_key = self.signing_key.unwrap_or_else(|| token.as_bytes().to_vec());
         let cluster = self.cluster.map(|cluster| {
             let seal = Seal::new(&token);
             (cluster.clone(), Peers::new(cluster.hub, seal.clone()), seal)
@@ -772,6 +798,8 @@ impl<S: State> ClientBuilder<S> {
             typing: Typing::default(),
             running: Arc::default(),
             cooldowns: self.cooldowns,
+            stash: self.stash,
+            signer: Signer::new(&signing_key),
             on_denied: self.on_denied,
             middleware_observers: self.middleware_observers,
             stop,

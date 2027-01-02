@@ -19,6 +19,7 @@ use crate::handler::State;
 use crate::middleware::Flow;
 use crate::model::event::{Event, EventKind, InteractionCreate, MessageCreate};
 use crate::model::*;
+use crate::signature::{self, Verdict};
 use crate::{BoxFuture, Error, Result};
 
 /// A handler for one kind of event.
@@ -328,12 +329,18 @@ impl<S: State> Dispatch<S> {
                     dispatch.report(ctx.client().clone(), None, ctx.name(), result).await;
                 }))
             }
-            InteractionData::Component(data) => {
-                self.by_custom_id(client, routes.components.find(&data.custom_id), context, &data.custom_id)
-            }
-            InteractionData::Modal(data) => {
-                self.by_custom_id(client, routes.modals.find(&data.custom_id), context, &data.custom_id)
-            }
+            InteractionData::Component(data) => self.by_custom_id(
+                client,
+                routes.components.find(signature::split(&data.custom_id).0),
+                context,
+                &data.custom_id,
+            ),
+            InteractionData::Modal(data) => self.by_custom_id(
+                client,
+                routes.modals.find(signature::split(&data.custom_id).0),
+                context,
+                &data.custom_id,
+            ),
             _ => None,
         }
     }
@@ -346,6 +353,18 @@ impl<S: State> Dispatch<S> {
         custom_id: &str,
     ) -> Option<BoxFuture<'static, ()>> {
         let ctx = context(route.map_or(custom_id, |route| route.pattern));
+        let user = ctx.user().id;
+        let refused = match client.shared().signer.check(custom_id, user) {
+            Verdict::Fine => None,
+            Verdict::Forged => Some(Denied::Expired),
+            Verdict::NotYours => Some(Denied::NotYours),
+        };
+        if let Some(denied) = refused {
+            tracing::debug!(%user, ?denied, "refused a custom ID with a signature");
+            return Some(Box::pin(async move {
+                let _ = ctx.tell(denied).await;
+            }));
+        }
         if client.shared().collectors.interactions.offer(&ctx) {
             return None;
         }

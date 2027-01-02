@@ -77,7 +77,7 @@ pub use kido_core::voice;
 #[doc(inline)]
 pub use kido_core::{
     Error, Reply, Result, cache, client, cluster, collector, command, component, context, cooldown, denied, endpoint,
-    gateway, handler, http, middleware, modal, model, oauth2, plugin, switches, text,
+    gateway, handler, http, middleware, modal, model, oauth2, plugin, stash, switches, text,
 };
 pub use kido_core::{client::Client, context::Context};
 pub use kido_macros::{Choice, Command, Component, Modal, command_fn, load};
@@ -140,7 +140,7 @@ pub mod __private {
 
     pub use kido_core::client::{guard, run_subcommand};
     use kido_core::command::{Command, OptionValue};
-    pub use kido_core::custom_id::{Captures, Escaped};
+    pub use kido_core::custom_id::{Captures, Escaped, to_sign};
     pub use kido_core::modal::{build_choice, read_choice};
     use kido_core::model::{CommandChoice, CommandOption, CommandOptionType, Locale};
     pub use kido_core::plugin::from_fn;
@@ -222,3 +222,22 @@ pub mod __private {
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]
 struct Readme;
+
+/// A button that only one user can use does not compile without that user. This is found when the program is
+/// built, not by `cargo check`, so it is tested here.
+///
+/// ```
+/// # use kido::prelude::*;
+/// # #[derive(Component)] #[component("close", owner_only)] struct Close;
+/// # impl<S: State> Run<S> for Close { async fn run(self, _: ComponentContext<S>) -> kido::Result { Ok(()) } }
+/// fn button(ctx: &ComponentContext<()>) -> Button { ctx.sign(Close).button("Close") }
+/// ```
+///
+/// ```compile_fail,E0080
+/// # use kido::prelude::*;
+/// # #[derive(Component)] #[component("close", owner_only)] struct Close;
+/// # impl<S: State> Run<S> for Close { async fn run(self, _: ComponentContext<S>) -> kido::Result { Ok(()) } }
+/// fn main() { Close.button("Close"); }
+/// ```
+#[cfg(doctest)]
+struct Unsigned;
