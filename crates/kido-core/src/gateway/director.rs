@@ -138,6 +138,8 @@ pub(super) enum Mode {
     Noting = 1,
     /// The bot gets the events from others for now.
     Held = 2,
+    /// Events go to the bot, except for those that it has had from the old shards.
+    Comparing = 3,
 }
 
 /// Where the events of a shard go while the number of shards changes.
@@ -151,6 +153,26 @@ struct Notes {
     /// How often each event went to the bot.
     given: HashMap<u64, u32>,
     held: Held,
+    /// What the old shards gave to the bot, and until when this one may still bring it.
+    past: Option<(Arc<Mutex<Given>>, Instant)>,
+}
+
+/// How often the bot has had each event that no new shard has brought yet.
+#[derive(Default)]
+struct Given(HashMap<u64, u32>);
+
+impl Given {
+    fn add(&mut self, notes: HashMap<u64, u32>) {
+        for (mark, count) in notes {
+            *self.0.entry(mark).or_default() += count;
+        }
+    }
+
+    /// Whether the bot has had this one. It counts once.
+    fn take(&mut self, name: &str, data: &str) -> bool {
+        let count = self.0.get_mut(&mark(name, data)).filter(|count| **count > 0);
+        count.map(|count| *count -= 1).is_some()
+    }
 }
 
 /// What a shard got that the bot does not listen to yet.
@@ -231,7 +253,17 @@ impl Feed {
             notes.held.add(name, data);
             return true;
         }
-        false
+        match &notes.past {
+            Some((given, until)) if Instant::now() < *until => super::lock(given).take(name, data),
+            Some(_) => {
+                notes.past = None;
+                // Unless the shard is replaced again in this moment.
+                let (comparing, live) = (Mode::Comparing as u8, Mode::Live as u8);
+                let _ = self.mode.compare_exchange(comparing, live, Ordering::AcqRel, Ordering::Acquire);
+                false
+            }
+            None => false,
+        }
     }
 
     /// Whether the shard has everything that it needs to take over.
@@ -433,12 +465,11 @@ impl Director {
             );
         }
         self.leaving = old.running;
-        let mut given = HashMap::<u64, u32>::new();
+        let mut given = Given::default();
         for feed in &old.feeds {
-            for (mark, count) in std::mem::take(&mut super::lock(&feed.notes).given) {
-                *given.entry(mark).or_default() += count;
-            }
+            given.add(std::mem::take(&mut super::lock(&feed.notes).given));
         }
+        let given = Arc::new(Mutex::new(given));
         *self.shards.handles.write().unwrap_or_else(std::sync::PoisonError::into_inner) = draft.handles;
         let mut queues = Vec::new();
         for ((shard, feed), events) in (0..).zip(&self.set.feeds).zip(draft.events) {
@@ -452,8 +483,7 @@ impl Director {
             }
             let mut first = Vec::new();
             for (at, name, data) in held {
-                if let Some(count) = given.get_mut(&mark(&name, &data)).filter(|count| **count > 0) {
-                    *count -= 1;
+                if super::lock(&given).take(&name, &data) {
                     continue;
                 }
                 if at < noted_from + EDGE {
@@ -469,7 +499,9 @@ impl Director {
             }
             tracing::debug!(shard, events = first.len(), "the new shard takes over");
             queues.push(Queue { shard: Some(shard), events, first, down, end: Some(end.clone()) });
-            feed.mode.store(Mode::Live as u8, Ordering::Release);
+            // A new shard may be slower than the old ones were.
+            notes.past = Some((given.clone(), Instant::now() + OVERLAP));
+            feed.mode.store(Mode::Comparing as u8, Ordering::Release);
         }
         // Fails only if the bot is gone.
         let _ = self.sets.send(queues);
@@ -578,6 +610,19 @@ mod tests {
         assert_ne!(mark("A", r#"{"a":1}"#), mark("B", r#"{"a":1}"#));
         assert_ne!(mark("A", r#"{"a":1}"#), mark("A", r#"{"a":"1"}"#));
         assert_ne!(mark("A", r#"{"a":[1,2]}"#), mark("A", r#"{"a":[2,1]}"#));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_shard_repeats_nothing() {
+        let mut given = Given::default();
+        given.add(HashMap::from([(mark("A", "1"), 2), (mark("A", "2"), 1)]));
+        let feed = Feed::new(Mode::Comparing);
+        feed.notes.lock().unwrap().past = Some((Arc::new(Mutex::new(given)), Instant::now() + OVERLAP));
+        assert_eq!([feed.take("A", "1"), feed.take("A", "1"), feed.take("A", "1")], [true, true, false]);
+        assert!(!feed.take("B", "2"));
+        sleep(OVERLAP).await;
+        assert!(!feed.take("A", "2"), "much later it is another one");
+        assert!(feed.is(Mode::Live));
     }
 
     #[test]

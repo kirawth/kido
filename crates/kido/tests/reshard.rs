@@ -343,7 +343,7 @@ async fn a_restart_during_development_goes_on_too() {
     let _ = std::fs::remove_file(file);
 }
 
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn a_bot_that_has_grown_gets_more_shards() {
     let discord = FakeDiscord::start().await;
     let builder = Client::builder(token()).api_url(discord.rest.url()).shards(1).auto_reshard();
@@ -358,9 +358,13 @@ async fn a_bot_that_has_grown_gets_more_shards() {
     let guilds: Vec<u64> = (1..=2_001).map(|number| number << 22).collect();
     let (_, _old) = accept(&discord, &guilds).await;
     let bot = running.await.unwrap().unwrap();
-    while bot.client().shards().get(0).unwrap().members < 3 * 2_001 {
-        sleep(Duration::from_millis(5)).await;
-    }
+    timeout(Duration::from_secs(30), async {
+        while bot.client().shards().get(0).unwrap().members < 3 * 2_001 {
+            sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
     let gateway = json!({
         "url": discord.gateway.url(), "shards": 2,
         "session_start_limit": { "total": 1000, "remaining": 1000, "reset_after": 0, "max_concurrency": 1 },
