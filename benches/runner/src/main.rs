@@ -2,6 +2,9 @@
 //!
 //! `cargo run --release -p bench-runner -- <events|cache|ping|build> [runs]`, after building everything with
 //! `cargo build --release`.
+//!
+//! `compare <folder> [runs]` measures Kido's bots next to older builds of them in another folder, and fails if the
+//! newer ones are more than 10% worse.
 
 #![recursion_limit = "256"]
 
@@ -44,8 +47,16 @@ struct Session {
 
 impl Bot {
     async fn start(&self, frames: &mut Frames, env: &[(&str, &str)]) -> Session {
+        self.start_from("", frames, env).await
+    }
+
+    /// Starts the program of another build, or of this one if the folder is empty.
+    async fn start_from(&self, folder: &str, frames: &mut Frames, env: &[(&str, &str)]) -> Session {
         let discord = Discord::start().await;
-        let program = std::env::current_exe().unwrap().with_file_name(self.program);
+        let program = match folder {
+            "" => std::env::current_exe().unwrap().with_file_name(self.program),
+            folder => std::path::absolute(folder).unwrap().join(self.program),
+        };
         let mut child = Command::new(program)
             .env(
                 "DISCORD_TOKEN",
@@ -133,6 +144,29 @@ async fn events(runs: usize) {
     }
 }
 
+/// Sends a bot its guilds. Returns the MiB it uses for them, as heap and as process, and what it kept.
+async fn fill_cache(bot: &Bot, folder: &str) -> ([f64; 2], Vec<u64>) {
+    let mut data = Data::new();
+    let guilds: Vec<_> = (0..GUILDS).map(|index| data.guild(index)).collect();
+    let end = data.event("MESSAGE_CREATE");
+    let mut frames = Frames::new(bot.compression);
+    let mut session = bot.start_from(folder, &mut frames, &[]).await;
+    let before = session.line("ready").await;
+    let mut bytes = Vec::new();
+    guilds.iter().for_each(|guild| frames.event("GUILD_CREATE", guild, &mut bytes));
+    session.send.send(bytes).await.unwrap();
+    // Serenity runs handlers and updates its cache at the same time, so let it finish first.
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let mut bytes = Vec::new();
+    frames.event("MESSAGE_CREATE", &end, &mut bytes);
+    session.send.send(bytes).await.unwrap();
+    let entries = session.line("entries").await;
+    let after = session.line("done").await;
+    session.stop().await;
+    let used = |index: usize| (after[index] as f64 - before[index] as f64) / (1024.0 * 1024.0);
+    ([used(0), used(1)], entries)
+}
+
 async fn cache() {
     let bots = [
         bot("Kido", "cache-kido", Compression::ZlibStream),
@@ -144,27 +178,10 @@ async fn cache() {
         bot("Twilight", "cache-twilight", Compression::ZstdStream),
         bot("Serenity", "cache-serenity", Compression::Payload),
     ];
-    let mut data = Data::new();
-    let guilds: Vec<_> = (0..GUILDS).map(|index| data.guild(index)).collect();
-    let end = data.event("MESSAGE_CREATE");
     println!("{:20} {:>9} {:>12}   guilds, channels, roles, emojis, members, users", "", "heap MiB", "process MiB");
     for bot in &bots {
-        let mut frames = Frames::new(bot.compression);
-        let mut session = bot.start(&mut frames, &[]).await;
-        let before = session.line("ready").await;
-        let mut bytes = Vec::new();
-        guilds.iter().for_each(|guild| frames.event("GUILD_CREATE", guild, &mut bytes));
-        session.send.send(bytes).await.unwrap();
-        // Serenity runs handlers and updates its cache at the same time, so let it finish first.
-        tokio::time::sleep(Duration::from_secs(5)).await;
-        let mut bytes = Vec::new();
-        frames.event("MESSAGE_CREATE", &end, &mut bytes);
-        session.send.send(bytes).await.unwrap();
-        let entries = session.line("entries").await;
-        let after = session.line("done").await;
-        let used = |index: usize| (after[index] as f64 - before[index] as f64) / (1024.0 * 1024.0);
-        println!("{:20} {:>9.1} {:>12.1}   {entries:?}", bot.name, used(0), used(1));
-        session.stop().await;
+        let ([heap, process], entries) = fill_cache(bot, "").await;
+        println!("{:20} {heap:>9.1} {process:>12.1}   {entries:?}", bot.name);
     }
 }
 
@@ -245,16 +262,72 @@ async fn build(runs: usize) {
     }
 }
 
+/// The share by which something may get worse before `compare` fails. Runs differ by a few percent.
+const WORSE: f64 = 0.10;
+
+/// Measures the Kido bots of two builds in turns and fails if the newer ones are clearly worse.
+async fn compare(before: &str, runs: usize) {
+    let builds = ["", before];
+    let (events, messages) = Data::new().events(EVENTS);
+    let mut worse = false;
+    let mut judge = |what: &str, unit: &str, mut now: Vec<f64>, mut before: Vec<f64>| {
+        let (now, before) = (median(&mut now), median(&mut before));
+        let change = now / before - 1.0;
+        worse |= change > WORSE;
+        println!("{what:28} {before:>9.2} {now:>9.2} {unit:12} {:>+6.1}%", change * 100.0);
+    };
+    println!("{:28} {:>9} {:>9}", "", "before", "now");
+    for (title, handle, expected) in
+        [("every event handled", "all", EVENTS), ("only messages handled", "messages", messages)]
+    {
+        let mut cpu = [Vec::new(), Vec::new()];
+        for _ in 0..runs {
+            for (build, cpu) in builds.iter().zip(&mut cpu) {
+                let mut frames = Frames::new(Compression::ZlibStream);
+                let env = [("BENCH_HANDLE", handle), ("BENCH_EXPECTED", &expected.to_string())];
+                let bot = bot("Kido", "events-kido", Compression::ZlibStream);
+                let mut session = bot.start_from(build, &mut frames, &env).await;
+                session.line("ready").await;
+                let mut bytes = Vec::new();
+                events.iter().for_each(|(kind, data)| frames.event(kind, data, &mut bytes));
+                session.send.send(bytes).await.unwrap();
+                cpu.push(session.line("done").await[0] as f64 / EVENTS as f64);
+                session.stop().await;
+            }
+        }
+        let [now, before] = cpu;
+        judge(title, "µs CPU/event", now, before);
+    }
+    for (title, env) in [("cache", &[][..]), ("cache, whole members", &[("BENCH_WHOLE", "1")][..])] {
+        let mut heap = [Vec::new(), Vec::new()];
+        for (build, heap) in builds.iter().zip(&mut heap) {
+            let bot = Bot { env, ..bot("Kido", "cache-kido", Compression::ZlibStream) };
+            heap.push(fill_cache(&bot, build).await.0[0]);
+        }
+        let [now, before] = heap;
+        judge(title, "MiB", now, before);
+    }
+    if worse {
+        eprintln!("something is more than {:.0}% worse than before", WORSE * 100.0);
+        std::process::exit(1);
+    }
+}
+
 #[tokio::main]
 async fn main() {
     let mut arguments = std::env::args().skip(1);
     let what = arguments.next().unwrap_or_default();
+    if what == "compare" {
+        let before = arguments.next().expect("the folder with the older bots");
+        let runs = arguments.next().map_or(5, |runs| runs.parse().expect("the number of runs"));
+        return compare(&before, runs).await;
+    }
     let runs = arguments.next().map_or(5, |runs| runs.parse().expect("the number of runs"));
     match what.as_str() {
         "events" => events(runs).await,
         "cache" => cache().await,
         "ping" => ping(runs).await,
         "build" => build(runs).await,
-        _ => eprintln!("usage: bench-runner <events|cache|ping|build> [runs]"),
+        _ => eprintln!("usage: bench-runner <events|cache|ping|build> [runs], or compare <folder> [runs]"),
     }
 }

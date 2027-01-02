@@ -214,3 +214,45 @@ async fn members_and_long_lists_come_in_parts() {
     assert_eq!(discord.rest().take("GET", "/guilds/7/bans").await.query, "after=1000&limit=1000");
     client.stop();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_handlers_that_take_time_get_a_task() {
+    let discord = TestDiscord::start().await;
+    let (bot, mut read) = start(&discord, |bot| {
+        let task = || tokio::task::id().to_string();
+        bot.event(move |client: Client<Log>, event: Arc<MessageDelete>| async move {
+            say(&client, format!("quick {} {}", event.id, task()))
+        })
+        .event(move |client: Client<Log>, event: Arc<GuildMemberRemove>| async move {
+            tokio::time::sleep(Duration::from_secs(60 * u64::from(event.user.id.get() == 1))).await;
+            say(&client, format!("waited {}", event.user.id))
+        })
+        .event(move |client: Client<Log>, event: Arc<GuildBanAdd>| async move {
+            std::thread::sleep(Duration::from_millis(5));
+            say(&client, format!("busy {} {}", event.user.id, task()))
+        })
+    })
+    .await;
+    let mut seen = async |event: &str, data| {
+        discord.event(event, data).await;
+        let line = next(&mut read).await;
+        line.rsplit_once(' ').map(|(what, task)| (what.to_owned(), task.to_owned())).unwrap()
+    };
+    let (_, shard) = seen("MESSAGE_DELETE", json!({ "id": "1", "channel_id": "2" })).await;
+    let again = seen("MESSAGE_DELETE", json!({ "id": "2", "channel_id": "2" })).await;
+    assert_eq!(again, ("quick 2".into(), shard.clone()), "it runs where the events are handed out");
+
+    let left = |user: &str| json!({ "guild_id": "5", "user": { "id": user } });
+    discord.event("GUILD_MEMBER_REMOVE", left("1")).await;
+    assert_eq!(
+        seen("GUILD_MEMBER_REMOVE", left("2")).await,
+        ("waited".into(), "2".into()),
+        "nobody waits for the first"
+    );
+
+    let (_, first) = seen("GUILD_BAN_ADD", left("3")).await;
+    let (_, second) = seen("GUILD_BAN_ADD", left("4")).await;
+    assert_eq!(first, shard);
+    assert_ne!(second, shard, "it held up the others once, so it gets a task now");
+    bot.client().stop();
+}

@@ -83,3 +83,12 @@ A clean release build with the sources already downloaded. Median of 5 runs.
 | Twilight | 655 s | 9.2 MiB | 96 | 741 663 551 245 655 |
 
 The times vary a lot with what else the machine does. Twilight's best run was faster than Kido's median, so do not read much into its place.
+
+## Comparing two versions of Kido
+
+```sh
+cargo build --release -p events-kido -p cache-kido -p bench-runner
+cargo run --release -p bench-runner -- compare <folder with older builds of these bots>
+```
+
+This runs both in turns and fails if the newer one needs 10% more time or memory.

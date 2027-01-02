@@ -115,6 +115,7 @@ Changed:
 - If a word of a prefix command does not fit an optional option, it goes to the next one: in `!warn tom too loud`, `too` is not the number. Before, this was an error
 - `OptionError` and `Problem` say more about a wrong option, and `OptionError` is no longer `Eq`
 - A deferred prefix command shows "typing" until it answers. Before, this ended after 10 seconds
+- Event handlers that finish at once no longer get a task of their own, only those that wait or are busy for long. An event takes 8.4 µs of CPU instead of 14.3 in the benchmark with a handler for everything
 
 Faster:
 

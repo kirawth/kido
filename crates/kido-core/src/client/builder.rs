@@ -11,7 +11,8 @@ use tokio::task::JoinSet;
 
 use super::audit::Audited;
 use super::dispatch::{
-    self, Dispatch, ErrorHook, EventHandler, FinishHook, Finished, GlobalMiddleware, OldHandler, OtherHook, Switch,
+    self, Dispatch, ErrorHook, EventHandler, FinishHook, Finished, GlobalMiddleware, Listener, OldHandler, OtherHook,
+    Switch,
 };
 use super::peers::{Question, Questions};
 use super::prefixes::{PrefixRules, Prefixes, UnknownCommand, UnknownHook};
@@ -273,7 +274,8 @@ impl<S: State> ClientBuilder<S> {
 
     /// Adds a handler for an event. The intents it needs are requested on their own.
     ///
-    /// Several handlers for the same event run at the same time.
+    /// A handler gets a task of its own when it starts to wait, so a slow one holds up neither the others nor the
+    /// next events. Work that keeps the processor busy for long belongs in [`tokio::task::spawn_blocking`].
     pub fn event<E, F, Fut>(self, handler: F) -> Self
     where
         E: Event,
@@ -1079,7 +1081,7 @@ impl<S: State> ClientBuilder<S> {
             check_autocomplete: self.check_autocomplete,
             on_finish: self.on_finish,
             on_other: self.on_other,
-            events: self.events,
+            events: self.events.into_iter().map(|all| all.into_iter().map(Listener::from).collect()).collect(),
             with_old: self.with_old,
             app_events: self.app_events,
             middleware: self.middleware,

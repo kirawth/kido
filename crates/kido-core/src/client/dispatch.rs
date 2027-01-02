@@ -2,11 +2,11 @@ use std::any::TypeId;
 use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use futures_util::FutureExt;
-use tokio::sync::{Semaphore, mpsc};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep, timeout, timeout_at};
 
@@ -69,10 +69,28 @@ pub enum Ending {
     TimedOut = 3,
 }
 
+/// A handler that polls for longer than this without waiting would hold up the events behind it.
+const LONG: Duration = Duration::from_micros(200);
+/// How many times such a handler gets a task from the start, until it has another chance.
+const APART: u32 = 1000;
+
+/// A handler for an event and how it behaved.
+pub(super) struct Listener<S> {
+    run: EventHandler<S>,
+    /// How many more times it starts in a task of its own.
+    apart: AtomicU32,
+}
+
+impl<S> From<EventHandler<S>> for Listener<S> {
+    fn from(run: EventHandler<S>) -> Self {
+        Self { run, apart: AtomicU32::new(0) }
+    }
+}
+
 /// What to do with events. All shards share it.
 pub(super) struct Dispatch<S> {
     /// Handlers by event, indexed by [`EventKind`].
-    pub events: Vec<Vec<EventHandler<S>>>,
+    pub events: Vec<Vec<Listener<S>>>,
     /// The same for handlers that want to know what was there before.
     pub with_old: Vec<Vec<OldHandler<S>>>,
     /// Handlers for events of the bot itself, by type.
@@ -202,8 +220,7 @@ pub(super) async fn run<S: State>(
             dispatch.spawn(&mut running, task).await;
         }
         for handler in dispatch.events.get(kind as usize).into_iter().flatten() {
-            let handled = handler(client.clone(), event.clone());
-            dispatch.spawn(&mut running, dispatch.handle(&client, kind.name(), handled)).await;
+            dispatch.listen(&client, &mut running, handler, kind, &event).await;
         }
         for handler in with_old {
             dispatch.spawn(&mut running, dispatch.handle(&client, kind.name(), async move { handler().await })).await;
@@ -249,14 +266,54 @@ pub(crate) async fn catch_panic<T>(handler: impl Future<Output = Result<T>>) -> 
 }
 
 impl<S: State> Dispatch<S> {
-    async fn spawn(&self, running: &mut JoinSet<()>, task: BoxFuture<'static, ()>) {
-        let slot = match self.slots.clone().try_acquire_owned() {
-            Ok(slot) => Ok(slot),
+    /// Waits until another handler may run. Only an error if the bot is gone, which changes nothing.
+    async fn slot(&self) -> Option<OwnedSemaphorePermit> {
+        match self.slots.clone().try_acquire_owned() {
+            Ok(slot) => Some(slot),
             Err(_) => {
                 tracing::warn!("the most handlers allowed are running, new events wait");
-                self.slots.clone().acquire_owned().await
+                self.slots.clone().acquire_owned().await.ok()
             }
-        };
+        }
+    }
+
+    async fn spawn(&self, running: &mut JoinSet<()>, task: BoxFuture<'static, ()>) {
+        let slot = self.slot().await;
+        running.spawn(async move {
+            let _slot = slot;
+            task.await;
+        });
+    }
+
+    /// Runs an event handler. Most only look at the event and finish at once, so it gets a task when it
+    /// starts to wait, not before.
+    async fn listen(
+        self: &Arc<Self>,
+        client: &Client<S>,
+        running: &mut JoinSet<()>,
+        listener: &Listener<S>,
+        kind: EventKind,
+        event: &AnyEvent,
+    ) {
+        // Taken before the handler starts. One that holds something others wait for must not wait for them.
+        let slot = self.slot().await;
+        let mut handled = (listener.run)(client.clone(), event.clone());
+        let apart = listener.apart.load(Ordering::Relaxed);
+        if apart == 0 {
+            let started = Instant::now();
+            let finished = catch_panic(&mut handled).now_or_never();
+            if started.elapsed() > LONG {
+                listener.apart.store(APART, Ordering::Relaxed);
+            }
+            match finished {
+                Some(Ok(())) => return,
+                Some(Err(error)) => handled = Box::pin(async { Err(error) }),
+                None => {}
+            }
+        } else {
+            listener.apart.store(apart - 1, Ordering::Relaxed);
+        }
+        let task = self.handle(client, kind.name(), handled);
         running.spawn(async move {
             let _slot = slot;
             task.await;
