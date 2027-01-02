@@ -1,0 +1,54 @@
+# The numbers of benches/README.md on a machine that anyone can look at. Runs when the benchmarks change, or by hand.
+name: Benchmarks
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ["benches/**", ".github/workflows/benchmarks.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: benches
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: benches
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: npm ci --ignore-scripts
+        working-directory: benches/other
+      - run: pip install -r requirements.txt
+        working-directory: benches/other
+      - run: cargo build --release --locked
+      - name: Measure
+        run: |
+          set -o pipefail
+          {
+            lscpu | grep "Model name"
+            for what in "events 5" "cached 5" "cache" "ping 3"; do
+              echo && echo "== $what" && ./target/release/bench-runner $what
+            done
+          } | tee numbers.txt
+          { echo '```'; cat numbers.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: numbers
+          path: benches/numbers.txt

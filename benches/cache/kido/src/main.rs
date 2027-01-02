@@ -40,7 +40,8 @@ impl Projection for SlimMember {
     fn project(member: &Member) -> Self {
         Self {
             avatar: member.avatar.clone(),
-            avatar_decoration_data: member.avatar_decoration_data.clone(),
+            // Older versions have it without the box, and `compare` builds this with them.
+            avatar_decoration_data: member.avatar_decoration_data.clone().map(Into::into),
             banner: member.banner.clone(),
             communication_disabled_until: member.communication_disabled_until,
             deaf: member.deaf,

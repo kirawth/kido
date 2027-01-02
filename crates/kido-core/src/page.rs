@@ -67,7 +67,7 @@ impl<S> Client<S> {
 /// Draws messages, the oldest first, as a web page. [`Client::transcript`] also loads them.
 pub fn transcript(title: &str, messages: &[Message]) -> Transcript {
     let mut names = Names::default();
-    let messages: Vec<_> = messages.iter().filter_map(|message| serde_json::to_value(message).ok()).collect();
+    let messages: Vec<_> = messages.iter().filter_map(|message| crate::model::to_value(message).ok()).collect();
     messages.iter().for_each(|message| names.learn(message));
     let mut body = String::new();
     let count = messages.len();
@@ -101,7 +101,7 @@ impl CreateMessage {
     /// The message as a web page that looks about like Discord, to open in a browser while you design it. Files that
     /// belong to the message are not shown.
     pub fn preview(&self) -> String {
-        let message = serde_json::to_value(self).unwrap_or_default();
+        let message = crate::model::to_value(self).unwrap_or_default();
         let mut body = "<div class=\"message\"><div>".to_owned();
         draw(&mut body, &message, &Names::default());
         body.push_str("</div></div>");

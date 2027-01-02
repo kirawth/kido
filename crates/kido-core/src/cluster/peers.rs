@@ -169,7 +169,7 @@ impl Peers {
         wait: Duration,
     ) -> Result<Vec<(String, Result<Value, String>)>, HubError> {
         let until = Instant::now() + wait;
-        let data = serde_json::to_value(data).map_err(|error| HubError(error.to_string()))?;
+        let data = crate::model::to_value(&data).map_err(|error| HubError(error.to_string()))?;
         let mut missing: Vec<_> = self.list().await?.into_iter().map(|process| process.id).collect();
         let number = self.0.number.fetch_add(1, Ordering::Relaxed);
         let (sender, mut received) = mpsc::unbounded_channel();

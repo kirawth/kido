@@ -10,3 +10,7 @@ tracing-subscriber = "0.3"
 
 [dev-dependencies]
 kido-test = "{{version}}"
+
+# Builds faster. Errors still say which line they come from.
+[profile.dev]
+debug = "line-tables-only"

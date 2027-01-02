@@ -15,6 +15,27 @@ The result is one file, `target/release/my-bot`. The server needs no Rust and no
 
 [`cargo kido deploy`](/docs/start/cargo-kido#deploy) writes the files below with the name of your bot.
 
+### Smaller or faster
+
+The default settings are fine. If you want to go further, this is what each change did in [Kido's own benchmarks](https://github.com/kirawth/kido/tree/main/benches):
+
+- **A smaller file.** `lto = "fat"` and `codegen-units = 1` make it 20% smaller. The build takes twice as long, and the bot does not get faster.
+- **Less processor time.** The memory allocator [mimalloc](https://crates.io/crates/mimalloc) saved 3 to 11% of the time per event on Windows. It needs a C compiler. Measure it with your own bot, because that depends on the system.
+
+```toml title="Cargo.toml"
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = true
+```
+
+```rust title="src/main.rs"
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+```
+
+Do not set `panic = "abort"`. Kido catches a panic in a handler and keeps running. With that setting, one panic stops the whole bot.
+
 ## In a container
 
 ```dockerfile title="Dockerfile"

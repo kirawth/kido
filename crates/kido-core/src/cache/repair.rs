@@ -83,7 +83,7 @@ impl<S: State> Client<S> {
         let store = self.cache().store::<P>().ok_or_else(|| format!("the cache does not keep `{name}`"))?;
         let scope = guild.get();
         let as_json = |entries: Vec<(u64, Arc<P>)>| -> HashMap<u64, serde_json::Value> {
-            entries.into_iter().filter_map(|(id, entry)| Some((id, serde_json::to_value(&*entry).ok()?))).collect()
+            entries.into_iter().filter_map(|(id, entry)| Some((id, crate::model::to_value(&*entry).ok()?))).collect()
         };
         let before = as_json(store.list(scope).await);
         let loaded = P::Of::load(self.http(), guild).await?;
@@ -98,7 +98,8 @@ impl<S: State> Client<S> {
             removed.remove(&key.id);
             let entry = P::keep(&resource, key);
             let old = before.get(&key.id);
-            if !untouched(key.id) || old.is_some_and(|old| serde_json::to_value(&*entry).is_ok_and(|new| new == *old)) {
+            if !untouched(key.id) || old.is_some_and(|old| crate::model::to_value(&*entry).is_ok_and(|new| new == *old))
+            {
                 continue;
             }
             if old.is_some() {

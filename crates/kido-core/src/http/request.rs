@@ -286,7 +286,7 @@ impl Content {
 /// Writes an object as `key=value` pairs. Lists repeat their key, and null is left out.
 pub(crate) fn encode(object: &impl Serialize) -> Result<String, HttpError> {
     let mut text = String::new();
-    let Value::Object(entries) = serde_json::to_value(object).map_err(HttpError::Serialize)? else { return Ok(text) };
+    let Value::Object(entries) = crate::model::to_value(object).map_err(HttpError::Serialize)? else { return Ok(text) };
     for (key, value) in entries {
         let values = if let Value::Array(values) = value { values } else { vec![value] };
         for value in values.iter().filter(|value| !value.is_null()) {

@@ -339,7 +339,7 @@ impl<S> Client<S> {
     /// Like [`emit`](Self::emit), and also hands it to the other processes of a [`cluster`](crate::cluster). Those
     /// need a handler from [`ClientBuilder::shared_event`]. Nothing tells whether they got it.
     pub async fn emit_everywhere<E: AppEvent + Serialize>(&self, event: E) -> Result<(), HubError> {
-        let data = serde_json::to_value(&event).map_err(|error| HubError(error.to_string()))?;
+        let data = crate::model::to_value(&event).map_err(|error| HubError(error.to_string()))?;
         self.emit(event);
         match &self.0.peers {
             Some(peers) => peers.tell(&format!("{SHARED}{}", E::NAME), data).await,

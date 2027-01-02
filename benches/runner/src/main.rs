@@ -1,6 +1,6 @@
 //! Measures the bots in this workspace against a local stand-in for Discord.
 //!
-//! `cargo run --release -p bench-runner -- <events|cache|ping|build> [runs]`, after building everything with
+//! `cargo run --release -p bench-runner -- <events|cached|cache|ping|build> [runs] [name of a bot]`, after building everything with
 //! `cargo build --release`.
 //!
 //! `compare <folder> [runs]` measures Kido's bots next to older builds of them in another folder, and fails if the
@@ -38,6 +38,11 @@ const fn bot(name: &'static str, program: &'static str, compression: Compression
     Bot { name, program, compression, env: &[] }
 }
 
+/// Without the bots that the user did not ask for.
+fn wanted(bots: Vec<Bot>, name: &str) -> Vec<Bot> {
+    bots.into_iter().filter(|bot| bot.name.to_lowercase().contains(&name.to_lowercase())).collect()
+}
+
 struct Session {
     child: Child,
     output: Lines<BufReader<ChildStdout>>,
@@ -57,7 +62,13 @@ impl Bot {
             "" => std::env::current_exe().unwrap().with_file_name(self.program),
             folder => std::path::absolute(folder).unwrap().join(self.program),
         };
-        let mut child = Command::new(program)
+        let mut command = Command::new(program);
+        // Bots in other languages are a script and the program that runs it.
+        if let Some((language, script)) = self.program.split_once(' ') {
+            command = Command::new(language);
+            command.arg(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).with_file_name("other").join(script));
+        }
+        let mut child = command
             .env(
                 "DISCORD_TOKEN",
                 concat!("MTEwMDAwMDAwMDAwMDAwMDAwMQ", ".bench1.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"),
@@ -69,9 +80,7 @@ impl Bot {
             .stdout(Stdio::piped())
             .kill_on_drop(true)
             .spawn()
-            .unwrap_or_else(|error| {
-                panic!("cannot start {}: {error}. Run `cargo build --release` first", self.program)
-            });
+            .unwrap_or_else(|error| panic!("cannot start {}: {error}. Is it built or installed?", self.program));
         let output = BufReader::new(child.stdout.take().unwrap()).lines();
         let stream = timeout(PATIENCE, discord.connect(frames)).await.expect("the bot does not connect");
         let (send, bytes) = mpsc::channel(1);
@@ -102,8 +111,8 @@ fn median(values: &mut [f64]) -> f64 {
     values[values.len() / 2]
 }
 
-async fn events(runs: usize) {
-    let bots = [
+async fn events(runs: usize, name: &str) {
+    let bots = vec![
         bot("Kido", "events-kido", Compression::ZlibStream),
         bot("Twilight", "events-twilight", Compression::ZstdStream),
         Bot {
@@ -113,6 +122,7 @@ async fn events(runs: usize) {
         },
         bot("Serenity", "events-serenity", Compression::Payload),
     ];
+    let bots = wanted(bots, name);
     let (events, messages) = Data::new().events(EVENTS);
     let size: usize = events.iter().map(|(_, data)| data.to_string().len()).sum();
     println!("{EVENTS} events, {messages} of them messages, {} bytes on average", size / EVENTS);
@@ -178,8 +188,61 @@ async fn fill_cache(bot: &Bot, folder: &str) -> Filled {
     Filled { heap: used(0), process: used(1), entries, reads }
 }
 
-async fn cache() {
-    let bots = [
+/// Events for bots that keep everything in their cache, as libraries in other languages do by default. The guilds come
+/// first, and the events are about them.
+async fn cached(runs: usize, name: &str) {
+    let bots = vec![
+        Bot {
+            env: &[("BENCH_HANDLE", "all"), ("BENCH_CACHE", "1")],
+            ..bot("Kido", "events-kido", Compression::ZlibStream)
+        },
+        bot("Seyfert", "node seyfert-events.mjs", Compression::None),
+        bot("discord.js", "node discordjs-events.mjs", Compression::None),
+        bot("discord.py", "python discordpy_events.py", Compression::ZlibStream),
+    ];
+    let bots = wanted(bots, name);
+    let mut data = Data::new();
+    let guilds: Vec<_> = (0..GUILDS).map(|index| data.guild(index)).collect();
+    let (mut events, _) = data.events(EVENTS);
+    for (number, (_, event)) in events.iter_mut().enumerate() {
+        let guild =
+            guilds.iter().find(|guild| guild["id"] == event["guild_id"]).expect("events are about these guilds");
+        let channel = guild["channels"][number % 40]["id"].clone();
+        if event.get("channel_id").is_some() {
+            event["channel_id"] = channel;
+        }
+    }
+    println!("{:20} {:>12} {:>14} {:>12}   events/s of each run", "", "events/s", "CPU µs/event", "process MiB");
+    let mut results = vec![(Vec::new(), Vec::new(), Vec::new()); bots.len()];
+    for _ in 0..runs {
+        for (bot, (rates, cpu, memory)) in bots.iter().zip(&mut results) {
+            let mut frames = Frames::new(bot.compression);
+            let env = [("BENCH_EXPECTED", &*EVENTS.to_string()), ("BENCH_GUILDS", &*GUILDS.to_string())];
+            let mut session = bot.start(&mut frames, &env).await;
+            session.line("ready").await;
+            let mut bytes = Vec::new();
+            guilds.iter().for_each(|guild| frames.event("GUILD_CREATE", guild, &mut bytes));
+            session.send.send(bytes).await.unwrap();
+            memory.push(session.line("filled").await[0] as f64 / (1024.0 * 1024.0));
+            let mut bytes = Vec::new();
+            events.iter().for_each(|(kind, data)| frames.event(kind, data, &mut bytes));
+            let start = Instant::now();
+            session.send.send(bytes).await.unwrap();
+            let used = session.line("done").await;
+            rates.push(EVENTS as f64 / start.elapsed().as_secs_f64());
+            cpu.push(used[0] as f64 / EVENTS as f64);
+            session.stop().await;
+        }
+    }
+    for (bot, (rates, cpu, memory)) in bots.iter().zip(&mut results) {
+        let all: Vec<String> = rates.iter().map(|rate| format!("{rate:.0}")).collect();
+        let (rate, cpu, memory) = (median(rates), median(cpu), median(memory));
+        println!("{:20} {rate:>12.0} {cpu:>14.2} {memory:>12.1}   {}", bot.name, all.join(" "));
+    }
+}
+
+async fn cache(name: &str) {
+    let bots = vec![
         bot("Kido", "cache-kido", Compression::ZlibStream),
         Bot {
             name: "Kido, whole members",
@@ -190,19 +253,23 @@ async fn cache() {
         bot("Serenity", "cache-serenity", Compression::Payload),
     ];
     println!("{:20} {:>9} {:>12}   guilds, channels, roles, emojis, members, users", "", "heap MiB", "process MiB");
-    for bot in &bots {
+    for bot in &wanted(bots, name) {
         let filled = fill_cache(bot, "").await;
         println!("{:20} {:>9.1} {:>12.1}   {:?}", bot.name, filled.heap, filled.process, filled.entries);
     }
 }
 
-async fn ping(runs: usize) {
-    let bots = [
+async fn ping(runs: usize, name: &str) {
+    let bots = vec![
         bot("Kido", "ping-kido", Compression::ZlibStream),
         bot("Poise", "ping-poise", Compression::Payload),
         bot("Serenity", "ping-serenity", Compression::Payload),
         bot("Twilight", "ping-twilight", Compression::ZstdStream),
+        bot("Seyfert", "node seyfert-ping.mjs", Compression::None),
+        bot("discord.js", "node discordjs-ping.mjs", Compression::None),
+        bot("discord.py", "python discordpy_ping.py", Compression::ZlibStream),
     ];
+    let bots = wanted(bots, name);
     println!("{:20} {:>9} {:>9} {:>9}   median µs of each run", "", "median µs", "p90 µs", "p99 µs");
     let mut results = vec![(Vec::new(), Vec::new()); bots.len()];
     for _ in 0..runs {
@@ -311,10 +378,22 @@ async fn compare(before: &str, runs: usize) {
     }
     for (title, env) in [("cache", &[][..]), ("cache, whole members", &[("BENCH_WHOLE", "1")][..])] {
         let bot = Bot { env, ..bot("Kido", "cache-kido", Compression::ZlibStream) };
-        let (now, before) = (fill_cache(&bot, "").await, fill_cache(&bot, before).await);
-        judge(title, "MiB", vec![now.heap], vec![before.heap]);
-        for (what, (now, before)) in ["read a guild", "read a member"].iter().zip(now.reads.iter().zip(&before.reads)) {
-            judge(what, "ns", vec![*now as f64], vec![*before as f64]);
+        let (mut now, mut old) = (Vec::new(), Vec::new());
+        for _ in 0..runs {
+            now.push(fill_cache(&bot, "").await);
+            old.push(fill_cache(&bot, before).await);
+        }
+        let all = |of: fn(&Filled) -> f64| (now.iter().map(of).collect(), old.iter().map(of).collect());
+        let (heap, old_heap) = all(|filled| filled.heap);
+        judge(title, "MiB", heap, old_heap);
+        for (place, what) in ["read a guild", "read a member"].into_iter().enumerate() {
+            let reads = |all: &[Filled]| {
+                all.iter().filter_map(|filled| Some(*filled.reads.get(place)? as f64)).collect::<Vec<_>>()
+            };
+            let (now, old) = (reads(&now), reads(&old));
+            if !now.is_empty() && !old.is_empty() {
+                judge(what, "ns", now, old);
+            }
         }
     }
     if worse {
@@ -333,11 +412,15 @@ async fn main() {
         return compare(&before, runs).await;
     }
     let runs = arguments.next().map_or(5, |runs| runs.parse().expect("the number of runs"));
+    let name = arguments.next().unwrap_or_default();
     match what.as_str() {
-        "events" => events(runs).await,
-        "cache" => cache().await,
-        "ping" => ping(runs).await,
+        "events" => events(runs, &name).await,
+        "cached" => cached(runs, &name).await,
+        "cache" => cache(&name).await,
+        "ping" => ping(runs, &name).await,
         "build" => build(runs).await,
-        _ => eprintln!("usage: bench-runner <events|cache|ping|build> [runs], or compare <folder> [runs]"),
+        _ => eprintln!(
+            "usage: bench-runner <events|cached|cache|ping|build> [runs] [name of a bot], or compare <folder> [runs]"
+        ),
     }
 }

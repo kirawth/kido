@@ -34,6 +34,27 @@ cargo kido dev
 
 This builds the bot and starts it. When you save a file, it builds again, and replaces the bot once the new one compiles. Until then, the old one keeps running. The bot gets the variables from `.env`.
 
+### Faster builds
+
+The first build compiles everything that Kido needs. After that, only your own code is compiled again, which takes a few seconds. Most of the rest is information for debuggers. These lines leave most of it out, and `cargo kido new` writes them for you:
+
+```toml title="Cargo.toml"
+[profile.dev]
+debug = "line-tables-only"
+```
+
+| | First build | After a change | Size of `target` |
+|---|---:|---:|---:|
+| Default | 89 s | 4.1 s | 1.8 GB |
+| `"line-tables-only"` | 78 s | 3.0 s | 0.9 GB |
+| `debug = false` | 69 s | 2.8 s | 0.8 GB |
+
+That is a bot with one command on a laptop with 4 cores. Errors still name the file and the line with `"line-tables-only"`, and do not with `debug = false`.
+
+- Run `cargo check` while you write. It finds the same errors without building the bot.
+- Leave out features of Kido that you do not use. `voice` brings the most, more than 100 other crates.
+- Build in release mode only for the server.
+
 ## Before you ask why it does not work
 
 ```sh

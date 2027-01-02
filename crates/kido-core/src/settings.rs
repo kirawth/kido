@@ -148,7 +148,7 @@ impl<S> Client<S> {
         };
         self.shared().settings.forget(&(T::NAME.to_owned(), guild));
         if let Some(peers) = self.peers() {
-            let changed = serde_json::to_value((T::NAME, guild))?;
+            let changed = crate::model::to_value(&(T::NAME, guild))?;
             if let Err(error) = peers.tell(CHANGED, changed).await {
                 tracing::warn!(%error, "other processes notice changed settings only after some minutes");
             }

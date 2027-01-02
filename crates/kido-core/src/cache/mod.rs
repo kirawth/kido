@@ -760,13 +760,13 @@ impl<P: Projection> Update for Keeper<P> {
     }
 
     fn get_json(&self, key: Key) -> BoxFuture<'_, Option<Value>> {
-        Box::pin(async move { serde_json::to_value(&*self.store.get(key).await?).ok() })
+        Box::pin(async move { crate::model::to_value(&*self.store.get(key).await?).ok() })
     }
 
     fn list_json(&self, scope: u64) -> BoxFuture<'_, Vec<(u64, Value)>> {
         Box::pin(async move {
             let entries = self.store.list(scope).await;
-            entries.into_iter().filter_map(|(id, entry)| Some((id, serde_json::to_value(&*entry).ok()?))).collect()
+            entries.into_iter().filter_map(|(id, entry)| Some((id, crate::model::to_value(&*entry).ok()?))).collect()
         })
     }
 

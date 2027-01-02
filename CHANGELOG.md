@@ -131,6 +131,7 @@ Faster:
 - The cache keeps each user once, however many servers they are in, and needs less for the rest: 1,000 servers with 100 whole members each take 75 MiB instead of 191. Reading a guild takes 93 ns instead of 463, because nothing is copied
 - Everything the cache keeps is updated at the same time. With a store that takes time, they waited for each other
 - Entries in Redis are in a compact format instead of JSON. A member takes 158 bytes instead of 754, a server 188 instead of 1,260. Reading is a little faster than JSON, writing takes 3.4 µs instead of 2.2. Entries in JSON can still be read
+- Kido itself builds 4% faster
 
 Fixed:
 

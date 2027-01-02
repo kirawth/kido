@@ -454,7 +454,7 @@ fn plain(option: &CommandOption, word: &str) -> Result<Value, Problem> {
         });
         let names = || option.choices.iter().map(|choice| choice.name.clone()).collect();
         return chosen
-            .and_then(|choice| serde_json::to_value(&choice.value).ok())
+            .and_then(|choice| crate::model::to_value(&choice.value).ok())
             .ok_or_else(|| Problem::NotAChoice(names()));
     }
     let limits = |value: f64| {

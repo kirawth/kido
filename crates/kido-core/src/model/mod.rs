@@ -43,7 +43,7 @@ pub use id::*;
 pub use image::*;
 pub use interaction::*;
 pub use param::Param;
-pub(crate) use parse::parse;
+pub(crate) use parse::{parse, to_value};
 pub use patch::Patch;
 pub use secret::Secret;
 pub use sku::*;
