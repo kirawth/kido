@@ -1,0 +1,43 @@
+[package]
+name = "kido-lavalink"
+description = "Plays music through Lavalink servers in Kido bots, with a queue, filters, search and several servers."
+keywords = ["discord", "bot", "kido", "lavalink", "music"]
+categories = ["api-bindings", "multimedia::audio"]
+readme = "README.md"
+documentation = "https://docs.rs/kido-lavalink"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+
+[dependencies]
+bytes.workspace = true
+fastrand.workspace = true
+futures-util.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-rustls.workspace = true
+hyper-util.workspace = true
+kido-core.workspace = true
+percent-encoding.workspace = true
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-tungstenite.workspace = true
+tracing.workspace = true
+webpki-roots.workspace = true
+
+[dev-dependencies]
+hyper = { workspace = true, features = ["server"] }
+hyper-util = { workspace = true, features = ["server"] }
+kido-core = { workspace = true, features = ["zlib"] }
+kido-test = { path = "../kido-test" }
+tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }
+
+[lints]
+workspace = true

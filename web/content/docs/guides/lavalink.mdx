@@ -1,0 +1,70 @@
+---
+title: Lavalink
+description: Play music through Lavalink servers, which go on while the bot restarts.
+---
+
+[Lavalink](https://lavalink.dev) is a separate program that finds music, decodes it and sends it to Discord. The bot only tells it what to do. `kido-lavalink` is a plugin for that, a crate of its own:
+
+```sh
+cargo add kido-lavalink
+```
+
+## Which one to use
+
+Kido also [plays sound itself](/docs/guides/voice). Both have a queue, filters and everything else that a music bot needs.
+
+| | `kido::voice` | `kido-lavalink` |
+|---|---|---|
+| Runs | in the bot | a Java program beside it, or on other machines |
+| Search | no | yes, in every source that the server has |
+| Music goes on while the bot restarts | no | yes |
+| Listening and recording | yes | no |
+
+Lavalink 4 is needed. What it can play depends on its settings and plugins. Whether you may play something is up to the rules of the source, so read them.
+
+## Set it up
+
+<include cwd meta='title="src/main.rs"'>samples/src/lavalink.rs#bot</include>
+
+The address and the password are in the `application.yml` of the server. With several servers, each new player goes to the one with the least to do. `search_with` chooses where `search` looks, and the server has to have that source. Without it, that is `ytsearch`.
+
+<Callout type="warn">
+Lavalink loads any address a user types, also those in your own network, if its source `http` is on. Switch it off in `application.yml` if you do not need it, and do not open the port of the server to the internet.
+</Callout>
+
+## Play something
+
+<include cwd>samples/src/lavalink.rs#play</include>
+
+`search` loads an address, or searches for everything else. `join` returns a `Player`, and returns the same one again if the bot is already in the channel. Everything after that is about the player:
+
+<include cwd>samples/src/lavalink.rs#skip</include>
+
+| Method | |
+|---|---|
+| `play`, `play_all`, `play_next` | Add to the end or the front of the queue |
+| `skip`, `skip_to`, `previous` | Go to another track |
+| `queue`, `move_track`, `remove`, `shuffle`, `clear` | Look at the queue and change it |
+| `history`, `current`, `position` | What was, is and how far |
+| `pause`, `resume`, `seek`, `set_volume`, `set_repeat`, `stop` | The usual buttons |
+| `lyrics` | The words, if the server has the plugin LavaLyrics |
+| `move_to` | Go on at another server |
+| `leave` | Leave the channel |
+
+## Filters
+
+<include cwd>samples/src/lavalink.rs#filters</include>
+
+There are also `equalizer`, `rotate`, `karaoke`, `tremolo`, `vibrato` and `low_pass`, and `raw` for those of plugins. `Filters::new()` takes them all away.
+
+## What happens
+
+<include cwd>samples/src/lavalink.rs#events</include>
+
+## When something goes down
+
+- **A server goes down.** Its players go on at another server, at the same point of the track. If there is no other, they wait until it is back. You can still change the queue in the meantime.
+- **The bot restarts.** With `remember`, players and queues are written to a [storage](/docs/guides/later). The server plays on for up to a minute, which `Node::wait` changes, and the bot takes over where it is. If that takes longer, the track begins again at the last point. After 15 minutes, players are forgotten. Without `remember`, the music ends with the bot.
+- **In a [cluster](/docs/guides/scaling)**, use a storage that all processes share. When a process stops, its players go on in the process that takes over the shard, with a short gap.
+
+The voice connection to Discord belongs to the bot, so there is a gap of about a second when the bot gets a new one after a restart.

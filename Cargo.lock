@@ -1363,6 +1363,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "kido-lavalink"
+version = "4.0.0"
+dependencies = [
+ "bytes",
+ "fastrand",
+ "futures-util",
+ "http-body-util",
+ "hyper",
+ "hyper-rustls",
+ "hyper-util",
+ "kido-core",
+ "kido-test",
+ "percent-encoding",
+ "rustls",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.24",
+ "tokio",
+ "tokio-tungstenite",
+ "tracing",
+ "webpki-roots 1.0.12",
+]
+
+[[package]]
 name = "kido-macros"
 version = "4.0.0"
 dependencies = [
@@ -2375,6 +2399,7 @@ dependencies = [
  "axum",
  "gyo",
  "kido",
+ "kido-lavalink",
  "kido-test",
  "serde",
  "serde_json",

@@ -17,6 +17,7 @@ mod http;
 mod landing;
 mod languages;
 mod later;
+mod lavalink;
 mod middleware;
 mod migrating;
 mod modals;

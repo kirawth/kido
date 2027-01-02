@@ -108,6 +108,7 @@ New:
 - `call.record(..)` and `call.record_mixed(..)` write what people say to files, but only of those who agreed
 - `Speaker` and `Transcriber` connect programs that speak and understand speech: `call.say(..)` and `call.transcribe(..)`
 - `call.start_stage(..)`, `ask_to_speak`, `speak_on_stage`, `let_speak`, `set_status` and `play_soundboard` do in one call what took a request with a body
+- - `kido-lavalink` is a new crate for music through [Lavalink](https://lavalink.dev) 4: search, a queue, filters, lyrics and events. When a server goes down, its players go on at another one, and they go on while the bot restarts
 
 Changed:
 
