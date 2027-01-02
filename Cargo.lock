@@ -2364,6 +2364,7 @@ dependencies = [
  "axum",
  "gyo",
  "kido",
+ "kido-test",
  "serde",
  "serde_json",
  "tokio",

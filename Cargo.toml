@@ -17,6 +17,7 @@ kido = { path = "crates/kido", version = "4.0.0", default-features = false }
 kido-core = { path = "crates/kido-core", version = "4.0.0", default-features = false }
 kido-macros = { path = "crates/kido-macros", version = "4.0.0" }
 kido-redis = { path = "crates/kido-redis", version = "4.0.0" }
+kido-test = { path = "crates/kido-test", version = "4.0.0" }
 
 bitflags = "2.9"
 bytes = "1.10"

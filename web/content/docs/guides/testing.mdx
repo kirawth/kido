@@ -13,9 +13,55 @@ Move the work of a command into a function that takes plain values and returns a
 
 ## The whole bot
 
-`start` runs a bot like `run`, but gives you a handle to it, and `api_url` sends its requests to another server. That server also tells the bot where the gateway is, so a test can play the part of Discord completely.
+`kido-test` is a Discord that runs inside your test. It has one server, users who do what people do, and it remembers what the bot changes. Put it into `Cargo.toml`:
 
-Kido's own tests [work this way](https://github.com/kirawth/kido/tree/main/crates/kido-test/src). The fake Discord they use is not published as a crate, but you are free to copy it.
+```toml
+[dev-dependencies]
+kido-test = "4"
+```
+
+<include cwd>samples/src/testing.rs#bot</include>
+
+Users are made when you name them. "owner" owns the server, and "developer" owns the bot. Each of these waits for the bot and returns its answer:
+
+| Method | Does |
+| --- | --- |
+| `mia.slash("/ban user:tom")` | Runs a slash command, typed as in Discord |
+| `mia.say("!ban tom")` | Writes a message, such as a prefix command |
+| `mia.on_user("Report", "tom")` | Runs a command from the menu of a user. `on_message` is for messages |
+| `mia.types("/tag name:ru")` | Returns what the bot suggests |
+| `answer.click("Yes")` | Clicks a button |
+| `answer.select("Role", &["artist"])` | Picks from a menu |
+| `answer.submit(&[("Name", "Mia")])` | Fills in a form |
+| `answer.next()` | Waits for what the bot shows next |
+
+Where Discord would not let the user do this, such as click a button that is off or leave out a required option, the test fails and says why. `mia.in_channel("bots")` and `mia.in_dm()` are the same user elsewhere.
+
+Afterwards, ask the server: `is_banned`, `is_member`, `roles_of`, `messages` and `direct_messages`.
+
+Events only reach the bot if it has the intent for them, and the text of messages only with the message content intent. The limits of Discord and the permissions of the bot are not checked.
+
+## How messages look
+
+`answer.expect_picture("welcome")` compares a message with the file `tests/pictures/welcome.txt`, which holds the message drawn with letters:
+
+```
+┃ # Hello
+┃ Pick a role
+<Role>
+```
+
+The test fails when the message looks different. Run it with `KIDO_PICTURES=overwrite` to write the files, and look at them before you commit them.
+
+## When Discord fails
+
+| Method | Effect |
+| --- | --- |
+| `discord.fail(500, 2)` | The next two requests get this error |
+| `discord.limit(duration)` | The next request is told to wait |
+| `discord.slow_down(duration)` | Every answer takes this long |
+| `discord.hang_up(1)` | The next request gets no answer |
+| `discord.disconnect().await` | The connection for events breaks, and the bot has to come back |
 
 ## A server for testing
 

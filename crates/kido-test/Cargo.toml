@@ -1,11 +1,17 @@
 [package]
 name = "kido-test"
-description = "A local stand-in for Discord, used by Kido's own tests."
-publish = false
+description = "A local stand-in for Discord, to test bots made with kido and other libraries."
+keywords = ["discord", "bot", "testing", "mock"]
+categories = ["development-tools::testing", "api-bindings"]
+readme = "README.md"
+documentation = "https://docs.rs/kido-test"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
 
 [dependencies]
 bytes.workspace = true

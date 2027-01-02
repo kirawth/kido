@@ -1,0 +1,7 @@
+== About you ==
+Your name
+[____]
+Favorite
+<pick>
+News
+[ ]
