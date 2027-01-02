@@ -23,6 +23,7 @@ struct Settings {
     prefix: Option<Span>,
     prefix_only: bool,
     aliases: Vec<Text>,
+    shortcuts: Vec<Text>,
     entry_point: Option<Span>,
     category: Option<Text>,
     examples: Vec<Text>,
@@ -51,6 +52,7 @@ impl Settings {
                     "prefix" => read.prefix = Some(meta.path.span()),
                     "prefix_only" => (read.prefix, read.prefix_only) = (Some(meta.path.span()), true),
                     "aliases" => read.aliases = list::<LitStr>(meta)?.into_iter().map(Text::from).collect(),
+                    "shortcuts" => read.shortcuts = list::<LitStr>(meta)?.into_iter().map(Text::from).collect(),
                     "category" => read.category = text(meta)?,
                     "examples" => read.examples = list::<LitStr>(meta)?.into_iter().map(Text::from).collect(),
                     "hidden" => read.hidden = true,
@@ -62,11 +64,8 @@ impl Settings {
                 Ok(true)
             },
             "name, description, middleware, defer, timeout, permissions, require, bot_permissions, contexts, integrations, nsfw, names, descriptions, \
-             prefix, prefix_only, aliases, entry_point, category, examples, hidden, long_description, data",
+             prefix, prefix_only, aliases, shortcuts, entry_point, category, examples, hidden, long_description, data",
         );
-        if !read.aliases.is_empty() && read.prefix.is_none() {
-            errors.add(&input.ident, "`aliases` are for the prefix version, add `prefix` as well");
-        }
         read
     }
 }
@@ -146,7 +145,7 @@ pub fn derive(input: DeriveInput) -> TokenStream {
         set.description = None;
         name
     };
-    for alias in &set.aliases {
+    for alias in set.aliases.iter().chain(&set.shortcuts) {
         alias.limit("an alias", 32, &mut errors);
         if alias.value.contains(char::is_whitespace) {
             errors.add(alias.span, "an alias cannot contain spaces");
@@ -155,7 +154,7 @@ pub fn derive(input: DeriveInput) -> TokenStream {
 
     let handler = set.shared.handler(ident, &quote!(Command));
     let Body { kind, options, parse, depth, size, subcommands, extra, .. } = body;
-    let Settings { names, descriptions, aliases, description, .. } = &set;
+    let Settings { names, descriptions, aliases, shortcuts, description, .. } = &set;
     let description = description.as_ref().map(|text| quote!(command.description = #text.into();));
     let permissions = set.permissions.as_ref().or(set.shared.require.as_ref()).map(|permissions| {
         quote_spanned!(permissions.span()=> command.default_member_permissions = ::core::option::Option::Some(#permissions);)
@@ -194,6 +193,7 @@ pub fn derive(input: DeriveInput) -> TokenStream {
         impl ::kido::command::Command for #ident {
             const NAME: &'static str = #name;
             const ALIASES: &'static [&'static str] = &[#(#aliases),*];
+            const SHORTCUTS: &'static [&'static str] = &[#(#shortcuts),*];
             const PREFIX: bool = #prefix;
             const SLASH: bool = #slash;
             const DEPTH: u8 = #depth;

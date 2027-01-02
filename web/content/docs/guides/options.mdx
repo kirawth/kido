@@ -18,10 +18,41 @@ Each field of a command is an option. Its type decides what Discord lets users e
 | `Mentionable` | A user or a role |
 | `Attachment` | A file |
 | An enum with `#[derive(Choice)]` | One of up to 25 fixed values |
+| `Vec` of any of these | Several, such as `@mia @tom` |
 
 `UserId`, `ChannelId` and the other IDs work as well. An `Option` of any of these may be left out.
 
 Discord wants required options before the others. Kido puts them in that order for you.
+
+## More than text
+
+Some types are typed as text and read by Kido. If a text does not fit, the user is told what is expected, and your command does not run.
+
+| Type | What users type |
+|---|---|
+| `Duration` | `10m`, `2h30m`, `3 days` |
+| `Timestamp` | `in 2h`, `tomorrow 18:00`, `2027-01-31 18:00`. Times are in UTC unless an offset such as `+02:00` follows |
+| `Color` | `#ff8800`, `rgb(255, 136, 0)`, `orange` |
+| `PartialEmoji` | An emoji |
+| `text::MessageLink` | A link to a message |
+| `text::InviteCode` | An invite link or its code |
+| `command::WebAddress` | An address that starts with `https://` or `http://` |
+| `command::CodeBlock` | Code between backticks |
+| `GuildId` | The ID of a server |
+
+A link can lead to a channel that the user cannot see, so check `client.permissions(..)` before you show the message.
+
+## Your own types
+
+Any type with `FromStr` becomes an option with `TextOption`. Its error is shown to the user behind the name of the option:
+
+<include cwd>samples/src/options.rs#text-option</include>
+
+## Lists
+
+<include cwd>samples/src/options.rs#list</include>
+
+Discord has no lists, so users type them into a text option of a slash command: `/give users:@mia @tom role:artist`. In a list, only mentions and IDs of users count, and no names.
 
 ## Limits
 

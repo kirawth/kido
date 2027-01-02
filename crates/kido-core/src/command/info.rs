@@ -26,8 +26,10 @@ pub struct CommandInfo {
     pub examples: &'static [&'static str],
     /// Whether lists of commands leave it out.
     pub hidden: bool,
-    /// Other names for the prefix version.
+    /// Other names for the prefix version. For a subcommand, they follow the name of its command.
     pub aliases: &'static [&'static str],
+    /// Names for the prefix version that stand for a whole subcommand.
+    pub shortcuts: &'static [&'static str],
     /// Whether it works with a prefix.
     pub prefix: bool,
     /// Whether Discord shows it.
@@ -99,6 +101,7 @@ impl CommandInfo {
             examples: &[],
             hidden: false,
             aliases: C::ALIASES,
+            shortcuts: C::SHORTCUTS,
             prefix: C::PREFIX,
             slash: C::SLASH,
             guild: None,
@@ -111,6 +114,11 @@ impl CommandInfo {
             data: Vec::new(),
             extra: None,
         }
+    }
+
+    /// The name without the command it belongs to.
+    pub(crate) fn own_name(&self) -> &str {
+        self.name.rsplit(' ').next().unwrap_or_default()
     }
 
     /// The value of this type from `#[command(data = …)]`, of this command or of the one it belongs to.

@@ -42,7 +42,7 @@ pub enum Denied {
     Cooldown(Duration),
     /// A prefix command was used without one of its subcommands. These are the full names.
     UnknownSubcommand(Vec<String>),
-    /// An argument of a prefix command does not fit.
+    /// An argument of a prefix command does not fit, or the text of an option that stands for something else.
     BadOption {
         /// How to use the command, such as `ban <user> [reason]`.
         usage: String,
@@ -95,6 +95,21 @@ pub enum Problem {
     TooShort(u32),
     /// The text has more characters than this.
     TooLong(u32),
+    /// It has another type than the option, usually because the command was changed.
+    Unexpected,
+    /// Something else, such as a text that [`OptionValue`](crate::command::OptionValue) could not read.
+    Custom(String),
+}
+
+impl Problem {
+    /// Whether the word is something else entirely, and not just a bad value.
+    pub(crate) fn is_other_kind(&self) -> bool {
+        use Problem::*;
+        matches!(
+            self,
+            NotAUser | NotARole | NotAChannel | NotMentionable | NotAnInteger | NotANumber | NotABool | NotAChoice(_)
+        )
+    }
 }
 
 impl fmt::Display for Denied {
@@ -144,6 +159,8 @@ impl fmt::Display for Problem {
             Self::TooLarge(max) => write!(f, "has to be at most {max}"),
             Self::TooShort(min) => write!(f, "needs at least {min} characters"),
             Self::TooLong(max) => write!(f, "can have at most {max} characters"),
+            Self::Unexpected => f.write_str("has an unexpected value"),
+            Self::Custom(problem) => f.write_str(problem),
         }
     }
 }

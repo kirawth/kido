@@ -325,7 +325,9 @@ async fn guild_with(permissions: &str) -> FakeDiscord {
 
 #[tokio::test]
 async fn prefix_commands_use_the_same_struct() {
-    let mut bot = start_with(guild_with("6").await, bot().command::<Greet>().prefix("!")).await;
+    let discord = guild_with("6").await;
+    discord.rest.always("GET", "/guilds/50/members/search", Reply::json(json!([])));
+    let mut bot = start_with(discord, bot().command::<Greet>().prefix("!")).await;
     // Required options come first, as in Discord.
     bot.say("!g <@9> 2 \"dark red\" and more words").await;
     let sent = bot.sent_message().await;

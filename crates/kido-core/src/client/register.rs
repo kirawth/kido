@@ -216,6 +216,7 @@ fn normal_option(option: &CommandOption) -> CommandOption {
         min_value: option.min_value.map(whole),
         max_value: option.max_value.map(whole),
         options: option.options.iter().map(normal_option).collect(),
+        item: None,
         ..option.clone()
     }
 }

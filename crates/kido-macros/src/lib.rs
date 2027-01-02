@@ -56,7 +56,8 @@ use syn::{DeriveInput, ItemFn, parse_macro_input};
 /// | `names("de" = "…")`, `descriptions("de" = "…")` | Translations |
 /// | `prefix` | Also works in messages that start with the bot's prefix |
 /// | `prefix_only` | The same, without a slash command, which does not count towards Discord's limit of 100 |
-/// | `aliases("b")` | Further names for the prefix version |
+/// | `aliases("b")` | Further names for the prefix version, also of a subcommand |
+/// | `shortcuts("pb")` | Names of their own for a subcommand in the prefix version |
 /// | `bot_permissions = Permissions::…` | What the bot needs to be allowed to do |
 /// | `category = "…"` | For lists of commands, such as a help command |
 /// | `examples("ban @mia spam")` | The same, each without a prefix |
@@ -237,4 +238,48 @@ pub fn event_fn(settings: TokenStream, function: TokenStream) -> TokenStream {
         return syn::Error::new_spanned(&function.sig, problem).into_compile_error().into();
     }
     quote::quote!(#function).into()
+}
+
+/// Makes a command option from a type that can be read from text.
+///
+/// The type needs [`FromStr`](std::str::FromStr). Users see its error as a text.
+///
+/// ```ignore
+/// #[derive(TextOption)]
+/// struct Ticket(u32);
+///
+/// impl FromStr for Ticket {
+///     type Err = &'static str;
+///
+///     fn from_str(text: &str) -> Result<Self, Self::Err> {
+///         let number = text.strip_prefix("T-").and_then(|text| text.parse().ok());
+///         number.map(Self).ok_or("has to be a ticket such as `T-15`")
+///     }
+/// }
+/// ```
+///
+/// The error follows the name of the option: "`ticket` has to be a ticket such as `T-15`."
+#[proc_macro_derive(TextOption)]
+pub fn derive_text_option(input: TokenStream) -> TokenStream {
+    let input = parse_macro_input!(input as DeriveInput);
+    let ident = &input.ident;
+    let (generics, arguments, conditions) = input.generics.split_for_impl();
+    quote::quote! {
+        #[automatically_derived]
+        impl #generics ::kido::command::OptionValue for #ident #arguments #conditions {
+            const KIND: ::kido::model::CommandOptionType = ::kido::model::CommandOptionType::String;
+
+            fn read(value: &::kido::__private::Value, _: &::kido::model::ResolvedData) -> ::core::option::Option<Self> {
+                ::kido::command::read_text(value).ok()
+            }
+
+            fn try_read(
+                value: &::kido::__private::Value,
+                _: &::kido::model::ResolvedData,
+            ) -> ::core::result::Result<Self, ::kido::denied::Problem> {
+                ::kido::command::read_text(value)
+            }
+        }
+    }
+    .into()
 }

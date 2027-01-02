@@ -10,9 +10,13 @@
 //!
 //! IDs have a method `mention`, and [`Timestamp::format`](crate::model::Timestamp::format) writes times.
 
+mod links;
+
 use std::fmt::Display;
 
 use crate::model::{ChannelId, GuildId, MessageId};
+
+pub use links::{InviteCode, MessageLink, NotALink, WebhookUrl, custom_emojis};
 
 /// Put into text to break up markup. It is not visible.
 const ZERO_WIDTH_SPACE: char = '\u{200b}';

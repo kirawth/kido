@@ -504,6 +504,7 @@ impl State {
             }
             ("POST", ["channels"]) => Ok(self.add_channel(body.clone())),
             ("GET", ["roles"]) => Ok(self.roles.values().cloned().collect()),
+            ("GET", ["roles", id]) => self.roles.get(*id).cloned().ok_or(missing(10011, "Unknown Role")),
             ("POST", ["roles"]) => {
                 let id = self.add_role(body["name"].as_str().unwrap_or("new role"), number(&body["permissions"]));
                 self.change_role(&id, body)
@@ -524,6 +525,15 @@ impl State {
                 let limit = parameter(query, "limit").and_then(|limit| limit.parse().ok()).unwrap_or(1);
                 let later = self.members.iter().filter(|(id, _)| number(&json!(id)) > number(&json!(after)));
                 Ok(later.map(|(_, member)| member.clone()).take(limit).collect())
+            }
+            ("GET", ["members", "search"]) => {
+                let start = percent_decode(parameter(query, "query").unwrap_or_default()).to_lowercase();
+                let limit = parameter(query, "limit").and_then(|limit| limit.parse().ok()).unwrap_or(1);
+                let fits = |member: &&Value| {
+                    let names = [&member["nick"], &member["user"]["username"], &member["user"]["global_name"]];
+                    names.into_iter().any(|name| text(name).to_lowercase().starts_with(&start))
+                };
+                Ok(self.members.values().filter(fits).take(limit).cloned().collect())
             }
             ("GET", ["members", id]) => self.members.get(*id).cloned().ok_or(missing(10007, "Unknown Member")),
             ("PATCH", ["members", id]) => {

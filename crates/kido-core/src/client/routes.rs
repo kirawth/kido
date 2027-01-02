@@ -6,6 +6,7 @@ use tokio::time::timeout;
 
 use super::Ending;
 use super::dispatch::catch_panic;
+use super::prefix::bad_option;
 use crate::command::{Command, CommandInfo, Complete, OptionError};
 use crate::component::Component;
 use crate::context::{AutocompleteContext, BaseContext, Context};
@@ -48,11 +49,19 @@ pub(super) struct PatternRoute<S> {
 /// Handlers by custom ID. The fixed start of the ID finds the few that can match.
 pub(super) struct Patterns<S>(HashMap<&'static str, Vec<PatternRoute<S>>>);
 
+/// What a name after a prefix stands for.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct Named {
+    pub command: &'static str,
+    /// The subcommand, for shortcuts.
+    pub path: Vec<String>,
+}
+
 /// Finds the handler for what a user did.
 pub(crate) struct Routes<S> {
     pub(super) commands: HashMap<(CommandType, &'static str), CommandRoute<S>>,
-    /// Names and aliases that work with a prefix.
-    pub(super) prefixed: HashMap<String, &'static str>,
+    /// Names, aliases and shortcuts that work with a prefix.
+    pub(super) prefixed: HashMap<String, Named>,
     pub(super) components: Patterns<S>,
     pub(super) modals: Patterns<S>,
 }
@@ -123,8 +132,8 @@ impl<S> Routes<S> {
     pub fn ignore_case(&mut self) -> Vec<String> {
         let (mut lower, mut problems) = (HashMap::new(), Vec::new());
         for (name, command) in std::mem::take(&mut self.prefixed) {
-            if let Some(other) = lower.insert(name.to_lowercase(), command).filter(|other| *other != command) {
-                let (one, two) = (command.min(other), command.max(other));
+            if let Some(other) = lower.insert(name.to_lowercase(), command.clone()).filter(|other| *other != command) {
+                let (one, two) = (command.command.min(other.command), command.command.max(other.command));
                 problems.push(format!(
                     "with `ignore_case`, `{one}` and `{two}` both use the name `{}`",
                     name.to_lowercase()
@@ -171,7 +180,13 @@ impl<S: State> Routes<S> {
             guard: |ctx| Box::pin(async { C::guard(ctx, ctx.options()?).await }),
             invoke: |ctx| {
                 Box::pin(async {
-                    let input = C::parse(ctx.options()?)?;
+                    let input = match C::parse(ctx.options()?) {
+                        Ok(input) => input,
+                        Err(OptionError { name, wrong: Some(problem), .. }) => {
+                            return ctx.tell(bad_option(&ctx, name, *problem)).await;
+                        }
+                        Err(error) => return Err(error.into()),
+                    };
                     execute(input, ctx, C::DEPTH > 0).await
                 })
             },
@@ -182,14 +197,22 @@ impl<S: State> Routes<S> {
             prefix: C::PREFIX,
             slash: C::SLASH,
         };
+        let mut names = Vec::new();
+        shortcuts(&route.info, &mut names);
         if self.commands.insert((kind, C::NAME), route).is_some() {
             return Err(format!("two commands have the name `{}`", C::NAME));
         }
-        if C::PREFIX {
-            for &name in C::ALIASES.iter().chain([&C::NAME]) {
-                if let Some(other) = self.prefixed.insert(name.to_owned(), C::NAME) {
-                    return Err(format!("the prefix commands `{other}` and `{}` both use the name `{name}`", C::NAME));
-                }
+        if !C::PREFIX {
+            if C::ALIASES.is_empty() && names.is_empty() {
+                return Ok(());
+            }
+            return Err(format!("`{}` has other names, which are for the prefix version. Add `prefix` to it", C::NAME));
+        }
+        names.extend(C::ALIASES.iter().chain([&C::NAME]).map(|name| (*name, Vec::new())));
+        for (name, path) in names {
+            if let Some(other) = self.prefixed.insert(name.to_owned(), Named { command: C::NAME, path }) {
+                let other = other.command;
+                return Err(format!("the prefix commands `{other}` and `{}` both use the name `{name}`", C::NAME));
             }
         }
         Ok(())
@@ -212,6 +235,13 @@ impl<S: State> Routes<S> {
         let (pattern, type_name) = (M::PATTERN, std::any::type_name::<M>());
         self.modals.add(PatternRoute { pattern, invoke: invoke_modal::<S, M>, type_name })
     }
+}
+
+/// Collects the shortcuts of all subcommands, with the way there.
+fn shortcuts(info: &CommandInfo, names: &mut Vec<(&'static str, Vec<String>)>) {
+    let path: Vec<_> = info.name.split(' ').skip(1).map(str::to_owned).collect();
+    names.extend(info.shortcuts.iter().map(|shortcut| (*shortcut, path.clone())));
+    info.subcommands.iter().for_each(|child| shortcuts(child, names));
 }
 
 /// Makes the checks of one handler. What its middleware returns waits in the context.

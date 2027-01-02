@@ -130,3 +130,30 @@ fn bot(token: &str) -> ClientBuilder<()> {
         .on_unknown_command(on_unknown)
 }
 // #endregion
+
+mod shortcuts {
+    use kido::prelude::*;
+
+    // #region shortcuts
+    /// Delete messages
+    #[derive(Command)]
+    #[command(prefix)]
+    enum Purge {
+        Bots(PurgeBots),
+    }
+
+    /// Delete messages of bots
+    #[derive(Command)]
+    #[command(name = "bots", aliases("b"), shortcuts("pb"))]
+    struct PurgeBots {
+        /// How many
+        count: u32,
+    }
+    // #endregion
+
+    impl<S: State> Run<S> for PurgeBots {
+        async fn run(self, _: Context<S>) -> kido::Result {
+            Ok(())
+        }
+    }
+}

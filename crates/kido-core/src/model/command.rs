@@ -33,6 +33,9 @@ object! {
         pub max_length: Option<u32>,
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         pub autocomplete: bool,
+        /// What a list holds. Discord knows no lists, so for it, this is a text.
+        #[serde(skip)]
+        pub item: Option<Box<CommandOption>>,
     }
 }
 

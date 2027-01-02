@@ -74,6 +74,8 @@ pub(super) struct PrefixRules<S> {
     pub optional: Option<Optional<S>>,
     pub mention: bool,
     pub ignore_case: bool,
+    /// Whether to ask for options that were left out.
+    pub ask_missing: bool,
     remembered: Mutex<Remembered>,
 }
 
@@ -91,6 +93,7 @@ impl<S> Default for PrefixRules<S> {
             optional: None,
             mention: false,
             ignore_case: false,
+            ask_missing: false,
             remembered: Mutex::default(),
         }
     }

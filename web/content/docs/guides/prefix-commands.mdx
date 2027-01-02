@@ -13,6 +13,27 @@ To read messages, the bot needs the **Message Content Intent** from the Develope
 
 The checks that Discord makes for a slash command are made by Kido here: permissions, the kind of place, limits and choices. [This is the order](/docs/guides/middleware#the-order).
 
+## How options are typed
+
+| Message | Meaning |
+|---|---|
+| `!warn @tom`, `!warn tom` | Users, roles and channels by mention, ID or name. If several people fit, the user picks one from a menu |
+| `!warn "tom the cat"` | Quotes keep words together. The last text option needs none |
+| `!warn` in reply to a message | The author of that message. Mention somebody to choose another person: a name after the command belongs to the next option here |
+| `!warn tom too loud` | `too` is not a number, so the optional option `times` is skipped |
+| `!warn tom --times 3 --silent` | Flags set an option by its name, in any order. `true` can be left out. Everything after `--` is text |
+| `!give @mia @tom @artist` | A `Vec` takes words as long as they fit |
+
+If the command has an `Attachment` and the message has no file, the file of the message it replies to is taken.
+
+With `.ask_missing()` on the builder, the bot asks for a required option that was left out. It shows a menu, buttons or a form, only the user can answer, and after a minute without an answer they see how to use the command.
+
+## Other names
+
+`aliases` gives a command or a subcommand further names. `shortcuts` gives a subcommand a name of its own, so `!purge bots 5`, `!purge b 5` and `!pb 5` are the same:
+
+<include cwd>samples/src/prefixes.rs#shortcuts</include>
+
 ## Only as a prefix command
 
 Discord allows 100 slash commands. With `prefix_only`, a command is not registered with Discord and does not count:

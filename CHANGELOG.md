@@ -56,6 +56,15 @@ New:
 - `kido-test` is a crate of its own: a Discord inside your tests, with users who type `/ban user:tom`, click, pick and fill in forms, a server that remembers what the bot did, messages compared as pictures, and a Discord that is slow or fails
 - `cargo kido` is a tool for the command line: `new` makes a bot that runs, `add` writes a file with a command, button, form or event, `dev` restarts the bot when a file changes, `check` finds wrong settings at Discord, and `deploy` writes files for Docker, Compose, systemd or Fly.io
 - `#[event_fn]` marks event handlers that `kido::load!` should find
+- Prefix commands take flags: `!ban tom --days 7 --silent`
+- Prefix commands find users, roles and channels by name. If several people fit, the user picks one
+- In reply to a message, a prefix command takes its author as the user, and its files
+- `Duration`, `Timestamp`, `Color`, `PartialEmoji`, `MessageLink`, `InviteCode`, `GuildId`, `WebAddress` and `CodeBlock` are option types, for slash commands too. A user types `2h30m` or `tomorrow 18:00`
+- `#[derive(TextOption)]` makes an option from your own type with `FromStr`. Users see its error
+- `Vec<Member>` and other lists are options: `!give @mia @tom artist`
+- `aliases` on subcommands, and `shortcuts("pb")` for a subcommand without the name of its command
+- `ClientBuilder::ask_missing` asks for options that were left out of a prefix command, with a menu, buttons or a form
+- `text::MessageLink`, `InviteCode`, `WebhookUrl` and `custom_emojis` find links and emoji in a text
 
 Changed:
 
@@ -74,6 +83,8 @@ Changed:
 - Middleware also runs before the suggestions for an option, which were open to everybody who sees the command. Denying shows an empty list. `BaseContext::is_autocomplete` tells the two apart, and `ClientBuilder::check_autocomplete` turns this off
 - `Defer` has the variant `Never`
 - `Component` has `write_id`, which the derive writes, instead of `custom_id`, which calls it
+- If a word of a prefix command does not fit an optional option, it goes to the next one: in `!warn tom too loud`, `too` is not the number. Before, this was an error
+- `OptionError` and `Problem` say more about a wrong option, and `OptionError` is no longer `Eq`
 
 Faster:
 

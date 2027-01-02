@@ -28,8 +28,11 @@ pub struct Inputs<'a>(pub(crate) &'a ModalData);
 impl Inputs<'_> {
     /// Reads an input.
     pub fn get<T: Input>(&self, name: &'static str) -> Result<T, OptionError> {
-        T::read(self.0.get(name), &self.0.resolved)
-            .ok_or(OptionError { name, problem: "is missing or has an unexpected value" })
+        T::read(self.0.get(name), &self.0.resolved).ok_or(OptionError {
+            name,
+            problem: "is missing or has an unexpected value",
+            wrong: None,
+        })
     }
 }
 

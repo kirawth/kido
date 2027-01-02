@@ -55,7 +55,17 @@ member.ban(&ctx).reason("Spam").await?;
 
 The methods on `http()` are all still there.
 
+### `OptionError`
+
+It can hold the reason why a text was refused, so it no longer implements `Eq`. `PartialEq` still works.
+
 ## What works differently
+
+### Optional options of prefix commands
+
+If a word does not fit an optional option, it now goes to the next option. With `times: Option<u32>` and `reason: Option<String>`, `!warn tom too loud` has no `times` and the reason "too loud". Before, the user was told that `times` has to be a number. The last option still says so.
+
+In reply to a message, the first user option is the author of that message, unless the user mentions somebody.
 
 ### The order of checks
 

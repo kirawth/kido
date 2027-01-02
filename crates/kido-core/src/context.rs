@@ -100,6 +100,8 @@ pub(crate) struct Call<S> {
     pub origin: Origin,
     pub name: Box<str>,
     pub responder: Responder,
+    /// The command with its options, if they had to be looked up first.
+    pub filled: OnceLock<Box<CommandData>>,
     /// What middleware returned, by the handler it belongs to.
     outputs: Mutex<Vec<(TypeId, Box<dyn Any + Send>)>>,
     /// Refusals that nobody hears about while several checks are tried, for each [`Any`](crate::middleware::Any)
@@ -121,8 +123,6 @@ pub(crate) enum Origin {
         message: Arc<MessageCreate>,
         /// The chosen subcommand, without options.
         chosen: Box<CommandData>,
-        /// The same with the options, once they were looked up.
-        data: OnceLock<Box<CommandData>>,
     },
 }
 
@@ -133,6 +133,7 @@ impl<S> BaseContext<S> {
             origin,
             name,
             responder: Responder::default(),
+            filled: OnceLock::new(),
             outputs: Mutex::default(),
             uses: Mutex::default(),
             trials: Mutex::default(),
@@ -348,7 +349,7 @@ impl<S> BaseContext<S> {
     }
 
     /// Answers with a text of any length. It is sent as up to five messages, cut by
-    /// [`text::split`](crate::text::split), or as the file `text.txt` if it is longer than that.
+    /// [`text::split`], or as the file `text.txt` if it is longer than that.
     pub async fn reply_long(&self, text: impl Into<String>) -> Result<Vec<Reply>> {
         let text = text.into();
         let parts = text::split(&text, 2000);
@@ -559,12 +560,15 @@ impl<S> BaseContext<S> {
     ///
     /// For a prefix command, they are only there once its checks are over.
     pub fn options(&self) -> Result<Options<'_>> {
+        if let Some(filled) = self.0.filled.get() {
+            return Ok(Options::new(filled));
+        }
         match &self.0.origin {
             Origin::Interaction(interaction) => match &interaction.data {
                 InteractionData::Command(data) | InteractionData::Autocomplete(data) => Ok(Options::new(data)),
                 _ => Err(ResponseError::NoCommand.into()),
             },
-            Origin::Message { chosen, data, .. } => Ok(Options::new(data.get().unwrap_or(chosen))),
+            Origin::Message { chosen, .. } => Ok(Options::new(chosen)),
         }
     }
 }

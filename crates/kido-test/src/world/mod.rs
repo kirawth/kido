@@ -348,15 +348,34 @@ impl<'a> User<'a> {
         self.act(2, data, None, command).await
     }
 
+    /// The ID of the user, such as for a mention.
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
     /// Writes a message and returns its ID, without waiting for the bot.
     pub async fn writes(&self, text: &str) -> String {
+        self.write(json!({ "content": text })).await
+    }
+
+    async fn write(&self, body: Value) -> String {
         self.discord.connected().await;
-        let message = self.discord.change(|state| state.write(&self.channel, &self.id, &json!({ "content": text })));
+        let message = self.discord.change(|state| state.write(&self.channel, &self.id, &body));
         message["id"].as_str().unwrap().to_owned()
     }
 
     /// Writes a message, such as a prefix command, and waits for what the bot sends to the channel.
     pub async fn say(&self, text: &str) -> Answer<'a> {
+        self.ask(text, json!({ "content": text })).await
+    }
+
+    /// Like [`say`](Self::say), in reply to a message.
+    pub async fn replies(&self, message: &str, text: &str) -> Answer<'a> {
+        let reference = json!({ "message_id": message, "channel_id": self.channel });
+        self.ask(text, json!({ "content": text, "message_reference": reference })).await
+    }
+
+    async fn ask(&self, text: &str, body: Value) -> Answer<'a> {
         self.discord.connected().await;
         let (from, intents) = {
             let state = self.discord.world.lock();
@@ -368,7 +387,7 @@ impl<'a> User<'a> {
             "the bot cannot read `{text}`. It needs the intents {}",
             if self.in_guild { "GUILD_MESSAGES and MESSAGE_CONTENT" } else { "DIRECT_MESSAGES" }
         );
-        self.writes(text).await;
+        self.write(body).await;
         self.answer(Origin::Channel(self.channel.clone()), from, text).await
     }
 

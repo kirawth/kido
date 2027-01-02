@@ -418,6 +418,13 @@ impl<S: State> ClientBuilder<S> {
         self
     }
 
+    /// Asks for options that were left out of a prefix command, with a menu, buttons or a form, instead of saying
+    /// that they are missing.
+    pub fn ask_missing(mut self) -> Self {
+        self.prefixes.ask_missing = true;
+        self
+    }
+
     /// Runs when a message has a prefix, but no command follows. It knows the commands with a similar name.
     /// Without it, such messages are ignored.
     ///

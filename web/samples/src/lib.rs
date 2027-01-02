@@ -19,6 +19,7 @@ mod middleware;
 mod migrating;
 mod modals;
 mod oauth;
+mod options;
 mod plugins;
 mod prefixes;
 mod raw;

@@ -202,6 +202,64 @@ impl Confirm {
     }
 }
 
+/// How to ask for one thing.
+pub(crate) enum Ask {
+    Menu(Vec<SelectOption>),
+    User,
+    Role,
+    Mentionable,
+    Channel(Vec<ChannelType>),
+    YesOrNo,
+    /// The name of the input.
+    Text(String),
+}
+
+/// Asks the user for a value and returns it as they would have typed it. `None` if they do not answer within a
+/// minute. The question is deleted again.
+pub(crate) async fn ask<S: State>(ctx: &BaseContext<S>, question: String, ask: Ask) -> Result<Option<String>> {
+    let ids = Ids::new(ctx);
+    let id = ids.of("pick");
+    let yes = ids.of("yes");
+    let row = match &ask {
+        Ask::Menu(options) => {
+            ActionRow::new([StringSelect::new(id, options.iter().take(25).cloned().collect::<Vec<_>>())])
+        }
+        Ask::User => ActionRow::new([UserSelect::new(id)]),
+        Ask::Role => ActionRow::new([RoleSelect::new(id)]),
+        Ask::Mentionable => ActionRow::new([MentionableSelect::new(id)]),
+        Ask::Channel(kinds) if kinds.is_empty() => ActionRow::new([ChannelSelect::new(id)]),
+        Ask::Channel(kinds) => ActionRow::new([ChannelSelect::new(id).channel_types(kinds.clone())]),
+        Ask::YesOrNo => ActionRow::new([Button::primary(yes.clone(), "Yes"), Button::primary(ids.of("no"), "No")]),
+        Ask::Text(name) => ActionRow::new([Button::primary(ids.of("open"), name)]),
+    };
+    let mut actions = ids.collect(ctx, Duration::from_secs(60));
+    let reply = ctx.reply(CreateMessage::new().content(question).component(row)).await?;
+    let mut answer = None;
+    while let Some(action) = next_of(Some(ctx.user().id), &mut actions).await? {
+        answer = match action.interaction().map(|interaction| &interaction.data) {
+            Some(InteractionData::Component(data)) => match &ask {
+                Ask::Text(name) => {
+                    let input = TextInput::new("value", TextInputStyle::Short);
+                    let form = ModalForm::new(ids.of("form"), name).child(Label::around(name, input));
+                    ComponentContext::<S>::new(action, ()).open(form).await?;
+                    continue;
+                }
+                Ask::YesOrNo => Some(if data.custom_id == yes { "yes" } else { "no" }.to_owned()),
+                _ => data.values.first().cloned(),
+            },
+            Some(InteractionData::Modal(data)) => match data.get("value") {
+                Some(ModalValue::Text(text)) => Some(text.clone()),
+                _ => None,
+            },
+            _ => None,
+        };
+        action.defer_late().await;
+        break;
+    }
+    log_failure(reply.delete().await.map_err(Into::into));
+    Ok(answer)
+}
+
 type Build<'a> = Box<dyn Fn(usize) -> BoxFuture<'a, Result<CreateMessage>> + Send + Sync + 'a>;
 type Search<'a> = Box<dyn Fn(String) -> BoxFuture<'a, Result<Option<usize>>> + Send + Sync + 'a>;
 

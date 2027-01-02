@@ -5,6 +5,7 @@ mod dispatch;
 mod peers;
 mod prefix;
 mod prefixes;
+mod reader;
 mod register;
 pub(crate) mod routes;
 mod webhook;

@@ -310,7 +310,10 @@ impl<S: State> Dispatch<S> {
                     if let Some(denied) = dispatch.refuse(&ctx).await? {
                         return ctx.tell(denied).await;
                     }
-                    if guard(&ctx).await? == Flow::Stop { Ok(()) } else { invoke(ctx).await }
+                    if guard(&ctx).await? == Flow::Stop || prefix::read_lists(&ctx).await? == Flow::Stop {
+                        return Ok(());
+                    }
+                    invoke(ctx).await
                 }))
             }
             InteractionData::Autocomplete(data) => {
