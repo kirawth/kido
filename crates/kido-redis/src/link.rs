@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use futures_util::StreamExt;
 use redis::aio::{ConnectionLike, MultiplexedConnection};
-use redis::{AsyncConnectionConfig, Client, Cmd, Pipeline, RedisError, RedisResult, Value};
+use redis::{AsyncConnectionConfig, Client, Cmd, ErrorKind, Pipeline, RedisError, RedisResult, Value, cmd};
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::{interval, sleep, timeout};
 
@@ -56,6 +56,7 @@ impl Link {
         let client = Client::open(address)?;
         let connection = match connect(&client, Duration::ZERO).await {
             Ok(connection) => Some(connection),
+            Err(error) if error.kind() == ErrorKind::InvalidClientConfig => return Err(error),
             Err(error) => {
                 tracing::warn!(%error, "cannot connect to Redis, the cache stays empty until it is there");
                 None
@@ -138,7 +139,28 @@ async fn connect(client: &Client, delay: Duration) -> RedisResult<MultiplexedCon
     let config = AsyncConnectionConfig::new()
         .set_connection_timeout(Some(CONNECT_TIMEOUT))
         .set_response_timeout(Some(RESPONSE_TIMEOUT));
-    client.get_multiplexed_async_connection_with_config(&config).await
+    let mut connection = client.get_multiplexed_async_connection_with_config(&config).await?;
+    check(&mut connection).await?;
+    Ok(connection)
+}
+
+/// Refuses servers that would fail later with errors that nobody understands.
+async fn check(connection: &mut MultiplexedConnection) -> RedisResult<()> {
+    // Whoever may not ask for it finds out later.
+    let info: String = cmd("INFO").arg("server").query_async(connection).await.unwrap_or_default();
+    let mode = info.lines().find_map(|line| line.trim().strip_prefix("redis_mode:"));
+    let problem = match mode {
+        Some("cluster") => {
+            "this is a Redis Cluster, which Kido does not support. Use one Redis server, with a replica if it must not \
+             fail"
+        }
+        Some("sentinel") => {
+            "this is a Redis Sentinel, which holds no data. Use the address of the main server, or of a proxy that \
+             always leads to it"
+        }
+        _ => return Ok(()),
+    };
+    Err((ErrorKind::InvalidClientConfig, problem).into())
 }
 
 struct Worker {
@@ -180,6 +202,9 @@ impl Worker {
                         connection = Some(new);
                     }
                     Err(error) => {
+                        if error.kind() == ErrorKind::InvalidClientConfig {
+                            tracing::error!(%error, "cannot use this Redis");
+                        }
                         tracing::debug!(%error, attempts, "cannot connect to Redis");
                         attempts += 1;
                         connecting = self.reconnect(attempts);

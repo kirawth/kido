@@ -3,12 +3,15 @@
 #![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing, reason = "a failure here is a failed test")]
 
 use std::io::Cursor;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use kido_core::client::{Client, Running};
 use kido_core::model::{ChannelId, GuildId, UserId};
+use kido_core::storage::{InMemoryStorage, Storage};
 use kido_core::voice::{
-    Call, CallEvent, Filters, Repeat, Source, SourceError, Speaker, Speech, TrackState, Transcriber, VoiceError,
+    Call, CallEvent, CallRestored, Filters, Repeat, Source, SourceError, Speaker, Speech, TrackState, Transcriber,
+    VoiceError,
 };
 use kido_test::{APPLICATION_ID, Connection, FakeDiscord, VoiceConnection, VoiceServer};
 use kodecs_opus::{Decoder, Mapping};
@@ -191,6 +194,78 @@ async fn goes_on_when_the_number_of_shards_changes() {
         assert!(matches!(events.next().await, Some(CallEvent::Reconnecting)));
         assert!(matches!(events.next().await, Some(CallEvent::Connected(CHANNEL))));
     }
+}
+
+#[tokio::test]
+async fn goes_on_after_a_restart() {
+    let storage = Arc::new(InMemoryStorage::default());
+    let sessions = std::env::temp_dir().join(format!("kido-calls-{}", fastrand::u64(..)));
+    let discord = FakeDiscord::start().await;
+    let (told, mut restored) = tokio::sync::mpsc::unbounded_channel();
+    let start = || {
+        let told = told.clone();
+        let bot = Client::builder("token").api_url(discord.rest.url()).storage(storage.clone()).voice().keep_calls();
+        bot.keep_sessions(&sessions)
+            .app_event(move |_, event: Arc<CallRestored>| {
+                let _ = told.send(event.call.clone());
+                async { Ok(()) }
+            })
+            .start()
+    };
+    let [first, second, paused] = [Song::new(0..200), Song::new(200..250), Song::new(0..100)];
+    let voice = VoiceServer::start().await;
+    let bot = start().await.unwrap();
+    let mut gateway = discord.gateway.accept_ready().await;
+    let calls = bot.client().voice();
+    let (call, _connection) = tokio::join!(calls.join(GUILD, CHANNEL), async {
+        let_in(&mut gateway, &voice).await;
+        voice.accept_ready().await
+    });
+    let call = call.unwrap();
+    call.play(first.source().named("First"));
+    call.play(Source::reader(Cursor::new(ogg(0..10))));
+    call.play(second.source());
+    call.play(paused.source()).pause();
+    call.set_repeat(Repeat::All);
+    let heard = marks(&voice, 40).await;
+    bot.client().stop();
+    let stopping = tokio::spawn(bot.wait());
+    while gateway.next().await.is_ok() {}
+    stopping.await.unwrap().unwrap();
+    let records = storage.list("calls").await.unwrap();
+    assert!(!records[0].1.text.contains("song"), "{records:?}");
+
+    // Discord still has the bot in the channel, and only a new arrival gets a voice server.
+    let bot = start().await.unwrap();
+    let mut gateway = discord.gateway.accept().await;
+    gateway.hello(Duration::from_secs(41)).await;
+    gateway.expect(6).await;
+    gateway.dispatch("RESUMED", json!({})).await;
+    assert_eq!(gateway.expect(4).await["d"]["channel_id"], Value::Null);
+    place(&mut gateway, None).await;
+    assert_eq!(let_in(&mut gateway, &voice).await["channel_id"], "6");
+    let _connection = voice.accept_ready().await;
+    let call = restored.recv().await.unwrap();
+    let on = marks(&voice, 1).await[0];
+    let last = heard[heard.len() - 1];
+    // It played on until Discord had said goodbye.
+    assert!((last..last + 150).contains(&on), "{on} comes after {last}");
+    let names: Vec<_> = call.tracks().iter().map(|track| track.name().map(str::to_owned)).collect();
+    assert_eq!((names, call.repeat()), (vec![Some("First".to_owned()), None, None], Repeat::All));
+    call.skip();
+    assert_eq!(call.tracks()[1].state(), TrackState::Queued);
+
+    // A call that is over does not come back.
+    call.leave().await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !storage.list("calls").await.unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+    drop(bot);
+    let _ = std::fs::remove_file(sessions);
 }
 
 #[tokio::test]

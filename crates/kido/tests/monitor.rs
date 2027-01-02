@@ -201,10 +201,10 @@ async fn errors_go_to_a_channel_once() {
             && text.contains("in `act`\n```\nthe \"database\" is gone\n```\n-# server 50, shard 0"),
         "{text}"
     );
-    assert!(!text.contains(MIA));
+    assert!(!text.contains("<@") && !text.contains("user"), "nobody has to know who it was: {text}");
     assert_eq!(sent["allowed_mentions"]["parse"], json!([]));
     sleep(Duration::from_millis(100)).await;
-    assert_eq!(bot.discord.rest.received("POST", "/channels/77/messages").len(), 1);
+    assert!(bot.discord.rest.received("POST", "/channels/77/messages").is_empty(), "the same error is told once");
     bot.stop().await;
 }
 

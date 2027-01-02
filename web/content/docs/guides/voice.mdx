@@ -141,4 +141,15 @@ A bot joins a stage as part of the audience.
 
 ## Several processes
 
-In a [cluster](/docs/guides/scaling), only the process that runs the shard of a guild can join its channels. In the others, `join` returns `VoiceError::WrongProcess`. A call ends when its process does.
+In a [cluster](/docs/guides/scaling), only the process that runs the shard of a guild can join its channels. In the others, `join` returns `VoiceError::WrongProcess`. 
+
+## After a restart
+
+A call ends when its process does. With `keep_calls`, the bot comes back into the channel and goes on where it was, with its queue, filters and settings. In a cluster, another process does this, also after a crash.
+
+<include cwd>samples/src/voice.rs#keep</include>
+
+This needs a [storage](/docs/guides/later) that outlives the bot, such as a file or Redis. What is in it is encrypted. After a crash, up to five seconds of music are heard again.
+
+Only files and addresses can come back, and a file has to be there on the other machine as well. Readers are left out. `Source::named` gives a track a name that comes back with it, as `track.name()`. Calls that ended more than 15 minutes ago stay over.
+

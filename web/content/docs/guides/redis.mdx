@@ -52,5 +52,5 @@ The bot goes on without its cache and without cooldowns: reads find nothing, and
 ## Limits
 
 - Bots that share a Redis need different prefixes.
-- Redis Cluster is not supported.
+- Redis Cluster is not supported, and neither is the address of a Redis Sentinel. `Redis::connect` fails with a message that says so. Use one server, and give the address of the main one or of a proxy such as HAProxy that always leads to it.
 - Do not let two bots with different versions of a projection use the same prefix. Entries that cannot be read count as missing.

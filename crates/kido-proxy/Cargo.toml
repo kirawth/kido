@@ -1,0 +1,29 @@
+[package]
+name = "kido-proxy"
+description = "One rate limit for all programs that send requests to Discord with the same bot."
+keywords = ["discord", "bot", "proxy", "rate-limit", "http"]
+categories = ["command-line-utilities", "web-programming::http-server"]
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+
+[dependencies]
+bytes.workspace = true
+http-body-util.workspace = true
+hyper = { workspace = true, features = ["server"] }
+hyper-util = { workspace = true, features = ["server", "server-auto"] }
+kido-core.workspace = true
+percent-encoding.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+
+[dev-dependencies]
+kido-test = { path = "../kido-test" }
+serde_json.workspace = true
+
+[lints]
+workspace = true

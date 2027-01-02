@@ -42,7 +42,7 @@
 //!
 //! # What it needs
 //!
-//! Redis 6 or later, or Valkey. Redis Cluster is not supported. Entries are stored in a compact format of their own under
+//! Redis 6 or later, or Valkey. Redis Cluster is not supported, and [`Redis::connect`] says so. Entries are stored in a compact format of their own under
 //! `<prefix>:<type>:`. The type is the full path of the projection, so renaming or moving it leaves the
 //! old entries behind, and so does adding or removing both the limit and the time of its policy.
 //! Entries without a time stay until something deletes them.
@@ -83,8 +83,8 @@ impl Redis {
     /// Connects to an address like `redis://user:password@host:6379/0`. With the feature `tls`,
     /// `rediss://` encrypts the connection.
     ///
-    /// Only an address that makes no sense is an error. If Redis cannot be reached, the cache is empty
-    /// until it can.
+    /// An address that makes no sense is an error, and so is one of a Redis Cluster or a Redis Sentinel. If Redis
+    /// cannot be reached, the cache is empty until it can.
     pub async fn connect(address: &str) -> Result<Self, RedisError> {
         Ok(Self { link: Link::connect(address).await?, prefix: "kido".into(), held: None })
     }

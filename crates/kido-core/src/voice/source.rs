@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use kodecs_opus::{Decoder as OpusDecoder, Mapping};
+use serde::{Deserialize, Serialize};
 use tokio::fs::File;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeekExt, BufReader};
 use tokio::process::{Child, ChildStdout, Command};
@@ -72,7 +73,10 @@ impl From<std::io::Error> for SourceError {
 ///
 /// Ogg files with Opus, which is what Discord itself uses, go out as they are. Together with WAV files in 48 kHz they
 /// need nothing else. For all other formats, [FFmpeg](https://ffmpeg.org) has to be installed on the machine.
-pub struct Source(Kind);
+pub struct Source {
+    kind: Kind,
+    pub(super) name: Option<Arc<str>>,
+}
 
 enum Kind {
     File(PathBuf),
@@ -84,9 +88,27 @@ enum Kind {
     Spent,
 }
 
+/// What can be played again, also by another process.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(super) enum Origin {
+    File(PathBuf),
+    Url(String),
+    PublicUrl(String),
+}
+
+impl From<Origin> for Source {
+    fn from(origin: Origin) -> Self {
+        Self::new(match origin {
+            Origin::File(path) => Kind::File(path),
+            Origin::Url(url) => Kind::Url(url),
+            Origin::PublicUrl(url) => Kind::PublicUrl(url),
+        })
+    }
+}
+
 impl fmt::Debug for Source {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match &self.0 {
+        match &self.kind {
             Kind::File(path) => f.debug_tuple("File").field(path).finish(),
             // Addresses often have a key in them.
             Kind::Url(_) | Kind::PublicUrl(_) => f.write_str("Url(..)"),
@@ -97,9 +119,34 @@ impl fmt::Debug for Source {
 }
 
 impl Source {
+    fn new(kind: Kind) -> Self {
+        Self { kind, name: None }
+    }
+
+    /// Gives it a name, such as the title of a song. [`Track::name`](super::Track::name) returns it.
+    #[must_use]
+    pub fn named(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into().into());
+        self
+    }
+
+    pub(super) fn name(&self) -> Option<Arc<str>> {
+        self.name.clone()
+    }
+
+    /// `None` for readers, which are gone once they were played.
+    pub(super) fn origin(&self) -> Option<Origin> {
+        match &self.kind {
+            Kind::File(path) => Some(Origin::File(path.clone())),
+            Kind::Url(url) => Some(Origin::Url(url.clone())),
+            Kind::PublicUrl(url) => Some(Origin::PublicUrl(url.clone())),
+            Kind::Reader(_) | Kind::Pcm(_) | Kind::Spent => None,
+        }
+    }
+
     /// A sound file, or the sound of a video file.
     pub fn file(path: impl Into<PathBuf>) -> Self {
-        Self(Kind::File(path.into()))
+        Self::new(Kind::File(path.into()))
     }
 
     /// A file or radio station at an `http` or `https` address. Needs FFmpeg.
@@ -107,7 +154,7 @@ impl Source {
     /// Do not pass on addresses from users. They could lead into the network that the bot runs in.
     /// [`Source::public_url`] is made for that.
     pub fn url(url: impl Into<String>) -> Self {
-        Self(Kind::Url(url.into()))
+        Self::new(Kind::Url(url.into()))
     }
 
     /// A file or radio station at an address from a user. Fails with [`SourceError::Private`] if the address, or one that
@@ -116,27 +163,27 @@ impl Source {
     /// Kido downloads it, and only hands the content to FFmpeg, if it needs that at all. Playlists (`.m3u8`) do not work,
     /// and seeking downloads the beginning once more.
     pub fn public_url(url: impl Into<String>) -> Self {
-        Self(Kind::PublicUrl(url.into()))
+        Self::new(Kind::PublicUrl(url.into()))
     }
 
     /// Whatever a reader delivers, in the same formats as files. It is read while it plays, and cannot seek.
     pub fn reader(reader: impl AsyncRead + Send + Unpin + 'static) -> Self {
-        Self(Kind::Reader(Box::new(reader)))
+        Self::new(Kind::Reader(Box::new(reader)))
     }
 
     /// Plain samples: 48 kHz, 16-bit signed little-endian, left and right in turn. For sound that the bot makes
     /// itself, such as speech. It cannot seek.
     pub fn pcm(reader: impl AsyncRead + Send + Unpin + 'static) -> Self {
-        Self(Kind::Pcm(Box::new(reader)))
+        Self::new(Kind::Pcm(Box::new(reader)))
     }
 
     pub(super) fn can_seek(&self) -> bool {
-        matches!(self.0, Kind::File(_) | Kind::Url(_) | Kind::PublicUrl(_))
+        matches!(self.kind, Kind::File(_) | Kind::Url(_) | Kind::PublicUrl(_))
     }
 
     /// Starts to read from a point in time.
     pub(super) async fn open(&mut self, at: Duration) -> Result<Decoder, SourceError> {
-        match &mut self.0 {
+        match &mut self.kind {
             Kind::File(path) => {
                 let mut file = File::open(&*path).await?;
                 let prefix = read_prefix(&mut file).await?;
@@ -172,7 +219,7 @@ impl Source {
                 Ok(Decoder::Ffmpeg(Ffmpeg::start(&options.concat(), &formats, url.as_str().into(), at, None)?))
             }
             Kind::PublicUrl(url) => open_reader(Box::new(download(url, is_public).await?), at).await,
-            Kind::Pcm(_) | Kind::Reader(_) | Kind::Spent => match std::mem::replace(&mut self.0, Kind::Spent) {
+            Kind::Pcm(_) | Kind::Reader(_) | Kind::Spent => match std::mem::replace(&mut self.kind, Kind::Spent) {
                 Kind::Pcm(reader) => Ok(Decoder::Pcm(Pcm::new(reader, Format::Int16, 2))),
                 Kind::Reader(reader) => open_reader(reader, at).await,
                 _ => Err(SourceError::Invalid("a reader can only be played once")),

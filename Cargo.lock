@@ -1397,6 +1397,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "kido-proxy"
+version = "4.0.0"
+dependencies = [
+ "bytes",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "kido-core",
+ "kido-test",
+ "percent-encoding",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "kido-redis"
 version = "4.0.0"
 dependencies = [

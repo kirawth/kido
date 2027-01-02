@@ -6,17 +6,19 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use kodecs_opus::{Application, Encoder};
+use serde::{Deserialize, Serialize};
 use thread_priority::ThreadPriority;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
+use tokio::time::timeout;
 
 use super::call::{Call, Shared};
 use super::dave::SILENCE;
 use super::filters::Filters;
 use super::lock;
 use super::queue::{Entry, Queue, Repeat, Turn};
-use super::source::{FRAME_TIME, Frame, RATE, Source, SourceError};
+use super::source::{Decoder, FRAME_TIME, Frame, Origin, RATE, Source, SourceError};
 
 /// Frames that are read ahead, one second.
 const AHEAD: usize = 50;
@@ -28,6 +30,8 @@ const TAIL: u8 = 5;
 const ARRIVAL: Duration = Duration::from_secs(1);
 /// If the computer was busy or asleep for longer than this, there is no point in catching up.
 const HOPELESS: Duration = Duration::from_millis(200);
+/// How long a track that goes on after a restart looks for its place.
+const LOOKING: Duration = Duration::from_secs(10);
 const BITRATE: u32 = 96_000;
 const LARGEST_PACKET: usize = 1_275;
 
@@ -43,6 +47,9 @@ pub(super) struct Shape {
     pub wanted: watch::Sender<bool>,
     pub seek: watch::Sender<Seek>,
     pub can_seek: bool,
+    name: Option<Arc<str>>,
+    /// Where it comes from, if it can be played again.
+    origin: Option<Origin>,
     pub started: AtomicBool,
     pub paused: AtomicBool,
     /// Bits of an `f32`.
@@ -56,6 +63,8 @@ pub(super) struct Seek {
     /// Frames from before a seek have a lower number.
     pub number: u32,
     pub to: Duration,
+    /// Goes to the start if nothing comes from there. A radio station has no such place.
+    pub or_start: bool,
 }
 
 /// Where a track is in its life.
@@ -100,6 +109,11 @@ impl Track {
         }
     }
 
+    /// The name from [`Source::named`].
+    pub fn name(&self) -> Option<&str> {
+        self.0.name.as_deref()
+    }
+
     /// How far it has played.
     pub fn position(&self) -> Duration {
         Duration::from_millis(self.0.position.load(Ordering::Relaxed))
@@ -138,7 +152,7 @@ impl Track {
         if !self.0.can_seek {
             return Err(SourceError::CannotSeek);
         }
-        self.0.seek.send_modify(|seek| *seek = Seek { number: seek.number.wrapping_add(1), to });
+        self.0.seek.send_modify(|seek| *seek = Seek { number: seek.number.wrapping_add(1), to, or_start: false });
         self.0.position.store(to.as_millis() as u64, Ordering::Relaxed);
         Ok(())
     }
@@ -261,6 +275,8 @@ impl Player {
             wanted: watch::Sender::new(false),
             seek: watch::Sender::default(),
             can_seek: source.can_seek(),
+            name: source.name(),
+            origin: source.origin(),
             started: AtomicBool::new(false),
             paused: AtomicBool::new(false),
             volume: AtomicU32::new(1f32.to_bits()),
@@ -291,6 +307,47 @@ impl Player {
     }
 }
 
+/// Opens a source, and reads until there is sound.
+async fn begin(source: &mut Source, at: Duration) -> Result<(Decoder, Option<Frame>), SourceError> {
+    let mut decoder = source.open(at).await?;
+    let first = decoder.next().await?;
+    Ok((decoder, first))
+}
+
+/// What a call plays and how, so that another process can go on with it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(super) struct Playing {
+    tracks: Vec<Saved>,
+    repeat: Repeat,
+    filters: Filters,
+    fade: usize,
+    background: f32,
+    pauses_alone: bool,
+    leave_after: Option<Duration>,
+    bitrate: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Saved {
+    origin: Origin,
+    name: Option<Arc<str>>,
+    is_paused: bool,
+    volume: f32,
+    position: Duration,
+}
+
+impl Playing {
+    /// Whether only the positions are others.
+    pub fn has_same_queue(&self, other: &Self) -> bool {
+        let without = |playing: &Self| {
+            let mut playing = playing.clone();
+            playing.tracks.iter_mut().for_each(|track| track.position = Duration::ZERO);
+            playing
+        };
+        without(self) == without(other)
+    }
+}
+
 /// Reads a source and keeps some frames ready. Starts again after each seek, until the entry is dropped.
 async fn read_ahead(mut source: Source, track: Track, chunks: mpsc::Sender<Chunk>) {
     let (mut seeks, mut wanted) = (track.0.seek.subscribe(), track.0.wanted.subscribe());
@@ -298,11 +355,23 @@ async fn read_ahead(mut source: Source, track: Track, chunks: mpsc::Sender<Chunk
         if wanted.wait_for(|&wanted| wanted).await.is_err() {
             return;
         }
-        let Seek { number: seek, to } = *seeks.borrow_and_update();
+        let Seek { number: seek, mut to, or_start } = *seeks.borrow_and_update();
         let reading = async {
-            let mut decoder = source.open(to).await?;
+            let mut opening = Box::pin(async { begin(&mut source, to).await });
+            let begun = if or_start { timeout(LOOKING, &mut opening).await } else { Ok(opening.as_mut().await) };
+            drop(opening);
+            let (mut decoder, mut first) = match begun {
+                Ok(begun) => begun?,
+                Err(_) => {
+                    to = Duration::ZERO;
+                    begin(&mut source, to).await?
+                }
+            };
             let mut position = to;
-            while let Some(frame) = decoder.next().await? {
+            while let Some(frame) = match first.take() {
+                Some(frame) => Some(frame),
+                None => decoder.next().await?,
+            } {
                 position += FRAME_TIME;
                 if chunks.send(Chunk { seek, frame: Some(frame), position }).await.is_err() {
                     break;
@@ -468,6 +537,54 @@ impl Sender {
 
 /// Playing sound.
 impl Call {
+    pub(super) fn playing(&self) -> Playing {
+        let player = &self.0.player;
+        let queue = lock(&player.queue);
+        let tracks = queue.entries.iter().filter_map(|Entry { track, .. }| {
+            Some(Saved {
+                origin: track.0.origin.clone()?,
+                name: track.0.name.clone(),
+                is_paused: track.0.paused.load(Ordering::Relaxed),
+                volume: track.volume(),
+                position: track.position(),
+            })
+        });
+        Playing {
+            tracks: tracks.collect(),
+            repeat: queue.repeat,
+            filters: queue.filters.clone(),
+            fade: queue.fade,
+            background: queue.background,
+            pauses_alone: queue.pauses_alone,
+            leave_after: self.0.alone.borrow().leave_after,
+            bitrate: player.bitrate.load(Ordering::Relaxed),
+        }
+    }
+
+    /// Goes on with what a call played before.
+    pub(super) fn play_again(&self, playing: Playing) {
+        let Playing { tracks, repeat, filters, fade, background, pauses_alone, leave_after, bitrate } = playing;
+        self.0.player.change(|queue| {
+            (queue.repeat, queue.filters, queue.fade) = (repeat, filters, fade);
+            (queue.background, queue.pauses_alone) = (background, pauses_alone);
+        });
+        self.leave_when_alone(leave_after);
+        self.set_bitrate(bitrate);
+        for Saved { origin, name, is_paused, volume, position } in tracks {
+            let mut source = Source::from(origin);
+            source.name = name;
+            self.0.player.add(&self.0, source, |queue, entry| {
+                let track = &entry.track;
+                track.set_volume(volume);
+                track.0.paused.store(is_paused, Ordering::Relaxed);
+                track.0.position.store(position.as_millis() as u64, Ordering::Relaxed);
+                let or_start = !position.is_zero();
+                track.0.seek.send_modify(|seek| *seek = Seek { number: seek.number, to: position, or_start });
+                queue.entries.push_back(entry);
+            });
+        }
+    }
+
     /// Plays something, after everything that was added before.
     ///
     /// ```no_run

@@ -982,6 +982,17 @@ impl<S: State> ClientBuilder<S> {
         self
     }
 
+    /// Like [`on_stop`](Self::on_stop), but before everything that was added until now.
+    #[cfg(feature = "voice")]
+    pub(crate) fn on_stop_first<F, Fut>(mut self, hook: F) -> Self
+    where
+        F: FnOnce(Client<S>) -> Fut + Send + 'static,
+        Fut: Future<Output = Result> + Send + 'static,
+    {
+        self.stop_hooks.insert(0, Box::new(move |client| Box::pin(hook(client))));
+        self
+    }
+
     /// Everything here would silently do nothing.
     fn check_without_gateway(&mut self) {
         let over_http = |kind: &EventKind| *kind == InteractionCreate::KIND || EventKind::WEBHOOK.contains(kind);

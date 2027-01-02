@@ -90,6 +90,7 @@ Take Serenity or Poise if you want the largest community, the most answers onlin
 | [`kido-redis`](crates/kido-redis) | The cache in Redis and several processes, through the feature `redis` of `kido` |
 | [`gyo`](crates/gyo) | The developer console |
 | [`kido-lavalink`](crates/kido-lavalink) | Music through Lavalink servers |
+| [`kido-proxy`](crates/kido-proxy) | One rate limit for several programs with the same bot |
 
 Kido needs Rust 1.89 or newer, or 1.94 for voice, and runs on Tokio.
 

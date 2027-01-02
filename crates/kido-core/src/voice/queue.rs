@@ -2,9 +2,9 @@
 
 use std::collections::VecDeque;
 use std::sync::atomic::Ordering;
-use std::time::Duration;
 
 use kodecs_opus::Decoder as OpusDecoder;
+use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 
@@ -21,7 +21,7 @@ const DUCKING: f32 = 0.1;
 /// What happens with a track that has played to its end. For [`Call::set_repeat`](super::Call::set_repeat).
 ///
 /// Readers can only be played once, so they are not repeated.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum Repeat {
     /// It is over, and the next one begins.
@@ -176,7 +176,7 @@ impl Entry {
     /// Lets it begin once more from the start, when it is its turn again.
     fn restart(&mut self) {
         let track = &self.track.0;
-        track.seek.send_modify(|seek| *seek = Seek { number: seek.number.wrapping_add(1), to: Duration::ZERO });
+        track.seek.send_modify(|seek| *seek = Seek { number: seek.number.wrapping_add(1), ..Seek::default() });
         track.started.store(false, Ordering::Relaxed);
         track.paused.store(false, Ordering::Relaxed);
         track.position.store(0, Ordering::Relaxed);

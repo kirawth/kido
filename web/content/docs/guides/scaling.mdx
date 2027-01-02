@@ -103,6 +103,19 @@ They arrive at the process that has the shard of their server. If interactions c
 
 The processes agree on the number that Discord recommended to the first of them. They keep it until all of them have been stopped for a day, even if Discord would recommend more by then. To change it, set `.shards(n)` and update as above. Processes with different numbers each run a full set of their own, so for a while events arrive twice.
 
+## Together with other programs
+
+A cluster counts its requests in Redis. A dashboard or a script in another language does not know about that, so Discord may refuse requests of both. Let all of them go through one proxy:
+
+```sh
+cargo install kido-proxy
+kido-proxy 127.0.0.1:8080
+```
+
+Programs then use `http://127.0.0.1:8080/api/v10` instead of `https://discord.com/api/v10`. In Kido that is `.api_url(..)`. They send their own token as before, and the proxy waits for the rate limits of each. If that takes longer than ten seconds, it answers with status 429 itself.
+
+Nothing is encrypted on the way to the proxy. Only listen where nobody else can reach it. `/live` answers health checks.
+
 ## Without Redis
 
 `Cluster` takes anything that implements [`Hub`](https://docs.rs/kido/latest/kido/cluster/trait.Hub.html). Tests for your own are in `kido_core::cluster::conformance`.

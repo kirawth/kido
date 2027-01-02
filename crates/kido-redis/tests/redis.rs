@@ -1,7 +1,7 @@
 //! Tests against a real Redis at `REDIS_URL`, for example from `docker run -p 6379:6379 redis`. Without
 //! it they do nothing.
 
-#![allow(clippy::unwrap_used, clippy::panic, reason = "a failure here is a failed test")]
+#![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing, reason = "a failure here is a failed test")]
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime};
@@ -14,6 +14,7 @@ use kido_core::switches::{Place, SwitchStore};
 use kido_core::{cluster, cooldown};
 use kido_redis::{Redis, RedisStore};
 use redis::AsyncCommands;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 
@@ -246,6 +247,42 @@ async fn starts_without_redis() {
     store.set(vec![(key(1, 1), note(1))]).await;
     assert_eq!(store.get(key(1, 1)).await, None);
     assert!(Redis::connect("not an address").await.is_err());
+}
+
+/// A server that answers every command, and `INFO` with this mode.
+async fn in_mode(mode: &'static str) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("redis://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        loop {
+            let (mut client, _) = listener.accept().await.unwrap();
+            tokio::spawn(async move {
+                let mut received = [0; 4096];
+                while let Ok(length @ 1..) = client.read(&mut received).await {
+                    let text = String::from_utf8_lossy(&received[..length]).into_owned();
+                    for command in text.split('*').skip(1) {
+                        let info = format!("# Server\r\nredis_version:8.0.0\r\nredis_mode:{mode}\r\n");
+                        let answer = if command.contains("INFO\r\n") {
+                            format!("${}\r\n{info}\r\n", info.len())
+                        } else {
+                            "+OK\r\n".to_owned()
+                        };
+                        client.write_all(answer.as_bytes()).await.unwrap();
+                    }
+                }
+            });
+        }
+    });
+    address
+}
+
+#[tokio::test]
+async fn says_which_servers_do_not_work() {
+    for (mode, words) in [("cluster", "Redis Cluster"), ("sentinel", "Redis Sentinel")] {
+        let error = Redis::connect(&in_mode(mode).await).await.unwrap_err().to_string();
+        assert!(error.contains(words), "{error}");
+    }
+    Redis::connect(&in_mode("standalone").await).await.unwrap();
 }
 
 #[tokio::test]

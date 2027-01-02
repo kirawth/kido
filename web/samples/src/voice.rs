@@ -37,6 +37,31 @@ mod main {
     // #endregion
 }
 
+mod keep {
+    use std::sync::Arc;
+
+    use kido::client::ClientBuilder;
+    use kido::prelude::*;
+    use kido::storage::FileStorage;
+    use kido::voice::CallRestored;
+
+    pub fn bot(token: String) -> kido::Result<ClientBuilder<()>> {
+        // #region keep
+        let bot = Client::builder(token)
+            .storage(FileStorage::open("bot.data")?)
+            .voice()
+            .keep_calls()
+            .app_event(async |_: Client, event: Arc<CallRestored>| {
+                let playing = event.call.tracks();
+                let title = playing.first().and_then(|track| track.name());
+                println!("back in {} with {title:?}", event.call.guild());
+                Ok(())
+            });
+        // #endregion
+        Ok(bot)
+    }
+}
+
 mod player {
     use std::time::Duration;
 

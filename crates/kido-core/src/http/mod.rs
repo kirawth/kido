@@ -36,7 +36,7 @@ pub use hyper::{Method, StatusCode};
 
 pub use error::{DiscordError, FieldError, HttpError};
 pub use paged::Paged;
-pub use raw::{Raw, RawRequest};
+pub use raw::{Answer, Raw, RawRequest};
 pub use request::{Request, Search};
 pub use user::UserHttp;
 
@@ -44,7 +44,7 @@ use crate::cluster::AnyHub;
 use crate::model::Secret;
 use crate::model::body::AllowedMentions;
 use crate::monitor;
-use ratelimit::RateLimiter;
+use ratelimit::{Permit, RateLimiter};
 use request::Parts;
 pub(crate) use request::{Builder, encode};
 use route::Route;
@@ -269,6 +269,15 @@ impl Http {
         UserHttp(self.authorized_with("Bearer", access_token.expose()))
     }
 
+    /// A client that sends this as `Authorization`, such as `Bot <token>`. Nothing is sent if it is empty.
+    ///
+    /// It shares the connections of this one. Keep it for as long as you use the token, because it remembers its rate
+    /// limits.
+    pub fn with_authorization(&self, authorization: &Secret) -> Self {
+        let (scheme, credentials) = authorization.expose().split_once(' ').unwrap_or_default();
+        self.authorized_with(scheme, credentials)
+    }
+
     /// The same settings and connections with other credentials and their own rate limits.
     pub(crate) fn authorized_with(&self, scheme: &str, credentials: &str) -> Self {
         let inner = &self.0;
@@ -314,13 +323,7 @@ impl Http {
         let mut retry = 0;
         loop {
             let asked = Instant::now();
-            let permit = self.0.limiter.acquire(&parts.method, &parts.route, parts.low_priority);
-            let permit = match parts.longest_wait {
-                Some(longest) => {
-                    tokio::time::timeout(longest, permit).await.map_err(|_| HttpError::WaitedTooLong(longest))??
-                }
-                None => permit.await?,
-            };
+            let permit = self.permit(parts).await?;
             monitor::limited(asked.elapsed());
             let sent = Instant::now();
             let result = self.attempt(parts).await;
@@ -328,14 +331,7 @@ impl Http {
             if let Ok((status, ..)) = &result {
                 span.record("status", status.as_u16());
             }
-            if let Some(observer) = &self.0.observer {
-                observer(&RequestInfo {
-                    method: &parts.method,
-                    route: &parts.route.template,
-                    status: result.as_ref().ok().map(|answer| answer.0),
-                    duration: sent.elapsed(),
-                });
-            }
+            self.observe(parts, &result, sent);
             let error = match result {
                 Ok((status, headers, body)) => {
                     let limited = permit.finish(status, &headers, &body).err();
@@ -370,6 +366,48 @@ impl Http {
             tracing::debug!(route = %parts.route.template, %error, ?wait, "request failed, trying again");
             tokio::time::sleep(wait).await;
             retry += 1;
+        }
+    }
+
+    /// Waits for room in the rate limits.
+    async fn permit<'a>(&'a self, parts: &'a Parts) -> Result<Permit<'a>, HttpError> {
+        let permit = self.0.limiter.acquire(&parts.method, &parts.route, parts.low_priority);
+        match parts.longest_wait {
+            Some(longest) => {
+                tokio::time::timeout(longest, permit).await.map_err(|_| HttpError::WaitedTooLong(longest))?
+            }
+            None => permit.await,
+        }
+    }
+
+    fn observe(&self, parts: &Parts, result: &Result<(StatusCode, HeaderMap, Bytes), Failure>, sent: Instant) {
+        if let Some(observer) = &self.0.observer {
+            observer(&RequestInfo {
+                method: &parts.method,
+                route: &parts.route.template,
+                status: result.as_ref().ok().map(|answer| answer.0),
+                duration: sent.elapsed(),
+            });
+        }
+    }
+
+    /// Sends a request and returns what Discord says to it, also if that is an error. Only repeats it after a rate
+    /// limit, because Discord has done nothing then.
+    async fn answer(&self, parts: &Parts) -> Result<Answer, HttpError> {
+        let mut retry = 0;
+        loop {
+            let permit = self.permit(parts).await?;
+            let sent = Instant::now();
+            let result = self.attempt(parts).await;
+            self.observe(parts, &result, sent);
+            let (status, headers, body) = result.map_err(|failure| failure.error)?;
+            let limited = permit.finish(status, &headers, &body).err();
+            self.0.limiter.share(&parts.route, status, &headers, limited.as_ref()).await;
+            if limited.is_some_and(|limited| !limited.too_long) && retry < self.0.retries.most {
+                retry += 1;
+                continue;
+            }
+            return Ok(Answer { status, headers, body });
         }
     }
 

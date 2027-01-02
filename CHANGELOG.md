@@ -122,6 +122,9 @@ New:
 - The log warns about commands that take longer than 3 seconds, and says what took the time: checks, requests, rate limits, or what you measure with `monitor::timed`. `ClientBuilder::slow_after` changes the limit
 - `client.reshard(8)` changes the number of shards while the bot runs, and every event is still handled once. `ClientBuilder::auto_reshard` does it when the bot has grown
 - `ClientBuilder::keep_sessions` lets a bot with one process go on after a restart where it was. `cargo kido dev` uses it, so nothing is missed while you change the code
+- `ClientBuilder::keep_calls` brings voice calls back after a restart, with their queue, place and filters. In a cluster, another process goes on with them, also after a crash. `Source::named` and `track.name()` keep the title of a song
+- `kido-proxy` is a new program: one rate limit for a bot and every other program that uses the same token, in any language
+- `http.raw()` can send any body, limit its wait, and return the whole answer with `answer()`. `Http::with_authorization` makes a client for another token
 - `cargo kido deploy kubernetes`, and health checks in the files for Docker Compose
 
 Changed:
@@ -159,6 +162,7 @@ Faster:
 - Everything the cache keeps is updated at the same time. With a store that takes time, they waited for each other
 - Entries in Redis are in a compact format instead of JSON. A member takes 158 bytes instead of 754, a server 188 instead of 1,260. Reading is a little faster than JSON, writing takes 3.4 µs instead of 2.2. Entries in JSON can still be read
 - Kido itself builds 4% faster
+- `Redis::connect` fails at once with a clear message for a Redis Cluster or Sentinel, which cannot work
 
 Fixed:
 

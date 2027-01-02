@@ -4,6 +4,8 @@ use std::collections::VecDeque;
 use std::f32::consts::{FRAC_PI_4, TAU};
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
+
 use super::source::RATE;
 
 /// How loud [`Filters::even_loudness`] makes everything: -18 dB below the loudest possible, as an average.
@@ -27,7 +29,7 @@ const SEARCH: usize = 480;
 /// let own = Filters::new().band(200.0, -4.0).band(3_000.0, 3.0).even_loudness();
 /// # let _ = (strong_bass, nightcore, around_the_head, own);
 /// ```
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Filters {
     bass: f32,
     treble: f32,
