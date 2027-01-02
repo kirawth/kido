@@ -61,7 +61,7 @@ impl Settings {
                 }
                 Ok(true)
             },
-            "name, description, middleware, defer, permissions, bot_permissions, contexts, integrations, nsfw, names, descriptions, \
+            "name, description, middleware, defer, timeout, permissions, bot_permissions, contexts, integrations, nsfw, names, descriptions, \
              prefix, prefix_only, aliases, entry_point, category, examples, hidden, long_description, data",
         );
         if !read.aliases.is_empty() && read.prefix.is_none() {

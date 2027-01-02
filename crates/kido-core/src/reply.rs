@@ -23,6 +23,10 @@ pub(crate) enum Phase {
     Updated = 3,
     /// A message was sent.
     Replied = 4,
+    /// Like `Thinking`, but because the handler was slow. It did not say who may see the answer.
+    Waiting = 5,
+    /// The same, and since then the handler said that only the user may see it.
+    WaitingAlone = 6,
 }
 
 /// Makes sure that exactly one response is sent, also when several tasks answer at once.
@@ -60,6 +64,8 @@ impl Responder {
             1 => Phase::Busy,
             2 => Phase::Thinking,
             3 => Phase::Updated,
+            5 => Phase::Waiting,
+            6 => Phase::WaitingAlone,
             _ => Phase::Replied,
         }
     }

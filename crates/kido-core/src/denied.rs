@@ -43,6 +43,8 @@ pub enum Denied {
     Disabled,
     /// Nothing handles this button, menu or form anymore, or it is from an older version of the bot.
     Expired,
+    /// The handler ran longer than it may.
+    TimedOut,
     /// The handler failed. [`ClientBuilder::on_error`](crate::client::ClientBuilder::on_error) has the error.
     Failed,
     /// A reason of your own.
@@ -100,6 +102,7 @@ impl fmt::Display for Denied {
             Self::BadOption { usage, option, problem } => write!(f, "`{option}` {problem}.\nUsage: `{usage}`"),
             Self::Disabled => f.write_str("This command is switched off here."),
             Self::Expired => f.write_str("This menu has expired."),
+            Self::TimedOut => f.write_str("This took too long."),
             Self::Failed => f.write_str("Something went wrong."),
             Self::Custom(reason) => f.write_str(reason),
         }

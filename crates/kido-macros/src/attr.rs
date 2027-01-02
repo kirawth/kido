@@ -8,7 +8,8 @@ use syn::parse::Parse;
 use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
 use syn::{
-    Attribute, Data, DeriveInput, Expr, ExprLit, Field, Fields, Ident, Lit, LitStr, Meta, Token, Type, parenthesized,
+    Attribute, Data, DeriveInput, Expr, ExprLit, Field, Fields, Ident, Lit, LitInt, LitStr, Meta, Token, Type,
+    parenthesized,
 };
 
 /// Mistakes found so far. The derives go on after one, so that all are shown at once and the code they
@@ -165,6 +166,7 @@ pub struct Shared {
     middleware: Option<Type>,
     defer: Option<TokenStream>,
     bot_permissions: Option<Expr>,
+    timeout: Option<LitInt>,
 }
 
 impl Shared {
@@ -173,13 +175,23 @@ impl Shared {
             self.middleware = Some(value(meta)?);
         } else if meta.path.is_ident("bot_permissions") {
             self.bot_permissions = Some(value(meta)?);
+        } else if meta.path.is_ident("timeout") {
+            let seconds: LitInt = value(meta)?;
+            if seconds.base10_parse::<u64>()? == 0 {
+                return Err(syn::Error::new(seconds.span(), "give it at least a second"));
+            }
+            self.timeout = Some(seconds);
         } else if meta.path.is_ident("defer") {
             self.defer = Some(if meta.input.peek(Token![=]) {
                 let how: LitStr = value(meta)?;
-                if how.value() != "ephemeral" {
-                    return Err(syn::Error::new(how.span(), "expected `defer` or `defer = \"ephemeral\"`"));
+                match how.value().as_str() {
+                    "ephemeral" => quote!(Ephemeral),
+                    "never" => quote!(Never),
+                    _ => {
+                        let message = "expected `defer`, `defer = \"ephemeral\"` or `defer = \"never\"`";
+                        return Err(syn::Error::new(how.span(), message));
+                    }
                 }
-                quote!(Ephemeral)
             } else {
                 quote!(Yes)
             });
@@ -204,12 +216,19 @@ impl Shared {
                 }
             }
         });
+        let timeout = self.timeout.as_ref().map(|seconds| {
+            quote! {
+                const TIMEOUT: ::core::option::Option<::std::time::Duration> =
+                    ::core::option::Option::Some(::std::time::Duration::from_secs(#seconds));
+            }
+        });
         quote! {
             #[automatically_derived]
             impl ::kido::handler::Handler for #name {
                 type Middleware = #middleware;
                 type Kind = ::kido::handler::kind::#kind;
                 const DEFER: ::kido::handler::Defer = ::kido::handler::Defer::#defer;
+                #timeout
                 #bot_permissions
             }
         }

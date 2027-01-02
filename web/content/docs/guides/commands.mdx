@@ -47,11 +47,23 @@ A mention of a user or role in a message notifies them. `@everyone` and `@here` 
 
 ## Slow commands
 
-Discord waits three seconds for an answer. If a command may take longer, let Kido tell Discord that it is working:
+Discord waits three seconds for an answer. If a command has not answered after two, Kido tells Discord that it is working, and the answer may take up to 15 minutes. If you know that a command is slow, show that from the start:
 
 <include cwd>samples/src/commands.rs#defer</include>
 
 Use `defer = "ephemeral"` if only the user should see the answer. To decide inside the command, call `ctx.defer()`.
+
+A form can only be opened as the first answer. If a command may need more than two seconds before it opens one, use `defer = "never"` and be quick, because Discord still gives up after three. `.auto_defer(false)` on the builder turns this off for everything.
+
+`#[command(timeout = 30)]` stops a command after 30 seconds and tells the user that it took too long. It works on buttons and forms too.
+
+## After a command
+
+`after`, next to `run`, is called when the command has ended, also if it failed. To do that for all commands, buttons and forms, such as for statistics, use `on_finish`:
+
+<include cwd>samples/src/commands.rs#finish</include>
+
+While you develop, Kido also writes a warning to the log if a handler ends without an answer.
 
 ## Settings
 

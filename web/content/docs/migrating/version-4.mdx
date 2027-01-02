@@ -61,6 +61,22 @@ The methods on `http()` are all still there.
 
 A prefix command now makes its checks first and looks up its arguments last. Middleware added with `ClientBuilder::middleware` runs before everything else, so it also sees commands that are refused afterwards because of a missing permission. [The whole order](/docs/guides/middleware#the-order)
 
+### Middleware for suggestions
+
+Middleware now also runs while a user types an option with autocomplete. Before, anybody who saw the command got its suggestions. If a middleware has effects of its own, such as counting, leave them out there:
+
+```rust
+if ctx.is_autocomplete() {
+    return Ok(Flow::Continue(()));
+}
+```
+
+Cooldowns already do that. `.check_autocomplete(false)` brings the old behaviour back.
+
+### Slow commands
+
+A command that has not answered after 2 seconds now shows "thinking" on its own. Before, it failed after 3. This only matters for a command that opens a form later than that: a form has to be the first answer. Open it earlier, or write `#[command(defer = "never")]`.
+
 ### `@everyone` and `@here`
 
 Messages no longer notify everyone by accident, for example because a user wrote `@everyone` in something the bot repeats. Users, roles and the author of the message you reply to are still notified. Where you mean it, say so:

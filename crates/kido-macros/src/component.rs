@@ -17,7 +17,7 @@ pub fn derive(input: DeriveInput) -> TokenStream {
         &fields,
         &mut errors,
         |meta| shared.read(meta),
-        "middleware, defer, bot_permissions",
+        "middleware, defer, timeout, bot_permissions",
     );
     for (field, _) in fields.iter().filter(|(field, _)| !pattern.contains(field)) {
         errors.add(field, format!("`{0}` is not in the pattern, add `:{{{0}}}`", plain(field)));

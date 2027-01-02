@@ -5,7 +5,9 @@ use std::sync::Arc;
 use tokio::sync::{Semaphore, mpsc, watch};
 use tokio::task::JoinSet;
 
-use super::dispatch::{self, Dispatch, ErrorHook, EventHandler, GlobalMiddleware, OldHandler, Switch};
+use super::dispatch::{
+    self, Dispatch, ErrorHook, EventHandler, FinishHook, Finished, GlobalMiddleware, OldHandler, Switch,
+};
 use super::peers::{Question, Questions};
 use super::prefixes::{PrefixRules, Prefixes, UnknownCommand, UnknownHook};
 use super::routes::Routes;
@@ -16,7 +18,7 @@ use super::{
 use crate::cache::{Caches, Caching, Old, Projection};
 use crate::cluster::{Cluster, Peers, Seal};
 use crate::collector::Collectors;
-use crate::command::Complete;
+use crate::command::{Complete, Typing};
 use crate::component::Component;
 use crate::context::BaseContext;
 use crate::cooldown::{AnyCooldowns, CooldownStore, InMemoryCooldowns};
@@ -54,6 +56,9 @@ pub struct ClientBuilder<S> {
     middleware: Vec<GlobalMiddleware<S>>,
     switches: Vec<Switch<S>>,
     answer_expired: Option<bool>,
+    auto_defer: bool,
+    check_autocomplete: bool,
+    on_finish: Vec<FinishHook<S>>,
     on_error: ErrorHook<S>,
     on_denied: DeniedHook<S>,
     prefixes: PrefixRules<S>,
@@ -104,6 +109,7 @@ impl ClientBuilder<()> {
             || self.prefixes.ask.is_some()
             || self.prefixes.optional.is_some()
             || self.on_unknown.is_some()
+            || !self.on_finish.is_empty()
         {
             builder
                 .problems
@@ -111,6 +117,8 @@ impl ClientBuilder<()> {
         }
         builder.api_url = self.api_url;
         builder.answer_expired = self.answer_expired;
+        builder.auto_defer = self.auto_defer;
+        builder.check_autocomplete = self.check_autocomplete;
         builder.mentions = self.mentions;
         builder.caches = self.caches;
         builder.cooldowns = self.cooldowns;
@@ -144,6 +152,9 @@ impl<S: State> ClientBuilder<S> {
             middleware: Vec::new(),
             switches: Vec::new(),
             answer_expired: None,
+            auto_defer: true,
+            check_autocomplete: true,
+            on_finish: Vec::new(),
             on_error: Box::new(|ctx, error| Box::pin(default_error_hook(ctx, error))),
             on_denied: Box::new(|ctx, denied| Box::pin(default_denied_hook(ctx, denied))),
             prefixes: PrefixRules::default(),
@@ -287,6 +298,34 @@ impl<S: State> ClientBuilder<S> {
     /// [`webhook endpoint`](crate::endpoint).
     pub fn answer_expired(mut self, answer: bool) -> Self {
         self.answer_expired = Some(answer);
+        self
+    }
+
+    /// Whether to show "thinking" when a command has not answered after 2 seconds, because Discord gives up
+    /// after 3. This is on. The answer may then come up to 15 minutes later.
+    ///
+    /// Forms and Activities can only be the first answer, so open them before that. A command that may take
+    /// longer to open one can say `#[command(defer = "never")]`. Clicks that a collector takes are not watched.
+    pub fn auto_defer(mut self, defer: bool) -> Self {
+        self.auto_defer = defer;
+        self
+    }
+
+    /// Whether middleware also runs before the suggestions for an option, which is the default. Without it,
+    /// anybody who sees a command gets its suggestions.
+    pub fn check_autocomplete(mut self, check: bool) -> Self {
+        self.check_autocomplete = check;
+        self
+    }
+
+    /// Runs after every command, component and modal, such as to count them or to log slow ones. It knows
+    /// how they ended. Errors go to [`on_error`](Self::on_error) first.
+    pub fn on_finish<F, Fut>(mut self, hook: F) -> Self
+    where
+        F: Fn(BaseContext<S>, Finished) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = ()> + Send + 'static,
+    {
+        self.on_finish.push(Box::new(move |ctx, finished| Box::pin(hook(ctx, finished))));
         self
     }
 
@@ -692,6 +731,7 @@ impl<S: State> ClientBuilder<S> {
             peers,
             dev_guild: self.dev_guild,
             extensions: self.extensions,
+            typing: Typing::default(),
             cooldowns: self.cooldowns,
             on_denied: self.on_denied,
             middleware_observers: self.middleware_observers,
@@ -704,6 +744,9 @@ impl<S: State> ClientBuilder<S> {
         let handles_interactions = self.events.get(InteractionCreate::KIND as usize).is_some_and(|all| !all.is_empty());
         let dispatch = Arc::new(Dispatch {
             answer_expired: self.answer_expired.unwrap_or(!handles_interactions),
+            auto_defer: self.auto_defer,
+            check_autocomplete: self.check_autocomplete,
+            on_finish: self.on_finish,
             events: self.events,
             with_old: self.with_old,
             middleware: self.middleware,

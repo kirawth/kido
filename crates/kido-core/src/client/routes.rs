@@ -1,6 +1,11 @@
 use std::any::TypeId;
 use std::collections::HashMap;
+use std::sync::atomic::Ordering;
 
+use tokio::time::timeout;
+
+use super::Ending;
+use super::dispatch::catch_panic;
 use crate::command::{Command, CommandInfo, Complete, OptionError};
 use crate::component::Component;
 use crate::context::{AutocompleteContext, BaseContext, Context};
@@ -216,7 +221,7 @@ where
     H: Run<S>,
     H::Middleware: Middleware<S>,
 {
-    if ctx.interaction().is_some() {
+    if ctx.interaction().is_some() && !ctx.is_autocomplete() {
         // Discord waits 3 seconds, and the checks may need some of them.
         defer::<S, H>(ctx).await?;
     }
@@ -238,6 +243,10 @@ async fn defer<S: State, H: Handler>(ctx: &BaseContext<S>) -> Result {
     let updates = TypeId::of::<H::Kind>() != TypeId::of::<kind::Command>();
     match H::DEFER {
         Defer::No => Ok(()),
+        Defer::Never => {
+            ctx.0.never_defer.store(true, Ordering::Relaxed);
+            Ok(())
+        }
         Defer::Yes if updates => ctx.defer_as(InteractionResponse::DeferUpdate, Phase::Updated).await,
         Defer::Yes => ctx.defer().await,
         Defer::Ephemeral => ctx.defer_ephemeral().await,
@@ -266,11 +275,26 @@ where
     if !group {
         base.take_uses(|taken| !taken.unless_failed);
     }
-    let result = input.run(ctx).await;
-    if !group && result.is_ok() {
-        base.take_uses(|_| true);
+    if group {
+        return input.run(ctx).await;
     }
-    result
+    base.0.progress.store(Ending::Ran as u8, Ordering::Relaxed);
+    let running = catch_panic(input.run(ctx));
+    let result = match H::TIMEOUT {
+        Some(limit) => timeout(limit, running).await.ok(),
+        None => Some(running.await),
+    };
+    if let Some(result) = result {
+        H::after(&base, &result).await;
+        if result.is_ok() {
+            base.take_uses(|_| true);
+        }
+        return result;
+    }
+    base.0.progress.store(Ending::TimedOut as u8, Ordering::Relaxed);
+    tracing::warn!(handler = base.name(), limit = ?H::TIMEOUT, "stopped a handler that took too long");
+    H::after(&base, &Err("it took too long".into())).await;
+    base.tell(Denied::TimedOut).await
 }
 
 /// Runs the chosen subcommand. Used by `#[derive(Command)]` on enums.

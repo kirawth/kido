@@ -4,11 +4,12 @@ use std::any::{Any, TypeId};
 use std::fmt;
 use std::marker::PhantomData;
 use std::ops::Deref;
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use crate::access;
 use crate::cache::Caches;
-use crate::client::Client;
+use crate::client::{Client, Ending};
 use crate::command::{Autocomplete, CommandInfo, Options};
 use crate::component::SelectValue;
 use crate::cooldown::{self, Taken};
@@ -99,6 +100,10 @@ pub(crate) struct Call<S> {
     pub responder: Responder,
     /// What middleware returned, by the handler it belongs to.
     outputs: Mutex<Vec<(TypeId, Box<dyn Any + Send>)>>,
+    /// How far the handler got.
+    pub progress: AtomicU8,
+    /// Whether the handler wants to answer late on its own.
+    pub never_defer: AtomicBool,
     /// Uses of cooldowns that are given back unless the handler runs.
     uses: Mutex<Vec<Taken>>,
 }
@@ -125,6 +130,8 @@ impl<S> BaseContext<S> {
             responder: Responder::default(),
             outputs: Mutex::default(),
             uses: Mutex::default(),
+            progress: AtomicU8::new(Ending::Stopped as u8),
+            never_defer: AtomicBool::new(false),
         }))
     }
 
@@ -171,6 +178,12 @@ impl<S> BaseContext<S> {
             Origin::Interaction(interaction) => Some(interaction),
             Origin::Message { .. } => None,
         }
+    }
+
+    /// Whether this only asks for suggestions while the user types. Middleware runs then too, so that nobody
+    /// gets suggestions for a command they may not use. Whoever stops here sees an empty list.
+    pub fn is_autocomplete(&self) -> bool {
+        self.interaction().is_some_and(|interaction| matches!(interaction.data, InteractionData::Autocomplete(_)))
     }
 
     /// The message with a prefix command. `None` for interactions.
@@ -294,13 +307,27 @@ impl<S> BaseContext<S> {
                 return Ok(Reply { http, place: Place::Channel(Box::new(sent)) });
             }
         };
+        if self.is_autocomplete() {
+            return Err(ResponseError::Autocomplete.into());
+        }
         let (application, token) = (interaction.application_id, &interaction.token);
         let original = Reply { http: http.clone(), place: Place::Original(application, token.clone()) };
-        match self.0.responder.claim(&[Phase::Open, Phase::Thinking]).await {
+        let unanswered = [Phase::Open, Phase::Thinking, Phase::Waiting, Phase::WaitingAlone];
+        match self.0.responder.claim(&unanswered).await {
             Ok(claim) if claim.from == Phase::Open => {
                 self.respond(interaction, InteractionResponse::Message(Box::new(message))).await?;
                 claim.answered(Phase::Replied);
                 Ok(original)
+            }
+            // Everyone sees "thinking" and what replaces it, so this has to be another message.
+            Ok(claim)
+                if claim.from == Phase::WaitingAlone
+                    || claim.from == Phase::Waiting && message.flags.contains(MessageFlags::EPHEMERAL) =>
+            {
+                original.delete().await?;
+                let sent = token.follow_up(&http, application, message.ephemeral()).await?;
+                claim.answered(Phase::Replied);
+                Ok(Reply { http, place: Place::FollowUp(application, token.clone(), Box::new(sent)) })
             }
             Ok(claim) => {
                 original.edit(message).await?;
@@ -327,6 +354,9 @@ impl<S> BaseContext<S> {
     pub(crate) async fn tell(&self, denied: Denied) -> Result {
         // Before the answer, because the user may try again at once.
         cooldown::settle(self).await;
+        if self.is_autocomplete() {
+            return Ok(());
+        }
         if let Err(error) = self.client().explain(self.clone(), denied).await {
             tracing::warn!(handler = self.name(), %error, "could not tell the user why this did not run");
         }
@@ -371,11 +401,45 @@ impl<S> BaseContext<S> {
         let Some(interaction) = self.interaction() else {
             return Ok(self.http().trigger_typing_indicator(self.channel_id()).await?);
         };
-        if let Ok(claim) = self.0.responder.claim(&[Phase::Open]).await {
-            self.respond(interaction, response).await?;
-            claim.answered(phase);
+        let alone = matches!(response, InteractionResponse::DeferMessage { ephemeral: true });
+        match self.0.responder.claim(&[Phase::Open]).await {
+            Ok(claim) => {
+                self.respond(interaction, response).await?;
+                claim.answered(phase);
+            }
+            Err(Phase::Waiting) if alone => {
+                if let Ok(claim) = self.0.responder.claim(&[Phase::Waiting]).await {
+                    claim.answered(Phase::WaitingAlone);
+                }
+            }
+            Err(_) => {}
         }
         Ok(())
+    }
+
+    /// Acknowledges the interaction for a handler that is slow. Does nothing if something was answered.
+    pub(crate) async fn defer_late(&self) {
+        if self.0.never_defer.load(Ordering::Relaxed) || self.0.responder.phase() != Phase::Open {
+            return;
+        }
+        let Some(interaction) = self.interaction() else { return };
+        let (response, phase) = match interaction.data {
+            InteractionData::Command(_) => (InteractionResponse::DeferMessage { ephemeral: false }, Phase::Waiting),
+            InteractionData::Component(_) | InteractionData::Modal(_) => {
+                (InteractionResponse::DeferUpdate, Phase::Updated)
+            }
+            _ => return,
+        };
+        if let Err(error) = self.defer_as(response, phase).await {
+            tracing::warn!(handler = self.name(), %error, "could not tell Discord that the handler is still running");
+        }
+    }
+
+    /// Whether the user waits for an answer that no longer comes.
+    pub(crate) fn is_left_open(&self) -> bool {
+        let waits = [Phase::Open, Phase::Thinking, Phase::Waiting, Phase::WaitingAlone];
+        // Somebody who still has the context may answer later.
+        self.interaction().is_some() && Arc::strong_count(&self.0) == 1 && waits.contains(&self.0.responder.phase())
     }
 
     async fn respond(&self, interaction: &Interaction, response: InteractionResponse) -> Result {
@@ -443,6 +507,8 @@ enum ResponseError {
     NoMessage,
     #[error("the interaction is not a command")]
     NoCommand,
+    #[error("a message is not possible while the user types an option")]
+    Autocomplete,
 }
 
 impl<S, M: Middleware<S>> Context<S, M, kind::Command> {

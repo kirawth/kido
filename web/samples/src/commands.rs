@@ -140,6 +140,19 @@ mod slow {
         Ok(String::new())
     }
 
+    fn finish(token: &str) -> kido::client::ClientBuilder<()> {
+        // #region finish
+        Client::builder(token).on_finish(|ctx, finished| async move {
+            println!(
+                "{} {:?} after {:?}",
+                ctx.name(),
+                finished.ending,
+                finished.duration
+            );
+        })
+        // #endregion
+    }
+
     // #region defer
     /// Summarize this channel
     #[derive(Command)]

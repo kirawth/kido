@@ -191,6 +191,9 @@ pub(crate) struct Taken {
 const PATIENCE: Duration = Duration::from_secs(1);
 
 async fn count<S: State>(ctx: &BaseContext<S>, limit: Limit) -> Result<Flow> {
+    if ctx.is_autocomplete() {
+        return Ok(Flow::Continue(()));
+    }
     let bucket = limit.bucket(ctx);
     let answer = timeout(PATIENCE, ctx.client().cooldowns().take(&bucket)).await;
     match answer.unwrap_or_else(|_| Err("no answer in time".into())) {

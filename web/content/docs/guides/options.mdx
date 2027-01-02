@@ -34,3 +34,12 @@ If there are more than 25 values, or they change, suggest them while the user ty
 <include cwd>samples/src/commands.rs#autocomplete</include>
 
 These are suggestions. Users can still send any other text, so check it in the command.
+
+`best_matches` finds what fits even if letters are missing. Two wrappers help when the suggestions come from a database or another service, and they can be combined as `Settled<Remembered<Cities>>`:
+
+| Wrapper | Meaning |
+|---|---|
+| `Settled<Cities>` | Asks only once the user stopped typing for a quarter of a second |
+| `Remembered<Cities>` | Keeps the answer to the same text for a minute, for all users |
+
+Middleware runs before the suggestions too, so nobody gets suggestions for a command they may not use. They see an empty list. `ctx.is_autocomplete()` tells a middleware that this is the case, and `.check_autocomplete(false)` on the builder turns the checks off.

@@ -20,6 +20,7 @@ use tokio::task::JoinSet;
 use tokio::time::timeout;
 
 pub use builder::ClientBuilder;
+pub use dispatch::{Ending, Finished};
 pub use prefixes::{Prefixes, UnknownCommand};
 pub use routes::RouteInfo;
 #[doc(hidden)]
@@ -30,7 +31,7 @@ use crate::access;
 use crate::cache::Caches;
 use crate::cluster::{HubError, Peers};
 use crate::collector::Collectors;
-use crate::command::CommandInfo;
+use crate::command::{CommandInfo, Typing};
 use crate::context::BaseContext;
 use crate::cooldown::AnyCooldowns;
 use crate::denied::Denied;
@@ -67,6 +68,7 @@ pub(crate) struct Shared<S> {
     peers: Option<Peers>,
     dev_guild: Option<GuildId>,
     extensions: Extensions,
+    pub typing: Typing,
     cooldowns: Box<dyn AnyCooldowns>,
     on_denied: DeniedHook<S>,
     middleware_observers: Vec<MiddlewareObserver>,

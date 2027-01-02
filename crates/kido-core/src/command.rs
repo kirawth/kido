@@ -3,6 +3,7 @@
 //! Use the `Command` and `Choice` derives from the `kido` crate instead of implementing these traits.
 
 mod info;
+mod suggest;
 
 use serde_json::Value;
 
@@ -11,6 +12,8 @@ use crate::context::AutocompleteContext;
 use crate::handler::{Handler, State, kind};
 use crate::model::*;
 pub use info::CommandInfo;
+pub(crate) use suggest::Typing;
+pub use suggest::{Remembered, Settled, best_matches};
 
 /// A command. Written by `#[derive(Command)]`.
 pub trait Command: Handler<Kind = kind::Command> {

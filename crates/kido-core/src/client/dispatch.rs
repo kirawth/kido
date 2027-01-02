@@ -1,10 +1,12 @@
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use futures_util::FutureExt;
 use tokio::sync::{Semaphore, mpsc};
 use tokio::task::JoinSet;
-use tokio::time::timeout;
+use tokio::time::{Instant, sleep, timeout};
 
 use super::prefixes::UnknownHook;
 use super::{Client, ErrorContext, GRACE, prefix};
@@ -28,6 +30,36 @@ pub(super) type GlobalMiddleware<S> = for<'a> fn(&'a BaseContext<S>) -> BoxFutur
 pub(super) type Switch<S> = Box<dyn Fn(BaseContext<S>) -> BoxFuture<'static, Result<bool>> + Send + Sync>;
 pub(super) type ErrorHook<S> = Box<dyn Fn(ErrorContext<S>, Error) -> BoxFuture<'static, ()> + Send + Sync>;
 
+pub(super) type FinishHook<S> = Box<dyn Fn(BaseContext<S>, Finished) -> BoxFuture<'static, ()> + Send + Sync>;
+
+/// Discord waits 3 seconds for the first answer. The rest is for the way there.
+const SLOW: Duration = Duration::from_secs(2);
+
+/// How a command, component or modal ended, for [`ClientBuilder::on_finish`](super::ClientBuilder::on_finish).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Finished {
+    /// Whether it ran.
+    pub ending: Ending,
+    /// How long it took, with all checks and requests.
+    pub duration: Duration,
+}
+
+/// What became of a command, component or modal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+#[repr(u8)]
+pub enum Ending {
+    /// A check stopped it, or its options were wrong.
+    Stopped = 0,
+    /// It ran to its end.
+    Ran = 1,
+    /// It returned an error or panicked, or a check did.
+    Failed = 2,
+    /// It took longer than its `timeout`.
+    TimedOut = 3,
+}
+
 /// What to do with events. All shards share it.
 pub(super) struct Dispatch<S> {
     /// Handlers by event, indexed by [`EventKind`].
@@ -42,6 +74,12 @@ pub(super) struct Dispatch<S> {
     pub on_unknown: Option<UnknownHook<S>>,
     /// Whether to answer clicks and forms that nothing handles.
     pub answer_expired: bool,
+    /// Whether to show "thinking" for slow handlers.
+    pub auto_defer: bool,
+    /// Whether middleware runs before suggestions.
+    pub check_autocomplete: bool,
+    /// What runs after every handler.
+    pub on_finish: Vec<FinishHook<S>>,
     /// Limits how many handlers run at once.
     pub slots: Arc<Semaphore>,
 }
@@ -165,6 +203,15 @@ impl<S: State> Dispatch<S> {
         }
     }
 
+    async fn all_middleware(&self, ctx: &BaseContext<S>) -> Result<Flow> {
+        for middleware in &self.middleware {
+            if middleware(ctx).await? == Flow::Stop {
+                return Ok(Flow::Stop);
+            }
+        }
+        Ok(Flow::Continue(()))
+    }
+
     /// Whether nobody switched the command off here.
     pub async fn is_on(&self, ctx: &BaseContext<S>) -> Result<bool> {
         for switch in &self.switches {
@@ -183,17 +230,39 @@ impl<S: State> Dispatch<S> {
     ) -> BoxFuture<'static, ()> {
         let dispatch = self.clone();
         Box::pin(async move {
+            let started = Instant::now();
             let run = async {
-                for middleware in &dispatch.middleware {
-                    if middleware(&ctx).await? == Flow::Stop {
-                        return Ok(());
-                    }
-                }
-                invoke(ctx.clone()).await
+                if dispatch.all_middleware(&ctx).await? == Flow::Stop { Ok(()) } else { invoke(ctx.clone()).await }
             };
-            let result = catch_panic(run).await;
+            let run = catch_panic(run);
+            tokio::pin!(run);
+            let result = if dispatch.auto_defer && ctx.interaction().is_some() {
+                tokio::select! {
+                    biased;
+                    result = &mut run => result,
+                    () = sleep(SLOW) => tokio::join!(run, ctx.defer_late()).0,
+                }
+            } else {
+                run.await
+            };
             cooldown::settle(&ctx).await;
+            let ending = match (&result, ctx.0.progress.load(Ordering::Relaxed)) {
+                (Err(_), _) => Ending::Failed,
+                (_, done) if done == Ending::Ran as u8 => Ending::Ran,
+                (_, done) if done == Ending::TimedOut as u8 => Ending::TimedOut,
+                _ => Ending::Stopped,
+            };
+            if result.is_ok() && cfg!(debug_assertions) && ctx.is_left_open() {
+                tracing::warn!(
+                    handler = ctx.name(),
+                    "ended without an answer, so the user sees that the bot did not respond"
+                );
+            }
             dispatch.report(ctx.client().clone(), Some(ctx.clone()), ctx.name(), result).await;
+            let finished = Finished { ending, duration: started.elapsed() };
+            for hook in &dispatch.on_finish {
+                hook(ctx.clone(), finished).await;
+            }
         })
     }
 
@@ -221,11 +290,16 @@ impl<S: State> Dispatch<S> {
                 }))
             }
             InteractionData::Autocomplete(data) => {
-                let suggest = routes.commands.get(&(data.kind, data.name.as_str()))?.suggest;
+                let route = routes.commands.get(&(data.kind, data.name.as_str()))?;
+                let (guard, suggest) = (route.guard, route.suggest);
                 let (dispatch, ctx) = (self.clone(), context(&full_name(data)));
                 Some(Box::pin(async move {
                     let result = async {
-                        let mut choices = suggest(ctx.clone()).await?;
+                        let allowed = !dispatch.check_autocomplete
+                            || dispatch.all_middleware(&ctx).await? != Flow::Stop
+                                && dispatch.is_on(&ctx).await?
+                                && guard(&ctx).await? != Flow::Stop;
+                        let mut choices = if allowed { suggest(ctx.clone()).await? } else { Vec::new() };
                         choices.truncate(25);
                         ctx.defer_as(InteractionResponse::Autocomplete(choices), crate::reply::Phase::Replied).await
                     };

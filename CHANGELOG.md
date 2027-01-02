@@ -27,6 +27,11 @@ New:
 - `bot_permissions = …` on commands, components and modals says what the bot itself needs
 - `Run::check` decides with the options whether a command runs
 - `ctx.bot_permissions()` and `client.permissions(guild, channel, user)`
+- Commands that have not answered after 2 seconds show "thinking" on their own, and clicks are acknowledged. `ClientBuilder::auto_defer` or `defer = "never"` turns this off
+- In debug builds, the log says when a handler ended without an answer
+- `timeout = 30` on commands, components and modals stops them after this many seconds
+- `Run::after` and `ClientBuilder::on_finish` run when a handler has ended, and know how it went
+- `command::best_matches` finds suggestions even if letters are missing. `Settled` waits until the user stops typing, and `Remembered` keeps suggestions
 
 Changed:
 
@@ -42,6 +47,8 @@ Changed:
 - `Cooldown` moved to the module `cooldown`. `middleware::Cooldown` still works
 
 - Members from options, menus, forms and the cache have `guild_id`. The member in `Mentionable::User` has its `user`
+- Middleware also runs before the suggestions for an option, which were open to everybody who sees the command. Denying shows an empty list. `BaseContext::is_autocomplete` tells the two apart, and `ClientBuilder::check_autocomplete` turns this off
+- `Defer` has the variant `Never`
 
 Faster:
 

@@ -1,5 +1,7 @@
 //! What commands, components and modals have in common.
 
+use std::time::Duration;
+
 use crate::Result;
 use crate::command::Options;
 use crate::context::{BaseContext, Context};
@@ -32,6 +34,8 @@ pub trait Handler: Sized + Send + Sync + 'static {
     type Kind: 'static;
     /// Whether Discord shows "thinking" while it runs.
     const DEFER: Defer = Defer::No;
+    /// How long it may run.
+    const TIMEOUT: Option<Duration> = None;
 
     /// What the bot itself has to be allowed to do in the channel. Not checked outside of servers.
     fn bot_permissions() -> Permissions {
@@ -42,8 +46,11 @@ pub trait Handler: Sized + Send + Sync + 'static {
 /// Whether to acknowledge an interaction before its handler runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Defer {
-    /// The handler answers within 3 seconds.
+    /// The handler usually answers within 3 seconds. If it does not, Kido shows "thinking" after 2, unless
+    /// [`ClientBuilder::auto_defer`](crate::client::ClientBuilder::auto_defer) is off.
     No,
+    /// The same, but it is never done on its own.
+    Never,
     /// Everyone sees the answer. A component or modal updates its message later.
     Yes,
     /// Only the user sees the answer.
@@ -85,4 +92,11 @@ where
 
     /// Runs with the parsed input.
     fn run(self, ctx: Context<S, Self::Middleware, Self::Kind>) -> impl Future<Output = Result> + Send;
+
+    /// Runs after [`run`](Self::run), also if that failed or took too long, which is an error here.
+    /// [`ClientBuilder::on_finish`](crate::client::ClientBuilder::on_finish) is the same for everything.
+    fn after(ctx: &BaseContext<S>, result: &Result) -> impl Future<Output = ()> + Send {
+        let _ = (ctx, result);
+        async {}
+    }
 }
