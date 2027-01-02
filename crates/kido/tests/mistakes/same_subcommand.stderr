@@ -1,0 +1,17 @@
+error: a command has to be an `async fn`
+  --> tests/mistakes/same_subcommand.rs:33:1
+   |
+33 | fn hello(name: String) {}
+   | ^^
+
+error: the first parameter has to be a `Context<…>`
+  --> tests/mistakes/same_subcommand.rs:33:16
+   |
+33 | fn hello(name: String) {}
+   |                ^^^^^^
+
+error[E0080]: evaluation panicked: two subcommands have the same name
+  --> tests/mistakes/same_subcommand.rs:25:10
+   |
+25 | #[derive(Command)]
+   |          ^^^^^^^ evaluation of `_` failed here

@@ -10,11 +10,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use kodecs_opus::{Decoder as OpusDecoder, Mapping};
+use serde::{Deserialize, Serialize};
 use tokio::fs::File;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeekExt, BufReader};
 use tokio::process::{Child, ChildStdout, Command};
 use tokio::task::JoinSet;
 
+use super::public::{download, is_public};
 use super::udp::FRAME;
 
 /// Samples in one frame, left and right in turn.
@@ -47,6 +49,9 @@ pub enum SourceError {
     /// FFmpeg cannot play it. This is what it says.
     #[error("FFmpeg cannot play this: {0}")]
     Ffmpeg(String),
+    /// A [`Source::public_url`] leads into a private network.
+    #[error("this address is not on the public internet")]
+    Private,
     /// It is damaged.
     #[error("the sound cannot be played: {0}")]
     Invalid(&'static str),
@@ -68,23 +73,45 @@ impl From<std::io::Error> for SourceError {
 ///
 /// Ogg files with Opus, which is what Discord itself uses, go out as they are. Together with WAV files in 48 kHz they
 /// need nothing else. For all other formats, [FFmpeg](https://ffmpeg.org) has to be installed on the machine.
-pub struct Source(Kind);
+pub struct Source {
+    kind: Kind,
+    pub(super) name: Option<Arc<str>>,
+}
 
 enum Kind {
     File(PathBuf),
     Url(String),
+    PublicUrl(String),
     Reader(Input),
     Pcm(Input),
     /// A reader that was played, or is playing.
     Spent,
 }
 
+/// What can be played again, also by another process.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(super) enum Origin {
+    File(PathBuf),
+    Url(String),
+    PublicUrl(String),
+}
+
+impl From<Origin> for Source {
+    fn from(origin: Origin) -> Self {
+        Self::new(match origin {
+            Origin::File(path) => Kind::File(path),
+            Origin::Url(url) => Kind::Url(url),
+            Origin::PublicUrl(url) => Kind::PublicUrl(url),
+        })
+    }
+}
+
 impl fmt::Debug for Source {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match &self.0 {
+        match &self.kind {
             Kind::File(path) => f.debug_tuple("File").field(path).finish(),
             // Addresses often have a key in them.
-            Kind::Url(_) => f.write_str("Url(..)"),
+            Kind::Url(_) | Kind::PublicUrl(_) => f.write_str("Url(..)"),
             Kind::Reader(_) | Kind::Spent => f.write_str("Reader(..)"),
             Kind::Pcm(_) => f.write_str("Pcm(..)"),
         }
@@ -92,36 +119,71 @@ impl fmt::Debug for Source {
 }
 
 impl Source {
+    fn new(kind: Kind) -> Self {
+        Self { kind, name: None }
+    }
+
+    /// Gives it a name, such as the title of a song. [`Track::name`](super::Track::name) returns it.
+    #[must_use]
+    pub fn named(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into().into());
+        self
+    }
+
+    pub(super) fn name(&self) -> Option<Arc<str>> {
+        self.name.clone()
+    }
+
+    /// `None` for readers, which are gone once they were played.
+    pub(super) fn origin(&self) -> Option<Origin> {
+        match &self.kind {
+            Kind::File(path) => Some(Origin::File(path.clone())),
+            Kind::Url(url) => Some(Origin::Url(url.clone())),
+            Kind::PublicUrl(url) => Some(Origin::PublicUrl(url.clone())),
+            Kind::Reader(_) | Kind::Pcm(_) | Kind::Spent => None,
+        }
+    }
+
     /// A sound file, or the sound of a video file.
     pub fn file(path: impl Into<PathBuf>) -> Self {
-        Self(Kind::File(path.into()))
+        Self::new(Kind::File(path.into()))
     }
 
     /// A file or radio station at an `http` or `https` address. Needs FFmpeg.
     ///
-    /// Do not pass on addresses from users without a check. They could lead into the network that the bot runs in.
+    /// Do not pass on addresses from users. They could lead into the network that the bot runs in.
+    /// [`Source::public_url`] is made for that.
     pub fn url(url: impl Into<String>) -> Self {
-        Self(Kind::Url(url.into()))
+        Self::new(Kind::Url(url.into()))
+    }
+
+    /// A file or radio station at an address from a user. Fails with [`SourceError::Private`] if the address, or one that
+    /// the server sends to, is not on the public internet.
+    ///
+    /// Kido downloads it, and only hands the content to FFmpeg, if it needs that at all. Playlists (`.m3u8`) do not work,
+    /// and seeking downloads the beginning once more.
+    pub fn public_url(url: impl Into<String>) -> Self {
+        Self::new(Kind::PublicUrl(url.into()))
     }
 
     /// Whatever a reader delivers, in the same formats as files. It is read while it plays, and cannot seek.
     pub fn reader(reader: impl AsyncRead + Send + Unpin + 'static) -> Self {
-        Self(Kind::Reader(Box::new(reader)))
+        Self::new(Kind::Reader(Box::new(reader)))
     }
 
     /// Plain samples: 48 kHz, 16-bit signed little-endian, left and right in turn. For sound that the bot makes
     /// itself, such as speech. It cannot seek.
     pub fn pcm(reader: impl AsyncRead + Send + Unpin + 'static) -> Self {
-        Self(Kind::Pcm(Box::new(reader)))
+        Self::new(Kind::Pcm(Box::new(reader)))
     }
 
     pub(super) fn can_seek(&self) -> bool {
-        matches!(self.0, Kind::File(_) | Kind::Url(_))
+        matches!(self.kind, Kind::File(_) | Kind::Url(_) | Kind::PublicUrl(_))
     }
 
     /// Starts to read from a point in time.
     pub(super) async fn open(&mut self, at: Duration) -> Result<Decoder, SourceError> {
-        match &mut self.0 {
+        match &mut self.kind {
             Kind::File(path) => {
                 let mut file = File::open(&*path).await?;
                 let prefix = read_prefix(&mut file).await?;
@@ -156,26 +218,34 @@ impl Source {
                 let formats = format!("{FORMATS},hls");
                 Ok(Decoder::Ffmpeg(Ffmpeg::start(&options.concat(), &formats, url.as_str().into(), at, None)?))
             }
-            Kind::Pcm(_) | Kind::Reader(_) | Kind::Spent => match std::mem::replace(&mut self.0, Kind::Spent) {
+            Kind::PublicUrl(url) => open_reader(Box::new(download(url, is_public).await?), at).await,
+            Kind::Pcm(_) | Kind::Reader(_) | Kind::Spent => match std::mem::replace(&mut self.kind, Kind::Spent) {
                 Kind::Pcm(reader) => Ok(Decoder::Pcm(Pcm::new(reader, Format::Int16, 2))),
-                Kind::Reader(mut reader) => {
-                    let prefix = read_prefix(&mut reader).await?;
-                    let found = look_at(&prefix);
-                    let mut whole: Input = Box::new(Cursor::new(prefix).chain(reader));
-                    match found {
-                        Found::Wav(wav) => {
-                            tokio::io::copy(&mut (&mut whole).take(wav.start), &mut tokio::io::sink()).await?;
-                            Ok(Decoder::Pcm(Pcm::new(Box::new(whole.take(wav.length)), wav.format, wav.channels)))
-                        }
-                        Found::Opus => Ok(Decoder::Ogg(Box::new(Ogg::new(whole)))),
-                        Found::Other => {
-                            let options = ["-protocol_whitelist", "pipe"];
-                            Ok(Decoder::Ffmpeg(Ffmpeg::start(&options, FORMATS, "pipe:0".into(), at, Some(whole))?))
-                        }
-                    }
-                }
+                Kind::Reader(reader) => open_reader(reader, at).await,
                 _ => Err(SourceError::Invalid("a reader can only be played once")),
             },
+        }
+    }
+}
+
+async fn open_reader(mut reader: Input, at: Duration) -> Result<Decoder, SourceError> {
+    let prefix = read_prefix(&mut reader).await?;
+    let found = look_at(&prefix);
+    let mut whole: Input = Box::new(Cursor::new(prefix).chain(reader));
+    match found {
+        Found::Wav(wav) => {
+            let skipped = wav.offset(at).min(wav.length);
+            tokio::io::copy(&mut (&mut whole).take(wav.start.saturating_add(skipped)), &mut tokio::io::sink()).await?;
+            Ok(Decoder::Pcm(Pcm::new(Box::new(whole.take(wav.length - skipped)), wav.format, wav.channels)))
+        }
+        Found::Opus => {
+            let mut ogg = Ogg::new(whole);
+            ogg.skip(at).await?;
+            Ok(Decoder::Ogg(Box::new(ogg)))
+        }
+        Found::Other => {
+            let options = ["-protocol_whitelist", "pipe"];
+            Ok(Decoder::Ffmpeg(Ffmpeg::start(&options, FORMATS, "pipe:0".into(), at, Some(whole))?))
         }
     }
 }

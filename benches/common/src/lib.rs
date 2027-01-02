@@ -1,8 +1,8 @@
 //! What every measured bot shares: where to connect, and how to tell the runner that it is done.
 
 use std::alloc::System;
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{LazyLock, OnceLock};
 use std::time::Duration;
 
 use cap::Cap;
@@ -19,7 +19,7 @@ pub struct Meter {
     started: OnceLock<ProcessTime>,
 }
 
-pub static METER: std::sync::LazyLock<Meter> = std::sync::LazyLock::new(|| Meter {
+pub static METER: LazyLock<Meter> = LazyLock::new(|| Meter {
     handled: AtomicU64::new(0),
     expected: env("BENCH_EXPECTED").parse().unwrap(),
     started: OnceLock::new(),
@@ -38,6 +38,13 @@ impl Meter {
             println!("done {}", cpu.as_micros());
         }
     }
+}
+
+/// Prints how much memory the process uses, and starts to measure the processor time.
+pub fn filled() {
+    let resident = memory_stats::memory_stats().map_or(0, |stats| stats.physical_mem);
+    println!("filled {resident}");
+    METER.started.get_or_init(ProcessTime::now);
 }
 
 /// Prints how much memory is in use now, once at the start and once with everything cached.

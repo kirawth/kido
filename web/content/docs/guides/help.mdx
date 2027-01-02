@@ -1,0 +1,41 @@
+---
+title: Help command
+description: A ready command that lists, searches and explains your commands.
+---
+
+<include cwd>samples/src/help.rs#plugin</include>
+
+This adds `/help`, and `!help` if the bot has a prefix. It shows the commands by category. Users go on with menus and buttons, or ask directly: `/help ban` explains a command, `/help moderation` lists a category, and `/help song` searches. While they type, Discord suggests commands.
+
+Everything comes from the [settings of your commands](/docs/guides/commands#your-own-data):
+
+<include cwd>samples/src/help.rs#command</include>
+
+## What users do not see
+
+- Commands with `hidden`, and those in right-click menus
+- Commands that need permissions which the user lacks in this channel
+- Commands for another server or another kind of place
+- Commands that are [switched off](/docs/guides/middleware#switch-commands-off) here
+
+Kido cannot know what your middleware would say. `show_if` decides about that, and is asked for each command:
+
+<include cwd>samples/src/help.rs#show-if</include>
+
+Moderators can change in the settings of their server who may use a slash command. Discord does not tell the bot, so the list goes by the `permissions` in your code.
+
+## How it looks
+
+`color` sets the color at the side, and `public` lets everybody see the answer to `/help`. `texts` changes the words, also for each language:
+
+<include cwd>samples/src/help.rs#texts</include>
+
+To build the message yourself, use `render`. `page.controls` are the menus and buttons, and `page.title()` and `page.text()` the standard content:
+
+<include cwd>samples/src/help.rs#render</include>
+
+## With another name
+
+`without_command` leaves out the command itself, so that you can write one. `help::show` answers it:
+
+<include cwd>samples/src/help.rs#own</include>

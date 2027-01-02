@@ -2,7 +2,7 @@
 
 use std::convert::Infallible;
 use std::io::Write;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use futures_util::StreamExt;
@@ -27,12 +27,14 @@ pub enum Compression {
     ZstdStream,
     /// `compress` in identify. Discord then compresses payloads that are large, each on its own.
     Payload,
+    None,
 }
 
 enum Encoder {
     Zlib(flate2::write::ZlibEncoder<Vec<u8>>),
     Zstd(zstd::stream::write::Encoder<'static, Vec<u8>>),
     Payload,
+    None,
 }
 
 /// Turns payloads into WebSocket frames.
@@ -49,6 +51,7 @@ impl Frames {
             }
             Compression::ZstdStream => Encoder::Zstd(zstd::stream::write::Encoder::new(Vec::new(), 0).unwrap()),
             Compression::Payload => Encoder::Payload,
+            Compression::None => Encoder::None,
         };
         Self { encoder, sequence: 0 }
     }
@@ -73,7 +76,7 @@ impl Frames {
                 encoder.write_all(text.as_bytes()).unwrap();
                 frame(2, &encoder.finish().unwrap(), out);
             }
-            Encoder::Payload => frame(1, text.as_bytes(), out),
+            Encoder::Payload | Encoder::None => frame(1, text.as_bytes(), out),
         }
     }
 
@@ -129,9 +132,16 @@ impl Discord {
             &json!({ "t": null, "s": null, "op": 10, "d": { "heartbeat_interval": 600_000, "_trace": [] } }),
             &mut out,
         );
+        // Seyfert loses what comes together with the answer to its handshake.
+        tokio::time::sleep(Duration::from_millis(50)).await;
         socket.get_mut().write_all(&out).await.unwrap();
         while let Some(message) = socket.next().await {
-            let message: Value = serde_json::from_str(message.unwrap().to_text().unwrap()).unwrap();
+            let message = message.unwrap();
+            // Seyfert sends a ping of WebSocket first.
+            if !message.is_text() {
+                continue;
+            }
+            let message: Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
             if message["op"] == 2 {
                 break;
             }

@@ -6,16 +6,20 @@
 
 use std::sync::Arc;
 
-use serde_json::Value;
-
 use super::Client;
-use super::dispatch::{Dispatch, full_name};
+use super::answers::remove;
+use super::dispatch::{Dispatch, catch_panic, full_name};
+use super::prefixes::{Prefixes, UnknownCommand, similar};
+use super::reader::{Reader, Words};
 use super::routes::CommandRoute;
+use crate::access;
+use crate::command::{CommandInfo, Rules};
 use crate::context::{BaseContext, Origin};
+use crate::denied::{Denied, Problem};
+use crate::gateway::AnyEvent;
 use crate::handler::State;
-use crate::http::{Http, HttpError};
-use crate::model::body::{AllowedMentions, CreateMessage};
-use crate::model::event::MessageCreate;
+use crate::middleware::Flow;
+use crate::model::event::{EventKind, MessageCreate, MessageDelete, MessageDeleteBulk, MessageUpdate};
 use crate::model::*;
 use crate::{BoxFuture, Result};
 
@@ -25,389 +29,272 @@ pub(super) fn command<S: State>(
     dispatch: &Arc<Dispatch<S>>,
     message: Arc<MessageCreate>,
 ) -> Option<BoxFuture<'static, ()>> {
-    if message.author.bot || message.webhook_id.is_some() {
+    let rules = &client.shared().prefixes;
+    let is_bot = message.author.bot || message.webhook_id.is_some();
+    let allowed = || rules.bots.contains(&message.author.id) && message.author.id != client.user_id();
+    if !rules.any() || is_bot && !allowed() {
         return None;
     }
-    let prefix = client.prefixes().iter().find(|prefix| message.content.starts_with(prefix.as_str()))?;
-    let mut words = Words(message.content.get(prefix.len()..)?);
-    let name = client.shared().routes.prefixed.get(words.next()?.as_str())?;
-    let route = client.shared().routes.commands.get(&(CommandType::Chat, name))?;
-    if route.guild.is_some() && route.guild != message.guild_id {
+    let (client, dispatch) = (client.clone(), dispatch.clone());
+    let Some(own) = rules.known(message.guild_id) else {
+        return Some(Box::pin(async move {
+            let own = client.shared().prefixes.of(&client, message.guild_id).await;
+            if let Some(command) = find(&client, &dispatch, message, &own) {
+                command.await;
+            }
+        }));
+    };
+    find(&client, &dispatch, message, &own)
+}
+
+/// What to do when a message with a command is edited or deleted.
+pub(super) fn afterwards<S: State>(
+    client: &Client<S>,
+    dispatch: &Arc<Dispatch<S>>,
+    kind: EventKind,
+    event: &AnyEvent,
+) -> Option<BoxFuture<'static, ()>> {
+    let habits = client.habits();
+    let gone = match kind {
+        EventKind::MessageUpdate => {
+            let message = event.clone().downcast::<MessageUpdate>().ok()?;
+            let new = habits.is_new(&message).then(|| Arc::new(MessageCreate(Message::clone(&message))))?;
+            let id = new.id;
+            return command(client, dispatch, new).or_else(|| {
+                // It is no command anymore.
+                let (client, old) = (client.clone(), client.habits().begin(id).answers);
+                (!old.is_empty()).then(|| clean(client, old.into()))
+            });
+        }
+        EventKind::MessageDelete if habits.delete_answers => vec![event.clone().downcast::<MessageDelete>().ok()?.id],
+        EventKind::MessageDeleteBulk if habits.delete_answers => {
+            event.clone().downcast::<MessageDeleteBulk>().ok()?.ids.clone()
+        }
+        _ => return None,
+    };
+    let answers: Vec<_> = gone.into_iter().flat_map(|id| habits.forget(id)).collect();
+    (!answers.is_empty()).then(|| clean(client.clone(), answers))
+}
+
+fn clean<S: State>(client: Client<S>, answers: Vec<(ChannelId, MessageId)>) -> BoxFuture<'static, ()> {
+    Box::pin(async move {
+        for (channel, answer) in answers {
+            remove(client.http(), channel, answer).await;
+        }
+    })
+}
+
+fn find<S: State>(
+    client: &Client<S>,
+    dispatch: &Arc<Dispatch<S>>,
+    message: Arc<MessageCreate>,
+    own: &Prefixes,
+) -> Option<BoxFuture<'static, ()>> {
+    let rules = &client.shared().prefixes;
+    let split = rules.split(&message.content, own, client.user_id());
+    if split.is_none() && rules.optional.is_none() {
         return None;
     }
-    let rest = words.0.to_owned();
-    let (client, dispatch, name) = (client.clone(), dispatch.clone(), *name);
+    let (prefix, text) = split.unwrap_or(("", &message.content));
+    let mut words = Words(text);
+    let word = words.next()?;
+    let name = if rules.ignore_case { word.to_lowercase() } else { word.clone() };
+    let routes = &client.shared().routes;
+    let named = routes.prefixed.get(&name);
+    let route = named.and_then(|named| routes.commands.get(&(CommandType::Chat, named.command)));
+    let Some(route) = route.filter(|route| route.guild.is_none() || route.guild == message.guild_id) else {
+        let prefix = split.map(|_| prefix.to_owned())?;
+        return unknown(client, dispatch, message, prefix, word);
+    };
+    let mut path = named.into_iter().flat_map(|named| &named.path).cloned();
+    let mut typed = words;
+    let chosen = walk(route, || path.next().or_else(|| typed.next()));
+    let data = Box::new(command_data(route, &message, &chosen, Vec::new(), ResolvedData::default()));
+    let (rest, name) = (typed.0.to_owned(), full_name(&data).into());
+    let without_prefix = split.is_none().then(|| message.clone());
+    let id = message.id;
+    if message.edited_timestamp.is_none() {
+        rules.habits.read(id, &message.content);
+    }
+    let earlier = rules.habits.begin(id);
+    let origin = Origin::Message { prefix: prefix.into(), message, chosen: data };
+    let (ctx, command) = (BaseContext::new(client.clone(), origin, name), route.name);
+    *ctx.0.earlier() = earlier;
+    let checks = dispatch.clone();
+    let run = dispatch.call(ctx, async move |ctx| run(&checks, ctx, command, &rest).await);
+    let Some(message) = without_prefix else { return Some(run) };
+    let client = client.clone();
     Some(Box::pin(async move {
-        let Some(route) = client.shared().routes.commands.get(&(CommandType::Chat, name)) else { return };
-        let read = read(&client, route, &message, &rest).await;
-        let data = match read {
-            Ok(data) => data,
-            Err(Refusal::Tell(text)) => {
-                let answer =
-                    CreateMessage::new().content(text).allowed_mentions(AllowedMentions::none()).reply_to(message.id);
-                if let Err(error) = client.http().create_message(message.channel_id, answer).await {
-                    tracing::warn!(%error, "could not explain a mistake in a prefix command");
-                }
-                return;
-            }
-            Err(Refusal::Failed(error)) => {
-                tracing::warn!(command = name, %error, "could not look up the arguments of a prefix command");
-                return;
-            }
-        };
-        let name = full_name(&data).into();
-        let ctx = BaseContext::new(client.clone(), Origin::Message { message, data: Box::new(data) }, name);
-        dispatch.call(ctx, route.invoke).await;
+        if let Some(optional) = &client.shared().prefixes.optional
+            && optional(client.clone(), message).await
+        {
+            run.await;
+        }
     }))
 }
 
-enum Refusal {
-    /// A mistake to tell the user about.
-    Tell(String),
-    Failed(HttpError),
-}
-
-impl From<HttpError> for Refusal {
-    fn from(error: HttpError) -> Self {
-        Self::Failed(error)
-    }
-}
-
-async fn read<S>(
+/// Tells the bot about a command that does not exist.
+fn unknown<S: State>(
     client: &Client<S>,
-    route: &CommandRoute<S>,
-    message: &Message,
-    text: &str,
-) -> Result<CommandData, Refusal> {
-    allowed(client.http(), &route.definition, message).await?;
-    let mut words = Words(text);
-    let mut path = route.definition.name.clone();
-    let mut chosen = Vec::new();
-    let mut options = &route.definition.options;
-    while options.first().is_some_and(is_subcommand) {
-        let word = words.next().unwrap_or_default().to_lowercase();
-        let Some(subcommand) = options.iter().find(|option| option.name == word) else {
-            let names: Vec<_> = options.iter().map(|option| format!("`{path} {}`", option.name)).collect();
-            return Err(Refusal::Tell(format!("Use one of these: {}.", names.join(", "))));
+    dispatch: &Arc<Dispatch<S>>,
+    message: Arc<MessageCreate>,
+    prefix: String,
+    word: String,
+) -> Option<BoxFuture<'static, ()>> {
+    // People also write `?!` and `$5`.
+    if dispatch.on_unknown.is_none() || !word.starts_with(char::is_alphabetic) {
+        return None;
+    }
+    let (client, dispatch) = (client.clone(), dispatch.clone());
+    Some(Box::pin(async move {
+        let Some(hook) = &dispatch.on_unknown else { return };
+        let routes = &client.shared().routes;
+        let here = |name: &&str| {
+            let route = routes.commands.get(&(CommandType::Chat, *name));
+            route.is_some_and(|route| route.guild.is_none() || route.guild == message.guild_id)
         };
-        path = format!("{path} {word}");
+        let names =
+            routes.prefixed.iter().map(|(name, named)| (name, named.command)).filter(|(_, command)| here(command));
+        let suggestions = similar(&word, names);
+        let unknown = UnknownCommand { message, prefix, word, suggestions };
+        let result = catch_panic(async { hook(client.clone(), unknown).await }).await;
+        dispatch.report(client.clone(), None, "unknown command", result).await;
+    }))
+}
+
+/// Makes the checks first, so that nothing is looked up for somebody who may not use the command.
+async fn run<S: State>(dispatch: &Dispatch<S>, ctx: BaseContext<S>, command: &'static str, rest: &str) -> Result {
+    let client = ctx.client().clone();
+    let Some(route) = client.shared().routes.commands.get(&(CommandType::Chat, command)) else { return Ok(()) };
+    let Origin::Message { message, .. } = &ctx.0.origin else { return Ok(()) };
+    let rules = ctx.command().map(CommandInfo::rules).unwrap_or_default();
+    if let Some(denied) = refuse(&ctx, &rules).await? {
+        return ctx.tell(denied).await;
+    }
+    let mut names = ctx.name().split(' ').skip(1);
+    let chosen = walk(route, || names.next().map(str::to_owned));
+    let options = chosen.last().map_or(&route.definition.options, |subcommand| &subcommand.options);
+    if options.first().is_some_and(is_subcommand) {
+        let names = options.iter().map(|option| format!("{} {}", ctx.name(), option.name)).collect();
+        return ctx.tell(Denied::UnknownSubcommand(names)).await;
+    }
+    if !dispatch.is_on(&ctx).await? {
+        return ctx.tell(Denied::Disabled).await;
+    }
+    if (route.guard)(&ctx).await? == Flow::Stop {
+        return Ok(());
+    }
+    let mut reader = Reader::new(&ctx);
+    let values = match reader.values(options, rest).await? {
+        Ok(values) => values,
+        Err((option, problem)) => return ctx.tell(bad_option(&ctx, &option.name, problem)).await,
+    };
+    let filled = command_data(route, message, &chosen, values, reader.resolved);
+    ctx.0.filled.get_or_init(|| Box::new(filled));
+    (route.invoke)(ctx).await
+}
+
+/// Says how to use the command.
+pub(super) fn bad_option<S>(ctx: &BaseContext<S>, option: &str, problem: Problem) -> Denied {
+    let usage = ctx.command().map(CommandInfo::usage).unwrap_or_default();
+    Denied::BadOption { usage, option: option.to_owned(), problem }
+}
+
+/// Turns the lists of a slash command into values. Nothing happens without lists.
+pub(super) async fn read_lists<S: State>(ctx: &BaseContext<S>) -> Result<Flow> {
+    fn has_list(options: &[CommandOption]) -> bool {
+        options.iter().any(|option| option.item.is_some() || has_list(&option.options))
+    }
+    let Some(InteractionData::Command(data)) = ctx.interaction().map(|interaction| &interaction.data) else {
+        return Ok(Flow::Continue(()));
+    };
+    let route = ctx.client().shared().routes.commands.get(&(data.kind, data.name.as_str()));
+    let Some(route) = route.filter(|route| has_list(&route.definition.options)) else {
+        return Ok(Flow::Continue(()));
+    };
+    let (mut data, mut reader) = (data.clone(), Reader::new(ctx));
+    let (mut known, mut filled) = (&route.definition.options, &mut data.options);
+    while let Some(chosen) = filled.first()
+        && let Some(subcommand) = known.iter().find(|option| option.name == chosen.name && is_subcommand(option))
+    {
+        known = &subcommand.options;
+        let Some(chosen) = filled.first_mut() else { return Ok(Flow::Continue(())) };
+        filled = &mut chosen.options;
+    }
+    if let Err((option, problem)) = reader.lists(known, filled).await? {
+        return ctx.deny(bad_option(ctx, &option.name, problem)).await;
+    }
+    data.resolved.users.extend(reader.resolved.users);
+    data.resolved.members.extend(reader.resolved.members);
+    data.resolved.roles.extend(reader.resolved.roles);
+    data.resolved.channels.extend(reader.resolved.channels);
+    ctx.0.filled.get_or_init(|| data);
+    Ok(Flow::Continue(()))
+}
+
+/// The subcommands that the names lead to.
+fn walk<S>(route: &CommandRoute<S>, mut next: impl FnMut() -> Option<String>) -> Vec<&CommandOption> {
+    let (mut options, mut chosen) = (&route.definition.options, Vec::new());
+    let mut infos = &route.info.subcommands;
+    while options.first().is_some_and(is_subcommand)
+        && let Some(name) = next().map(|name| name.to_lowercase())
+        && let Some(info) = infos.iter().find(|info| info.own_name() == name || info.aliases.contains(&&*name))
+        && let Some(subcommand) = options.iter().find(|option| option.name == info.own_name())
+    {
         chosen.push(subcommand);
+        infos = &info.subcommands;
         options = &subcommand.options;
     }
+    chosen
+}
 
-    let mut reader = Reader {
-        http: client.http(),
-        message,
-        resolved: ResolvedData::default(),
-        attachments: message.attachments.iter(),
-    };
-    let mut values = Vec::new();
-    for (index, option) in options.iter().enumerate() {
-        let problem = |problem: &str| {
-            let list: Vec<_> = options
-                .iter()
-                .map(|option| if option.required { format!("<{}>", option.name) } else { format!("[{}]", option.name) })
-                .collect();
-            Refusal::Tell(format!("`{}` {problem}.\nUsage: `{path} {}`", option.name, list.join(" ")))
-        };
-        // The last text takes everything that is left, so it needs no quotes.
-        let word = match option.kind {
-            CommandOptionType::Attachment => None,
-            CommandOptionType::String if index + 1 == options.len() => words.rest(),
-            _ => words.next(),
-        };
-        match reader.value(option, word).await? {
-            Ok(Some(value)) => values.push(CommandDataOption {
-                name: option.name.clone(),
-                kind: option.kind,
-                value: Some(value),
-                ..Default::default()
-            }),
-            Ok(None) if option.required => return Err(problem("is missing")),
-            Ok(None) => {}
-            Err(text) => return Err(problem(&text)),
-        }
-    }
-    for subcommand in chosen.into_iter().rev() {
+/// What Discord would send for the slash command.
+fn command_data<S>(
+    route: &CommandRoute<S>,
+    message: &Message,
+    chosen: &[&CommandOption],
+    mut options: Vec<CommandDataOption>,
+    resolved: ResolvedData,
+) -> CommandData {
+    for subcommand in chosen.iter().rev() {
         let (name, kind) = (subcommand.name.clone(), subcommand.kind);
-        values = vec![CommandDataOption { name, kind, options: values, ..Default::default() }];
+        options = vec![CommandDataOption { name, kind, options, ..Default::default() }];
     }
-    Ok(CommandData {
-        name: route.definition.name.clone(),
+    CommandData {
+        name: route.name.to_owned(),
         kind: CommandType::Chat,
-        options: values,
-        resolved: reader.resolved,
+        options,
+        resolved,
         guild_id: message.guild_id,
         ..Default::default()
-    })
+    }
 }
 
 fn is_subcommand(option: &CommandOption) -> bool {
     matches!(option.kind, CommandOptionType::SubCommand | CommandOptionType::SubCommandGroup)
 }
 
-/// Makes the checks Discord makes before it offers a slash command.
-async fn allowed(http: &Http, command: &ApplicationCommand, message: &Message) -> Result<(), Refusal> {
-    let refuse = |text: &str| Err(Refusal::Tell(text.to_owned()));
-    let place = if message.guild_id.is_some() { InteractionContext::Guild } else { InteractionContext::BotDm };
-    if command.contexts.as_ref().is_some_and(|contexts| !contexts.contains(&place)) {
-        return refuse("This command cannot be used here.");
-    }
-    if let (Some(needed), Some(_)) = (command.default_member_permissions, message.guild_id) {
-        let has = http.get_channel_member_permissions(message.channel_id, message.author.id).await?.permissions;
-        // No permissions listed means only administrators, as with slash commands.
-        let enough = !needed.is_empty() && has.contains(needed);
-        if !enough && !has.contains(Permissions::ADMINISTRATOR) {
-            return refuse("You do not have the permissions for this command.");
-        }
-    }
-    if command.nsfw && !http.get_channel(message.channel_id).await?.nsfw {
-        return refuse("This command only works in age-restricted channels.");
-    }
-    Ok(())
-}
-
-struct Reader<'a> {
-    http: &'a Http,
-    message: &'a Message,
-    resolved: ResolvedData,
-    attachments: std::slice::Iter<'a, Attachment>,
-}
-
-impl Reader<'_> {
-    /// Reads one option. The inner error says what is wrong with it.
-    async fn value(
-        &mut self,
-        option: &CommandOption,
-        word: Option<String>,
-    ) -> Result<Result<Option<Value>, String>, HttpError> {
-        if option.kind == CommandOptionType::Attachment {
-            return Ok(Ok(self.attachments.next().map(|attachment| {
-                self.resolved.attachments.insert(attachment.id, attachment.clone());
-                Value::from(attachment.id.to_string())
-            })));
-        }
-        let Some(word) = word else { return Ok(Ok(None)) };
-        let id = |prefixes: &[&str]| mentioned(&word, prefixes);
-        let found = match option.kind {
-            CommandOptionType::User => match id(&["@!", "@"]) {
-                Some(id) => self.user(id).await?,
-                None => return Ok(Err("has to be a user".into())),
-            },
-            CommandOptionType::Role => match id(&["@&"]) {
-                Some(id) => self.role(id).await?,
-                None => return Ok(Err("has to be a role".into())),
-            },
-            CommandOptionType::Channel => match id(&["#"]) {
-                Some(id) => self.channel(id, &option.channel_types).await?,
-                None => return Ok(Err("has to be a channel".into())),
-            },
-            CommandOptionType::Mentionable => match (id(&["@&"]), id(&["@!", "@"])) {
-                (Some(id), _) if self.role(id).await?.is_some() => Some(id.to_string()),
-                (_, Some(id)) => self.user(id).await?,
-                _ => return Ok(Err("has to be a user or role".into())),
-            },
-            _ => return Ok(plain(option, &word).map(Some)),
-        };
-        Ok(found.map(|id| Some(Value::from(id))).ok_or_else(|| "was not found".to_owned()))
-    }
-
-    async fn user(&mut self, id: u64) -> Result<Option<String>, HttpError> {
-        let id = UserId::new(id);
-        if let Some(guild) = self.message.guild_id
-            && let Some(mut member) = missing_is_none(self.http.get_guild_member(guild, id).await)?
-            && let Some(user) = member.user.take()
-        {
-            self.resolved.members.insert(id, member);
-            self.resolved.users.insert(id, user);
-            return Ok(Some(id.to_string()));
-        }
-        let user = missing_is_none(self.http.get_user(id).await)?;
-        Ok(user.map(|user| {
-            self.resolved.users.insert(id, user);
-            id.to_string()
-        }))
-    }
-
-    async fn role(&mut self, id: u64) -> Result<Option<String>, HttpError> {
-        let Some(guild) = self.message.guild_id else { return Ok(None) };
-        let role = missing_is_none(self.http.get_guild_role(guild, RoleId::new(id)).await)?;
-        Ok(role.map(|role| {
-            self.resolved.roles.insert(role.id, role);
-            id.to_string()
-        }))
-    }
-
-    async fn channel(&mut self, id: u64, kinds: &[ChannelType]) -> Result<Option<String>, HttpError> {
-        let channel = missing_is_none(self.http.get_channel(ChannelId::new(id)).await)?;
-        // The bot may know channels of other guilds, which the user must not reach from here.
-        let fits = |channel: &Channel| {
-            channel.guild_id.is_some()
-                && channel.guild_id == self.message.guild_id
-                && (kinds.is_empty() || kinds.contains(&channel.kind))
-        };
-        let Some(channel) = channel.filter(fits) else { return Ok(None) };
-        // Discord only offers what the user can see. Private threads are also hidden from those who can see
-        // the channel they are in.
-        let needed = match channel.kind {
-            ChannelType::PrivateThread => Permissions::VIEW_CHANNEL | Permissions::MANAGE_THREADS,
-            _ => Permissions::VIEW_CHANNEL,
-        };
-        let visible = channel.id == self.message.channel_id || {
-            let asked = self.http.get_channel_member_permissions(channel.id, self.message.author.id).await;
-            let has = missing_is_none(asked)?.map(|result| result.permissions).unwrap_or_default();
-            has.contains(needed) || has.contains(Permissions::ADMINISTRATOR)
-        };
-        Ok(visible.then(|| {
-            self.resolved.channels.insert(channel.id, channel);
-            id.to_string()
-        }))
-    }
-}
-
-/// Reads 403 and 404 as "there is no such thing".
-fn missing_is_none<T>(result: Result<T, HttpError>) -> Result<Option<T>, HttpError> {
-    match result {
-        Ok(value) => Ok(Some(value)),
-        Err(error) if error.discord().is_some_and(|error| matches!(error.status, 403 | 404)) => Ok(None),
-        Err(error) => Err(error),
-    }
-}
-
-/// Reads `<@123>` with one of the prefixes, or a plain ID.
-fn mentioned(word: &str, prefixes: &[&str]) -> Option<u64> {
-    let inner = word.strip_prefix('<').and_then(|word| word.strip_suffix('>'));
-    match inner {
-        Some(inner) => prefixes.iter().find_map(|prefix| inner.strip_prefix(prefix)?.parse().ok()),
-        None => word.parse().ok(),
-    }
-}
-
-/// Reads text, numbers and booleans, with their limits and choices.
-fn plain(option: &CommandOption, word: &str) -> Result<Value, String> {
-    if !option.choices.is_empty() {
-        let chosen = option.choices.iter().find(|choice| {
-            let value = match &choice.value {
-                ChoiceValue::String(value) => value.clone(),
-                ChoiceValue::Integer(value) => value.to_string(),
-                ChoiceValue::Float(value) => value.to_string(),
-            };
-            choice.name.to_lowercase() == word.to_lowercase() || value == word
-        });
-        let names = || option.choices.iter().map(|choice| choice.name.as_str()).collect::<Vec<_>>().join(", ");
-        return chosen
-            .and_then(|choice| serde_json::to_value(&choice.value).ok())
-            .ok_or_else(|| format!("has to be one of: {}", names()));
-    }
-    let limits = |value: f64| {
-        let limit = |number: Number| match number {
-            Number::Integer(number) => number as f64,
-            Number::Float(number) => number,
-        };
-        match (option.min_value.map(limit), option.max_value.map(limit)) {
-            (Some(min), _) if value < min => Err(format!("has to be at least {min}")),
-            (_, Some(max)) if value > max => Err(format!("has to be at most {max}")),
-            _ => Ok(()),
-        }
+/// Makes the checks Discord makes before it offers a slash command. For subcommands, it makes none.
+pub(super) async fn refuse<S>(ctx: &BaseContext<S>, rules: &Rules) -> Result<Option<Denied>> {
+    let place = match ctx.interaction() {
+        Some(interaction) => interaction.context,
+        None if ctx.guild_id().is_some() => Some(InteractionContext::Guild),
+        None => Some(InteractionContext::BotDm),
     };
-    match option.kind {
-        CommandOptionType::Integer => {
-            let value: i64 = word.parse().map_err(|_| "has to be a whole number")?;
-            limits(value as f64)?;
-            Ok(value.into())
-        }
-        CommandOptionType::Number => {
-            let value: f64 = word.parse().ok().filter(|value: &f64| value.is_finite()).ok_or("has to be a number")?;
-            limits(value)?;
-            Ok(value.into())
-        }
-        CommandOptionType::Boolean => match word.to_lowercase().as_str() {
-            "true" | "yes" | "on" => Ok(true.into()),
-            "false" | "no" | "off" => Ok(false.into()),
-            _ => Err("has to be yes or no".into()),
-        },
-        _ => {
-            let length = word.chars().count() as u32;
-            match (option.min_length, option.max_length) {
-                (Some(min), _) if length < min => Err(format!("needs at least {min} characters")),
-                (_, Some(max)) if length > max => Err(format!("can have at most {max} characters")),
-                _ => Ok(word.into()),
-            }
+    if let (Some(contexts), Some(place)) = (&rules.contexts, place)
+        && !contexts.contains(&place)
+    {
+        return Ok(Some(Denied::WrongPlace));
+    }
+    let Some(guild) = ctx.guild_id() else { return Ok(None) };
+    if let Some(needed) = rules.permissions {
+        // No permissions listed means only administrators, as with slash commands.
+        let needed = if needed.is_empty() { Permissions::ADMINISTRATOR } else { needed };
+        let missing = ctx.permissions().await?.missing(needed);
+        if !missing.is_empty() {
+            return Ok(Some(Denied::UserPermissions(missing)));
         }
     }
-}
-
-/// Splits text at spaces. Quotes keep a part together.
-struct Words<'a>(&'a str);
-
-impl Words<'_> {
-    fn next(&mut self) -> Option<String> {
-        let text = self.0.trim_start();
-        if text.is_empty() {
-            return None;
-        }
-        if let Some((quoted, rest)) = text.strip_prefix('"').and_then(|text| text.split_once('"')) {
-            self.0 = rest;
-            return Some(quoted.to_owned());
-        }
-        let (word, rest) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
-        self.0 = rest;
-        Some(word.to_owned())
-    }
-
-    /// Everything that is left, without quotes around all of it.
-    fn rest(&mut self) -> Option<String> {
-        let text = std::mem::take(&mut self.0).trim();
-        let inner = text.strip_prefix('"').and_then(|text| text.strip_suffix('"')).filter(|inner| !inner.contains('"'));
-        Some(inner.unwrap_or(text)).filter(|text| !text.is_empty()).map(str::to_owned)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn splits_words_and_quotes() {
-        let mut words = Words("  one \"two words\"  three\n\"open quote and more");
-        assert_eq!(words.next().unwrap(), "one");
-        assert_eq!(words.next().unwrap(), "two words");
-        assert_eq!(words.next().unwrap(), "three");
-        assert_eq!(words.rest().unwrap(), "\"open quote and more");
-        assert_eq!((words.next(), words.rest()), (None, None));
-        assert_eq!(Words(" \"all of it\" ").rest().unwrap(), "all of it");
-        assert_eq!(Words("\"a\" and \"b\"").rest().unwrap(), "\"a\" and \"b\"");
-    }
-
-    #[test]
-    fn reads_mentions_and_ids() {
-        assert_eq!(mentioned("<@!5>", &["@!", "@"]), Some(5));
-        assert_eq!(mentioned("<@5>", &["@!", "@"]), Some(5));
-        assert_eq!(mentioned("5", &["@"]), Some(5));
-        for word in ["<@&5>", "<#5>", "<@5", "mia", "-5"] {
-            assert_eq!(mentioned(word, &["@!", "@"]), None, "{word}");
-        }
-    }
-
-    #[test]
-    fn checks_what_discord_would_check() {
-        let option = |kind| CommandOption { kind, ..Default::default() };
-        let number = CommandOption {
-            min_value: Some(1.into()),
-            max_value: Some(5.into()),
-            ..option(CommandOptionType::Integer)
-        };
-        assert_eq!(plain(&number, "3"), Ok(3.into()));
-        assert_eq!(plain(&number, "6").unwrap_err(), "has to be at most 5");
-        assert_eq!(plain(&number, "3.5").unwrap_err(), "has to be a whole number");
-        assert!(plain(&option(CommandOptionType::Number), "NaN").is_err());
-        let text = CommandOption { max_length: Some(2), ..option(CommandOptionType::String) };
-        assert!(plain(&text, "éé").is_ok());
-        assert!(plain(&text, "abc").is_err());
-        let choice =
-            CommandOption { choices: vec![CommandChoice::new("Dark Red", 1)], ..option(CommandOptionType::Integer) };
-        assert_eq!(plain(&choice, "dark red"), Ok(1.into()));
-        assert_eq!(plain(&choice, "blue").unwrap_err(), "has to be one of: Dark Red");
-        assert_eq!(plain(&option(CommandOptionType::Boolean), "Yes"), Ok(true.into()));
-    }
+    let refused = rules.nsfw && !access::nsfw(ctx.client(), guild, ctx.channel_id()).await?;
+    Ok(refused.then_some(Denied::AgeRestricted))
 }

@@ -2,6 +2,7 @@
 //!
 //! Start Redis first, for example with `docker run --rm -p 6379:6379 redis`.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use kido::cache::{Caching, Policy, Projection};
@@ -35,7 +36,7 @@ impl<S: State> Run<S> for Server {
         // Without Redis, nothing is found and the bot asks Discord instead.
         let guild = match ctx.cache().get::<Guild>(id).await {
             Some(guild) => guild,
-            None => ctx.http().get_guild(id).await?,
+            None => Arc::new(ctx.http().get_guild(id).await?),
         };
         let channels = ctx.cache().list::<ChannelName>(id).await;
         let voice = channels.iter().filter(|(_, channel)| channel.is_voice).count();

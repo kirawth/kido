@@ -1,22 +1,100 @@
+use std::io;
+use std::path::PathBuf;
+use std::pin::Pin;
+use std::sync::Arc;
+
 use bytes::Bytes;
 use serde::{Serialize, Serializer};
+use tokio::io::AsyncRead;
 
 use super::validate::{ValidationError, validate_message};
 use super::*;
+use crate::BoxFuture;
 use crate::model::component::AnyComponent;
 
 /// A file to upload.
 #[derive(Clone, PartialEq, Eq)]
 pub struct File {
     pub(crate) name: String,
-    pub(crate) bytes: Bytes,
+    pub(crate) source: Source,
     pub(crate) description: Option<String>,
+}
+
+/// Something that is read while it is sent.
+pub(crate) type Reader = Pin<Box<dyn AsyncRead + Send>>;
+
+/// Where the content of a file comes from.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) enum Source {
+    Bytes(Bytes),
+    Open(Open),
+}
+
+/// Opens something to read. A request that has to be repeated opens it again.
+#[derive(Clone)]
+pub(crate) struct Open {
+    pub size: Option<u64>,
+    pub open: Arc<dyn Fn() -> BoxFuture<'static, io::Result<Reader>> + Send + Sync>,
+}
+
+impl PartialEq for Open {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.open, &other.open)
+    }
+}
+
+impl Eq for Open {}
+
+impl Source {
+    /// The number of bytes, if it is known.
+    pub fn size(&self) -> Option<u64> {
+        match self {
+            Self::Bytes(bytes) => Some(bytes.len() as u64),
+            Self::Open(Open { size, .. }) => *size,
+        }
+    }
 }
 
 impl File {
     /// A file with a name and content.
     pub fn new(name: impl Into<String>, bytes: impl Into<Bytes>) -> Self {
-        Self { name: name.into(), bytes: bytes.into(), description: None }
+        Self { name: name.into(), source: Source::Bytes(bytes.into()), description: None }
+    }
+
+    /// A file from the disk, with its name. It is read piece by piece while it is sent, so a large one needs no memory.
+    ///
+    /// The path must not come from a user, who could otherwise read any file.
+    pub async fn open(path: impl Into<PathBuf>) -> io::Result<Self> {
+        let path = path.into();
+        let size = tokio::fs::metadata(&path).await?.len();
+        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        Ok(Self::stream(name, Some(size), move || tokio::fs::File::open(path.clone())))
+    }
+
+    /// Anything that can be read, such as a download. It is read piece by piece while it is sent.
+    ///
+    /// Kido calls `open` for each attempt, and mostly there is only one. If you know the size in bytes, say it. It has
+    /// to be right.
+    pub fn stream<R, Fut>(
+        name: impl Into<String>,
+        size: Option<u64>,
+        open: impl Fn() -> Fut + Send + Sync + 'static,
+    ) -> Self
+    where
+        R: AsyncRead + Send + 'static,
+        Fut: Future<Output = io::Result<R>> + Send + 'static,
+    {
+        let open = move || {
+            let opening = open();
+            Box::pin(async move { Ok(Box::pin(opening.await?) as Reader) }) as BoxFuture<'static, _>
+        };
+        Self { name: name.into(), source: Source::Open(Open { size, open: Arc::new(open) }), description: None }
+    }
+
+    /// Gives it another name.
+    pub fn name(mut self, name: impl Into<String>) -> Self {
+        self.name = name.into();
+        self
     }
 
     /// Adds alt text.
@@ -28,7 +106,10 @@ impl File {
 
 impl std::fmt::Debug for File {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "File({:?}, {} bytes)", self.name, self.bytes.len())
+        match self.source.size() {
+            Some(size) => write!(f, "File({:?}, {size} bytes)", self.name),
+            None => write!(f, "File({:?})", self.name),
+        }
     }
 }
 
@@ -38,11 +119,21 @@ pub trait MessageBody: Serialize {
     fn prepare(&mut self) -> Result<(), ValidationError>;
     /// Takes the files out of the body.
     fn take_files(&mut self) -> Vec<File>;
+    /// Sets who may be notified, if the message does not say.
+    fn default_mentions(&mut self, mentions: &AllowedMentions) {
+        let _ = mentions;
+    }
+    /// Makes sure that Discord does not do it again if it gets the request twice, if that is possible.
+    fn only_once(&mut self) -> bool {
+        false
+    }
 }
 
 /// Which mentions in a message notify someone.
 ///
-/// An empty value, [`AllowedMentions::none`], notifies nobody.
+/// An empty value, [`AllowedMentions::none`], notifies nobody. A message that does not say anything uses what
+/// [`ClientBuilder::allowed_mentions`](crate::client::ClientBuilder::allowed_mentions) was set to, which is
+/// [`AllowedMentions::direct`] at first.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
 pub struct AllowedMentions {
@@ -62,6 +153,17 @@ impl AllowedMentions {
     /// Notifies nobody.
     pub fn none() -> Self {
         Self::default()
+    }
+
+    /// Notifies users, roles and the author of the message that is replied to, but not `@everyone` and `@here`.
+    pub fn direct() -> Self {
+        Self { parse: vec![MentionKind::Users, MentionKind::Roles], replied_user: true, ..Self::default() }
+    }
+
+    /// Notifies everyone who is mentioned, also with `@everyone` and `@here`.
+    pub fn all() -> Self {
+        let parse = vec![MentionKind::Everyone, MentionKind::Users, MentionKind::Roles];
+        Self { parse, replied_user: true, ..Self::default() }
     }
 
     /// Notifies only these users.
@@ -274,6 +376,17 @@ impl CreateMessage {
         self
     }
 
+    /// Switches off all buttons and menus, such as for a message whose time is over.
+    pub fn disabled(mut self) -> Self {
+        self.components.iter_mut().for_each(AnyComponent::disable);
+        self
+    }
+
+    /// Checks Discord's limits without sending the message. Sending does the same.
+    pub fn check(&self) -> Result<(), ValidationError> {
+        self.clone().prepare()
+    }
+
     /// Replies to a message in the same channel.
     pub fn reply_to(mut self, message: MessageId) -> Self {
         self.message_reference = Some(MessageReference { message_id: Some(message), ..Default::default() });
@@ -312,6 +425,18 @@ impl MessageBody for CreateMessage {
 
     fn take_files(&mut self) -> Vec<File> {
         std::mem::take(&mut self.files)
+    }
+
+    fn default_mentions(&mut self, mentions: &AllowedMentions) {
+        self.allowed_mentions.get_or_insert_with(|| mentions.clone());
+    }
+
+    fn only_once(&mut self) -> bool {
+        if self.nonce.is_none() {
+            self.nonce = Some(format!("k{:016x}", fastrand::u64(..)));
+            self.enforce_nonce = true;
+        }
+        self.enforce_nonce
     }
 }
 
@@ -457,6 +582,13 @@ impl MessageBody for EditMessage {
     fn take_files(&mut self) -> Vec<File> {
         std::mem::take(&mut self.files)
     }
+
+    fn default_mentions(&mut self, mentions: &AllowedMentions) {
+        // Discord reads the mentions again only when the text changes.
+        if matches!(self.content, Patch::Set(_)) || self.components.is_some() {
+            self.allowed_mentions.get_or_insert_with(|| mentions.clone());
+        }
+    }
 }
 
 /// Replaces text, embeds and components, so nothing of the old message is left over.
@@ -541,6 +673,10 @@ impl MessageBody for ExecuteWebhook {
     fn take_files(&mut self) -> Vec<File> {
         self.message.take_files()
     }
+
+    fn default_mentions(&mut self, mentions: &AllowedMentions) {
+        self.message.default_mentions(mentions);
+    }
 }
 
 impl MessageBody for CreateThread {
@@ -550,6 +686,12 @@ impl MessageBody for CreateThread {
 
     fn take_files(&mut self) -> Vec<File> {
         self.message.as_mut().map(MessageBody::take_files).unwrap_or_default()
+    }
+
+    fn default_mentions(&mut self, mentions: &AllowedMentions) {
+        if let Some(message) = &mut self.message {
+            message.default_mentions(mentions);
+        }
     }
 }
 
@@ -571,6 +713,14 @@ impl MessageBody for InteractionResponse {
             Self::Message(message) => message.take_files(),
             Self::Update(message) => message.take_files(),
             _ => Vec::new(),
+        }
+    }
+
+    fn default_mentions(&mut self, mentions: &AllowedMentions) {
+        match self {
+            Self::Message(message) => message.default_mentions(mentions),
+            Self::Update(message) => message.default_mentions(mentions),
+            _ => {}
         }
     }
 }

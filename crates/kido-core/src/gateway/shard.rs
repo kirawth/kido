@@ -14,11 +14,13 @@ use tokio_tungstenite::tungstenite::protocol::{CloseFrame, WebSocketConfig};
 use tokio_tungstenite::tungstenite::{Error as SocketError, Message};
 use tokio_tungstenite::{Connector, MaybeTlsStream, WebSocketStream, connect_async_tls_with_config};
 
+use super::census::Count;
+use super::director::Feed;
 use super::envelope::Envelope;
 use super::identify::IdentifyQueue;
 use super::inflate::Inflater;
 use super::session::{Machine, Phase, Session, Step};
-use super::{GatewayCommand, GatewayError, Incoming, RawEvent, ShardStatus, Stats, Wanted};
+use super::{GatewayCommand, GatewayError, Incoming, ShardStatus, Stats, Wanted};
 use crate::model::event::EventKind;
 
 /// Longest time to open a connection, and to wait for hello on it.
@@ -67,6 +69,8 @@ pub(super) struct Runner {
     /// In a cluster: where to note how far the session has come. Such a session is kept for others when the
     /// shard stops.
     pub progress: Option<Arc<Mutex<Option<Session>>>>,
+    /// Whether the bot gets the events of this shard.
+    pub feed: Arc<Feed>,
 }
 
 /// Why a connection ended.
@@ -79,6 +83,15 @@ enum End {
 }
 
 impl Runner {
+    /// Goes on with the session of an earlier run or of another process.
+    pub fn continue_from(&mut self, session: Option<Session>, count: Count) {
+        super::lock(&self.stats.census).continue_from(count);
+        if let Some(progress) = &self.progress {
+            *super::lock(progress) = session.clone();
+        }
+        self.machine.continue_from(session);
+    }
+
     pub async fn run(&mut self, delay: Duration) -> Result<(), GatewayError> {
         let result = self.connections(delay).await;
         self.set_status(ShardStatus::Stopped);
@@ -108,7 +121,13 @@ impl Runner {
                     let end = self.drive(&mut socket).await?;
                     match end {
                         End::Stop => {
-                            let code = if self.progress.is_some() { KEEP_SESSION } else { NORMAL };
+                            let is_replaced = self.feed.is_noting();
+                            if is_replaced {
+                                // Nothing comes anymore. Whoever takes over does not wait until Discord says goodbye.
+                                self.events = mpsc::channel(1).0;
+                            }
+                            let keeps = self.progress.is_some() && !is_replaced;
+                            let code = if keeps { KEEP_SESSION } else { NORMAL };
                             close(&mut socket, code).await;
                             return Ok(());
                         }
@@ -167,7 +186,7 @@ impl Runner {
                 } => {
                     // Whoever continues the session gets only what comes after this event.
                     if let Some(event) = waiting
-                        && self.progress.is_some()
+                        && (self.progress.is_some() || self.feed.is_noting())
                         && timeout(HAND_OVER, events.send(event)).await.is_ok()
                     {
                         self.note_progress();
@@ -295,10 +314,15 @@ impl Runner {
             tracing::info!(shard = self.id, resumed = before == Phase::Resuming, "connected");
         }
         if let (Step::Event, Some(name)) = (&step, &payload.name) {
-            for observe in &self.wanted.observers {
-                observe(&RawEvent { shard: Some(self.id), name, data: payload.data });
+            if let Some(kind @ (EventKind::Ready | EventKind::GuildCreate | EventKind::GuildDelete)) =
+                EventKind::from_name(name)
+            {
+                super::lock(&self.stats.census).read(kind, payload.data);
             }
-            *waiting = self.pass_on(name, payload.data);
+            if !self.feed.take(name, payload.data) {
+                self.wanted.observe(self.id, name, payload.data);
+                *waiting = self.pass_on(name, payload.data);
+            }
         }
         if waiting.is_none() {
             self.note_progress();
@@ -318,16 +342,7 @@ impl Runner {
 
     /// Decodes an event if anything wants it. Returns it if the queue is full.
     fn pass_on(&self, name: &str, data: &str) -> Option<Incoming> {
-        let kind = EventKind::from_name(name)?;
-        let decode = self.wanted.decoder(kind)?;
-        let event = match decode(data) {
-            Ok(event) => event,
-            Err(error) => {
-                tracing::warn!(shard = self.id, name, %error, "skipped an event that could not be read");
-                return None;
-            }
-        };
-        match self.events.try_send(Incoming { kind, event }) {
+        match self.events.try_send(self.wanted.decode(self.id, name, data)?) {
             Ok(()) => None,
             // A closed queue is noticed when the event is sent again.
             Err(TrySendError::Full(event) | TrySendError::Closed(event)) => {

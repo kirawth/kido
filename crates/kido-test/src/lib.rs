@@ -1,5 +1,23 @@
-//! A local stand-in for Discord: a REST server with scripted answers and a gateway that tests drive
-//! message by message. It knows nothing about Kido's types, so it cannot share their mistakes.
+//! A local stand-in for Discord, for testing bots.
+//!
+//! [`TestDiscord`] is a server with users who type commands, click buttons and fill in forms. It remembers what
+//! the bot does:
+//!
+//! ```ignore
+//! let discord = TestDiscord::start().await;
+//! let bot = Client::builder(discord.token()).api_url(discord.url()).command::<Ban>().start().await?;
+//! discord.user("tom");
+//!
+//! let owner = discord.user("owner");
+//! owner.slash("/ban user:tom").await.expect_reply("Banned tom");
+//! assert!(discord.is_banned("tom"));
+//! ```
+//!
+//! [`FakeDiscord`] is what it is built on: an HTTP server with scripted answers, and a gateway that a test drives
+//! message by message. Kido's own tests use it. This crate knows nothing about Kido's types, so it cannot share
+//! their mistakes, and it works with other libraries that let you change Discord's address.
+//!
+//! Everything here panics when something is wrong, because that is how a test fails.
 
 #![allow(clippy::indexing_slicing, clippy::unwrap_used, clippy::panic, reason = "a failure here is a failed test")]
 #![allow(missing_debug_implementations, reason = "tests have no use for it")]
@@ -8,16 +26,18 @@ mod gateway;
 mod rest;
 mod sessions;
 mod voice;
+mod world;
 
 use std::time::Duration;
 
 pub use gateway::{Connection, Gateway};
-pub use rest::{Received, Reply};
+pub use rest::{Received, Reply, Rest};
 pub use sessions::{Record, Sessions};
 pub use voice::{Sound, VoiceConnection, VoiceServer};
+pub use world::{Answer, TestDiscord, User, Window};
 
 use ring::signature::{Ed25519KeyPair, KeyPair};
-use serde_json::json;
+use serde_json::{Value, json};
 
 /// How long a test waits for something before it fails.
 const PATIENCE: Duration = Duration::from_secs(30);
@@ -67,9 +87,14 @@ impl FakeDiscord {
         );
         let user = json!({ "id": APPLICATION_ID.to_string(), "username": "kido", "discriminator": "0", "bot": true });
         rest.always("GET", "/users/@me", Reply::json(user));
+        let fake = Self { rest, gateway };
+        fake.rest.always("GET", "/applications/@me", Reply::json(fake.application()));
+        fake
+    }
+
+    /// What Discord says about the application.
+    fn application(&self) -> Value {
         let owner = json!({ "id": "7", "username": "owner", "discriminator": "0" });
-        let application = json!({ "id": APPLICATION_ID.to_string(), "name": "kido", "owner": owner, "verify_key": hex(key().public_key().as_ref()) });
-        rest.always("GET", "/applications/@me", Reply::json(application));
-        Self { rest, gateway }
+        json!({ "id": APPLICATION_ID.to_string(), "name": "kido", "owner": owner, "verify_key": hex(key().public_key().as_ref()) })
     }
 }

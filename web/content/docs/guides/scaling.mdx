@@ -5,6 +5,28 @@ description: Spread a bot over processes and machines, and update it without a g
 
 One process is enough for most bots, even with many shards. Use several if one machine is too small, or if the bot should go on when a machine fails.
 
+## With one process
+
+### More shards while it runs
+
+Discord wants more shards when a bot grows, and lets no shard connect with more than 2,500 servers. The number can change without a restart:
+
+<include cwd>samples/src/cluster.rs#reshard</include>
+
+The new shards connect beside the old ones, which takes about 5 seconds for each. Until they are ready, everything goes on with the old ones. Then both listen for a few seconds and Kido compares what they get, so that every event is handled exactly once. Voice calls are silent for a few seconds.
+
+With `auto_reshard`, Kido looks once an hour and does this on its own.
+
+### A restart without a gap
+
+<include cwd>samples/src/cluster.rs#keep</include>
+
+`keep_sessions` writes down how far each shard is. A bot that is back within a minute or two goes on there, and Discord sends what happened in between. `cargo kido dev` does this for bots without a cache.
+
+Discord does not send the servers again in this case. If you use the cache, keep it too, with [`InMemory::saved_in`](/docs/guides/cache) or in Redis. If the bot was away for too long, it starts from the beginning.
+
+## With several processes
+
 The processes meet in Redis. All get the same program and the same settings:
 
 <include cwd>samples/src/cluster.rs#start</include>
@@ -39,21 +61,60 @@ The processes go on with the shards they have. Only starting a new session waits
 
 ## Talking to each other
 
-A process can ask all of them, itself included:
+A question is a struct, and it says what comes back:
 
-<include cwd>samples/src/cluster.rs#ask</include>
+<include cwd>samples/src/cluster.rs#question</include>
+
+Every process answers it:
 
 <include cwd>samples/src/cluster.rs#answer</include>
 
-Processes without such a handler do not answer. [gyo](/docs/gyo/modes#several-processes) uses this to run input everywhere.
+`ask_guild` runs that in the process that has the shard of a server, such as the one with its voice call. It works the same in a bot with one process:
 
-Messages are signed with the bot's token, so access to Redis is not enough to give the bot orders. They are not encrypted.
+<include cwd>samples/src/cluster.rs#ask</include>
 
-Clicks and forms arrive at the process that has the shard of their server. A [collector](/docs/guides/components) therefore works as before, unless interactions come [over HTTP](/docs/guides/http).
+`client.process_of(guild)` only says which process that is. And this asks all of them, itself included:
+
+<include cwd>samples/src/cluster.rs#ask_all</include>
+
+It does not wait for processes that have no handler, for example because they run an older version of the bot. [gyo](/docs/gyo/modes#several-processes) uses this to run input everywhere.
+
+Messages and sessions are encrypted with a key made from the bot's token. Whoever gets into Redis can neither read them nor give the bot orders.
+
+## Numbers of the whole bot
+
+<include cwd>samples/src/cluster.rs#totals</include>
+
+`client.processes()` has the same for each process and shard. They cost nothing, because the processes tell each other once a second anyway.
+
+## When one process has more to do
+
+The shards are spread by their number. If some are much busier than others, move them by hand:
+
+<include cwd>samples/src/cluster.rs#move</include>
+
+No event is lost on the way. The process keeps one shard more than the others from then on, until it stops.
+
+## Clicks and forms
+
+They arrive at the process that has the shard of their server. If interactions come [over HTTP](/docs/guides/http), any process may get them. When a [collector](/docs/guides/components) in another one waits for a click, it is passed on.
 
 ## Changing the number of shards
 
 The processes agree on the number that Discord recommended to the first of them. They keep it until all of them have been stopped for a day, even if Discord would recommend more by then. To change it, set `.shards(n)` and update as above. Processes with different numbers each run a full set of their own, so for a while events arrive twice.
+
+## Together with other programs
+
+A cluster counts its requests in Redis. A dashboard or a script in another language does not know about that, so Discord may refuse requests of both. Let all of them go through one proxy:
+
+```sh
+cargo install kido-proxy
+kido-proxy 127.0.0.1:8080
+```
+
+Programs then use `http://127.0.0.1:8080/api/v10` instead of `https://discord.com/api/v10`. In Kido that is `.api_url(..)`. They send their own token as before, and the proxy waits for the rate limits of each. If that takes longer than ten seconds, it answers with status 429 itself.
+
+Nothing is encrypted on the way to the proxy. Only listen where nobody else can reach it. `/live` answers health checks.
 
 ## Without Redis
 

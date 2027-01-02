@@ -49,9 +49,11 @@ cargo add tokio --features macros,rt-multi-thread
 
 ## What it has
 
-- **Commands**: slash commands with subcommands, autocomplete and translations, context menus, and the same struct as a prefix command
+- **Commands**: slash commands with subcommands, autocomplete and translations, context menus, and the same struct as a prefix command, with a prefix for each server
+- **A help command** that is ready to use and can be restyled
 - **Components and modals**: buttons, menus and forms that carry typed values in their custom IDs, and layouts with Components V2
 - **Middleware** that runs before a handler and passes data to it, with the types checked
+- **Checks** that are ready: cooldowns, permissions of users and of the bot, and commands that are switched off in a server
 - **Events**: only those that a handler needs are requested and parsed
 - **A cache** in which you choose the resources, their fields, how many and for how long, in memory or in Redis
 - **The REST API**: all of its 250 operations, listed in the [coverage table](https://kido.h4sib.pro/docs/coverage), and a raw client for whatever Discord adds
@@ -76,7 +78,7 @@ cargo add tokio --features macros,rt-multi-thread
 
 Take Serenity or Poise if you want the largest community, the most answers online, and voice that has been in use for years. Take Twilight if you want to put together your own framework. Take Kido if you want one design for commands, buttons, forms, checks and the cache.
 
-[The benchmarks](benches) compare all four, with their code and method.
+[The benchmarks](benches) compare all four, and Seyfert, discord.js and discord.py, with their code and method.
 
 ## Crates
 
@@ -87,6 +89,8 @@ Take Serenity or Poise if you want the largest community, the most answers onlin
 | [`kido-macros`](crates/kido-macros) | The derive macros |
 | [`kido-redis`](crates/kido-redis) | The cache in Redis and several processes, through the feature `redis` of `kido` |
 | [`gyo`](crates/gyo) | The developer console |
+| [`kido-lavalink`](crates/kido-lavalink) | Music through Lavalink servers |
+| [`kido-proxy`](crates/kido-proxy) | One rate limit for several programs with the same bot |
 
 Kido needs Rust 1.89 or newer, or 1.94 for voice, and runs on Tokio.
 

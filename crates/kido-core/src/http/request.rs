@@ -13,8 +13,9 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use super::route::{ESCAPED, Route};
+use super::upload::Payload;
 use super::{Http, HttpError};
-use crate::model::body::MessageBody;
+use crate::model::body::{AllowedMentions, MessageBody, Source};
 use crate::model::{File, parse};
 
 type Decode<T> = fn(StatusCode, &Bytes) -> Result<T, serde_json::Error>;
@@ -46,6 +47,14 @@ pub(super) struct Parts {
     pub method: Method,
     pub route: Route,
     pub content: Content,
+    pub low_priority: bool,
+    pub longest_wait: Option<Duration>,
+}
+
+impl Parts {
+    pub fn new(method: Method, route: Route) -> Self {
+        Self { method, route, content: Content::default(), low_priority: false, longest_wait: None }
+    }
 }
 
 /// Everything a request carries besides its route.
@@ -55,14 +64,44 @@ pub(super) struct Content {
     pub query: String,
     pub reason: Option<HeaderValue>,
     pub content_type: Option<HeaderValue>,
-    pub body: Bytes,
+    pub body: Payload,
+    /// Whether Discord does it only once, even if it gets the request twice.
+    pub once: bool,
 }
 
 impl<T, Q> Request<T, Q> {
+    /// Fails without being sent.
+    pub(super) fn failed(self, reason: &str) -> Self {
+        Self { parts: Err(HttpError::InvalidRoute(reason.to_owned())), ..self }
+    }
+
     /// Shown in the guild's audit log, up to 512 characters.
     pub fn reason(mut self, reason: &str) -> Self {
         if let Ok(parts) = &mut self.parts {
             parts.content.reason(reason);
+        }
+        self
+    }
+}
+
+impl<T, Q> Request<T, Q> {
+    /// Lets other requests go first when there is not enough room in a rate limit. For work that nobody waits for,
+    /// such as a job that writes to every server.
+    pub fn low_priority(mut self) -> Self {
+        if let Ok(parts) = &mut self.parts {
+            parts.low_priority = true;
+        }
+        self
+    }
+
+    /// Fails with [`HttpError::WaitedTooLong`] instead of waiting longer than this for a rate limit. The request is
+    /// then not sent.
+    ///
+    /// To stop a request for another reason, drop its future, for example with `tokio::select!`. One that still
+    /// waits is never sent.
+    pub fn longest_wait(mut self, time: Duration) -> Self {
+        if let Ok(parts) = &mut self.parts {
+            parts.longest_wait = Some(time);
         }
         self
     }
@@ -123,8 +162,12 @@ impl Builder {
         self.change(|content| content.json(body))
     }
 
-    pub fn message(self, body: impl MessageBody) -> Self {
-        self.change(|content| content.message(body))
+    pub fn message(self, mut body: impl MessageBody) -> Self {
+        let http = self.http.clone();
+        self.change(|content| {
+            content.once = body.only_once();
+            content.message(body, &http.0.mentions)
+        })
     }
 
     /// An `application/x-www-form-urlencoded` body.
@@ -210,14 +253,15 @@ impl Content {
     }
 
     /// A body that is checked first and may carry files.
-    pub fn message(&mut self, mut body: impl MessageBody) -> Result<(), HttpError> {
+    pub fn message(&mut self, mut body: impl MessageBody, mentions: &AllowedMentions) -> Result<(), HttpError> {
+        body.default_mentions(mentions);
         body.prepare()?;
         let files = body.take_files();
         if files.is_empty() {
             return self.json(&body);
         }
         let mut form = Form::new();
-        form.json("payload_json", &serde_json::to_vec(&body).map_err(HttpError::Serialize)?);
+        form.json("payload_json", serde_json::to_vec(&body).map_err(HttpError::Serialize)?);
         for (index, file) in files.iter().enumerate() {
             form.file(&format!("files[{index}]"), file);
         }
@@ -243,7 +287,7 @@ impl Content {
 /// Writes an object as `key=value` pairs. Lists repeat their key, and null is left out.
 pub(crate) fn encode(object: &impl Serialize) -> Result<String, HttpError> {
     let mut text = String::new();
-    let Value::Object(entries) = serde_json::to_value(object).map_err(HttpError::Serialize)? else { return Ok(text) };
+    let Value::Object(entries) = crate::model::to_value(object).map_err(HttpError::Serialize)? else { return Ok(text) };
     for (key, value) in entries {
         let values = if let Value::Array(values) = value { values } else { vec![value] };
         for value in values.iter().filter(|value| !value.is_null()) {
@@ -262,29 +306,38 @@ pub(crate) fn encode(object: &impl Serialize) -> Result<String, HttpError> {
 /// A `multipart/form-data` body.
 pub(super) struct Form {
     boundary: String,
-    body: Vec<u8>,
+    /// What is done, and then what is not in there yet.
+    parts: Payload,
+    text: Vec<u8>,
 }
 
 impl Form {
     pub fn new() -> Self {
         // 128 random bits cannot turn up inside a file by accident.
-        Self { boundary: format!("kido-{:032x}", fastrand::u128(..)), body: Vec::new() }
+        let boundary = format!("kido-{:032x}", fastrand::u128(..));
+        Self { boundary, parts: Payload::default(), text: Vec::new() }
     }
 
-    fn part(&mut self, name: &str, extra: impl Display, content: &[u8]) {
+    fn part(&mut self, name: &str, extra: impl Display, content: Source) {
         let head = format!("--{}\r\nContent-Disposition: form-data; name=\"{name}\"{extra}\r\n\r\n", self.boundary);
-        self.body.reserve(head.len() + content.len() + 2);
-        self.body.extend_from_slice(head.as_bytes());
-        self.body.extend_from_slice(content);
-        self.body.extend_from_slice(b"\r\n");
+        self.text.extend_from_slice(head.as_bytes());
+        match content {
+            // Not worth a piece of its own.
+            Source::Bytes(bytes) if bytes.len() < 4096 => self.text.extend_from_slice(&bytes),
+            content => {
+                self.parts.push(Source::Bytes(std::mem::take(&mut self.text).into()));
+                self.parts.push(content);
+            }
+        }
+        self.text.extend_from_slice(b"\r\n");
     }
 
     pub fn text(&mut self, name: &str, text: &str) {
-        self.part(name, "", text.as_bytes());
+        self.part(name, "", Source::Bytes(text.to_owned().into()));
     }
 
-    fn json(&mut self, name: &str, json: &[u8]) {
-        self.part(name, "\r\nContent-Type: application/json", json);
+    fn json(&mut self, name: &str, json: Vec<u8>) {
+        self.part(name, "\r\nContent-Type: application/json", Source::Bytes(json.into()));
     }
 
     pub fn file(&mut self, name: &str, file: &File) {
@@ -293,13 +346,14 @@ impl Form {
         self.part(
             name,
             format_args!("; filename=\"{filename}\"\r\nContent-Type: application/octet-stream"),
-            &file.bytes,
+            file.source.clone(),
         );
     }
 
-    fn finish(mut self) -> Bytes {
-        self.body.extend_from_slice(format!("--{}--\r\n", self.boundary).as_bytes());
-        self.body.into()
+    fn finish(mut self) -> Payload {
+        self.text.extend_from_slice(format!("--{}--\r\n", self.boundary).as_bytes());
+        self.parts.push(Source::Bytes(self.text.into()));
+        self.parts
     }
 }
 

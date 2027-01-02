@@ -22,16 +22,16 @@ If you handle interactions by hand, replace the `match` on command names with [c
 | `ctx.http` | `client.http()`, `ctx.http()` |
 | `ctx.cache`, always on by default | `ctx.cache()`, [empty until you say what to keep](/docs/guides/cache) |
 | `ctx.data` and `TypeMap` | `.state(…)` and [`ctx.state()`](/docs/guides/state) |
-| `channel_id.say(&http, "…")` | `http.create_message(channel_id, "…")` |
-| `user_id.create_dm_channel(&http)` | `http.create_dm(…)` |
+| `channel_id.say(&http, "…")` | `channel_id.send(&client, "…")` |
+| `user_id.create_dm_channel(&http)`, `user.dm(…)` | `user_id.dm(&client, "…")` |
 | `CreateMessage`, `CreateEmbed` | `CreateMessage`, `Embed` |
 | `Command::create_global_command` | Happens when the bot starts |
 | `CreateInteractionResponse` | `ctx.reply`, `ctx.update`, `ctx.open`, `ctx.defer` |
 | `ShardManager` | `client.shards()` |
 | Songbird's `manager.join(…)` | `client.voice().join(…)`, see [voice](/docs/guides/voice) |
 
-Methods that change something are on `http` and not on the models. They are named after Discord's operations, so its documentation leads you to them.
+The models have methods for what is common, such as `member.ban(&ctx)` and `message.react(&ctx, "👋")`. Everything else is on `http`. These methods are named after Discord's operations, so its documentation leads you to them.
 
 ## What Kido does not have
 
-Serenity's `StandardFramework` for commands in messages has no direct counterpart, but the same command can [work in both ways](/docs/guides/commands#prefix-commands).
+Serenity's `StandardFramework` for commands in messages has no direct counterpart, but the same command can [work in both ways](/docs/guides/prefix-commands).

@@ -10,11 +10,15 @@ publish = false
 [dependencies]
 axum = { version = "0.8", default-features = false, features = ["http1", "query", "tokio"] }
 gyo = { path = "../../crates/gyo", features = ["config"] }
+kido-lavalink = { path = "../../crates/kido-lavalink" }
 kido = { workspace = true, features = ["config", "redis", "voice", "zlib"] }
 serde.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 tracing-subscriber = "0.3"
+
+[dev-dependencies]
+kido-test.workspace = true
 
 [lints.rust]
 unsafe_code = "forbid"

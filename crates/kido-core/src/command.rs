@@ -2,12 +2,26 @@
 //!
 //! Use the `Command` and `Choice` derives from the `kido` crate instead of implementing these traits.
 
+mod info;
+mod suggest;
+mod typed;
+
+use std::sync::Arc;
+
 use serde_json::Value;
 
 use crate::Result;
 use crate::context::AutocompleteContext;
+use crate::denied::Problem;
 use crate::handler::{Handler, State, kind};
 use crate::model::*;
+pub use info::CommandInfo;
+pub(crate) use info::Rules;
+pub(crate) use suggest::Typing;
+pub use suggest::{Remembered, Settled, best_matches};
+#[doc(hidden)]
+pub use typed::read_text;
+pub use typed::{CodeBlock, WebAddress};
 
 /// A command. Written by `#[derive(Command)]`.
 pub trait Command: Handler<Kind = kind::Command> {
@@ -15,16 +29,27 @@ pub trait Command: Handler<Kind = kind::Command> {
     const NAME: &'static str;
     /// Other names for the prefix version.
     const ALIASES: &'static [&'static str] = &[];
+    /// Names for the prefix version that stand for a whole subcommand, such as `pb` for `purge bots`.
+    const SHORTCUTS: &'static [&'static str] = &[];
     /// Whether the command can also be used with a prefix.
     const PREFIX: bool = false;
+    /// Whether Discord knows the command, so that it can be used with a slash or in a menu.
+    const SLASH: bool = true;
     /// How many levels of subcommands it has.
     const DEPTH: u8 = 0;
     /// Whether it has settings that Discord only allows on whole commands, not on subcommands.
     #[doc(hidden)]
     const TOP_LEVEL: bool = false;
+    /// Characters that count towards the 8000 of a command.
+    #[doc(hidden)]
+    const SIZE: usize = 0;
 
     /// What Discord gets to know about the command.
     fn definition() -> ApplicationCommand;
+    /// The same, with what Discord does not want to know.
+    fn info() -> CommandInfo {
+        CommandInfo::new::<Self>()
+    }
     /// Reads the options a user filled in.
     fn parse(options: Options<'_>) -> Result<Self, OptionError>;
 }
@@ -78,11 +103,20 @@ impl<'a> Options<'a> {
     pub fn get<T: OptionValue>(&self, name: &'static str) -> Result<T, OptionError> {
         let value = self.options.iter().find(|option| option.name == name).and_then(|option| option.value.as_ref());
         match value {
-            Some(value) => {
-                T::read(value, self.resolved).ok_or(OptionError { name, problem: "has an unexpected value" })
-            }
-            None => T::missing().ok_or(OptionError { name, problem: "is missing" }),
+            Some(value) => T::try_read(value, self.resolved).map_err(|wrong| OptionError {
+                name,
+                problem: "has an unexpected value",
+                wrong: (wrong != Problem::Unexpected).then(|| Box::new(wrong)),
+            }),
+            None => T::missing().ok_or(OptionError { name, problem: "is missing", wrong: None }),
         }
+    }
+
+    /// Reads an option whose name is only known while the bot runs. `None` if it is not there or has another
+    /// type.
+    pub fn find<T: OptionValue>(&self, name: &str) -> Option<T> {
+        let option = self.options.iter().find(|option| option.name == name)?;
+        T::read(option.value.as_ref()?, self.resolved)
     }
 
     /// The chosen subcommand or group.
@@ -95,7 +129,7 @@ impl<'a> Options<'a> {
     /// What a context menu command was used on.
     pub fn target<T: MenuTarget>(&self) -> Result<T, OptionError> {
         let target = self.target.and_then(|id| T::read(id, self.resolved));
-        target.ok_or(OptionError { name: "target", problem: "is missing" })
+        target.ok_or(OptionError { name: "target", problem: "is missing", wrong: None })
     }
 
     pub(crate) fn focused(&self) -> Option<&'a CommandDataOption> {
@@ -105,16 +139,18 @@ impl<'a> Options<'a> {
 
 /// An option Discord sent does not fit the command, usually because the command was changed and
 /// Discord still shows the old version.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Clone, Debug, PartialEq, thiserror::Error)]
 #[error("the option `{name}` {problem}")]
 pub struct OptionError {
     pub(crate) name: &'static str,
     pub(crate) problem: &'static str,
+    /// What the user typed wrong.
+    pub(crate) wrong: Option<Box<Problem>>,
 }
 
 impl OptionError {
     /// No known subcommand was chosen.
-    pub const SUBCOMMAND: Self = Self { name: "subcommand", problem: "is missing or unknown" };
+    pub const SUBCOMMAND: Self = Self { name: "subcommand", problem: "is missing or unknown", wrong: None };
 }
 
 /// A type that can be used as a command option.
@@ -122,13 +158,17 @@ impl OptionError {
     message = "`{Self}` cannot be a command option",
     label = "not an option type",
     note = "options can be `String`, integers, `f64`, `bool`, `User`, `Member`, `Channel`, `Role`, `Mentionable`, \
-            `Attachment`, their IDs, enums with `#[derive(Choice)]`, and `Option` of any of these"
+            `Attachment`, their IDs, `Duration`, `Timestamp`, enums with `#[derive(Choice)]`, your types with \
+            `#[derive(TextOption)]`, and `Vec` or `Option` of any of these"
 )]
 pub trait OptionValue: Sized + Send + 'static {
     /// The option type users see.
     const KIND: CommandOptionType;
     /// Whether the option has to be filled in.
     const REQUIRED: bool = true;
+    /// Characters of its choices.
+    #[doc(hidden)]
+    const SIZE: usize = 0;
 
     /// Adds limits and choices that follow from the type.
     fn describe(option: &mut CommandOption) {
@@ -136,6 +176,10 @@ pub trait OptionValue: Sized + Send + 'static {
     }
     /// Reads the value Discord sent.
     fn read(value: &Value, resolved: &ResolvedData) -> Option<Self>;
+    /// Like [`read`](Self::read), and tells the user what is wrong with their text.
+    fn try_read(value: &Value, resolved: &ResolvedData) -> Result<Self, Problem> {
+        Self::read(value, resolved).ok_or(Problem::Unexpected)
+    }
     /// The value when the option was left out.
     fn missing() -> Option<Self> {
         None
@@ -145,6 +189,7 @@ pub trait OptionValue: Sized + Send + 'static {
 impl<T: OptionValue> OptionValue for Option<T> {
     const KIND: CommandOptionType = T::KIND;
     const REQUIRED: bool = false;
+    const SIZE: usize = T::SIZE;
 
     fn describe(option: &mut CommandOption) {
         T::describe(option);
@@ -152,6 +197,10 @@ impl<T: OptionValue> OptionValue for Option<T> {
 
     fn read(value: &Value, resolved: &ResolvedData) -> Option<Self> {
         T::read(value, resolved).map(Some)
+    }
+
+    fn try_read(value: &Value, resolved: &ResolvedData) -> Result<Self, Problem> {
+        T::try_read(value, resolved).map(Some)
     }
 
     fn missing() -> Option<Self> {
@@ -254,7 +303,7 @@ pub enum Mentionable {
 impl Mentionable {
     pub(crate) fn find(id: AnyId, resolved: &ResolvedData) -> Option<Self> {
         let user = resolved.users.get(&UserId::new(id.get())).map(|user| {
-            let member = resolved.members.get(&user.id).cloned().map(Box::new);
+            let member = resolved.member(user.id).map(Box::new);
             Self::User(Box::new(user.clone()), member)
         });
         let role = || resolved.roles.get(&RoleId::new(id.get())).cloned().map(Box::new).map(Self::Role);
@@ -274,7 +323,7 @@ impl ResolvedData {
     /// A member with their user, which Discord sends separately.
     pub fn member(&self, id: UserId) -> Option<Member> {
         let mut member = self.members.get(&id)?.clone();
-        member.user = self.users.get(&id).cloned();
+        member.user = self.users.get(&id).cloned().map(Arc::new);
         Some(member)
     }
 }

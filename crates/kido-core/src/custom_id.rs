@@ -62,6 +62,12 @@ impl<'a> Captures<'a> {
     }
 }
 
+/// Marks the custom ID of a form that is signed when it opens. Used by `#[derive(Modal)]`.
+#[doc(hidden)]
+pub fn to_sign(id: &str) -> String {
+    crate::signature::marked(id)
+}
+
 fn is_capture(part: &str) -> bool {
     part.starts_with('{')
 }

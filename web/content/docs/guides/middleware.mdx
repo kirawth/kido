@@ -14,9 +14,54 @@ Middleware runs before a command, component or modal. It can stop the handler, o
 | `GuildOnly` | Anyone in a server |
 | `OwnerOnly` | The owner of the application, or members of its team |
 | `RequirePermissions<{ … }>` | Members with these permissions in the channel |
+| `HasRole<123>` | Members with this role |
+| `InChannel<123>` | Anyone in this channel |
+| `Alone`, `AloneInGuild` | Nobody while the same thing still runs for the user, or for anyone in the server |
+| `Any<(A, B)>` | Whoever gets through one of these |
+| `Not<A>` | Whoever does not get through this one |
 | `Cooldown<30>`, `Cooldown<60, 3>` | Once in 30 seconds, or three times in 60, for each user |
 
-Several run in order, and the first one that stops the handler answers the user. Cooldowns are kept in memory and start over with the bot.
+Several run in order, and the first one that stops the handler answers the user. A tuple takes up to twelve, and may contain further tuples.
+
+`Any` and `Not` put checks together. Nobody hears about a check in them that fails, and if all in an `Any` do, the user gets the reason of the first:
+
+<include cwd>samples/src/middleware.rs#combined</include>
+
+## Cooldowns
+
+`Cooldown<60, 3>` is enough for a fixed number per user. `CooldownBy` asks a rule of your own each time:
+
+<include cwd>samples/src/middleware.rs#cooldown</include>
+
+| Setting | Meaning |
+|---|---|
+| `.scope(..)` | Who shares the uses: `User`, `Member`, `Guild`, `Channel`, `Role(id)` or `Global` |
+| `.refill()` | Uses come back one by one instead of all at once |
+| `.unless_failed()` | A use does not count if the command returns an error |
+
+A use only counts if the command ran. Wrong options or another refusal do not use it up.
+
+Cooldowns are counted in memory and start over with the bot. With [Redis](/docs/guides/redis#cooldowns), they outlive a restart and count for all processes together.
+
+## What the bot needs
+
+If the bot itself lacks a permission, the command would only fail halfway. Say what it needs, and the user is told which permission is missing:
+
+<include cwd>samples/src/middleware.rs#bot-permissions</include>
+
+This works on commands, subcommands, components and modals. Slash commands and clicks bring the permissions of the bot along. For prefix commands, [keep them in the cache](/docs/guides/cache#permissions), or Discord is asked each time.
+
+## Switch commands off
+
+`Switches` is a plugin that turns commands off everywhere, in one server or in one channel:
+
+<include cwd>samples/src/middleware.rs#switches</include>
+
+Turning `ticket` off also turns off `ticket close` and its other subcommands. `Switches::in_memory()` forgets everything with the bot. In Redis, it stays and counts for all processes. Do not let anybody turn off the command that turns others on.
+
+If your bot already has this in its own database, use the hook behind the plugin. It decides for each use:
+
+<include cwd>samples/src/middleware.rs#command-switch</include>
 
 ## Your own
 
@@ -24,7 +69,7 @@ Several run in order, and the first one that stops the handler answers the user.
 
 `Output` is what the handler gets from `ctx.middleware()`. The name of the middleware is part of the context's type, so a handler cannot forget to declare the check it depends on.
 
-Whoever stops a handler should tell the user why. Otherwise Discord only says that the application did not respond.
+Whoever stops a handler should tell the user why, with `ctx.deny(..)`. Otherwise Discord only says that the application did not respond.
 
 With several middlewares, name the tuple: `Context<S, (GuildOnly, Booster)>`. The result is a tuple too.
 
@@ -33,3 +78,34 @@ With several middlewares, name the tuple: `Context<S, (GuildOnly, Booster)>`. Th
 <include cwd>samples/src/middleware.rs#global</include>
 
 What it returns with `Flow::Continue` is not kept here. Handlers that need the value declare the middleware themselves.
+
+## With the options
+
+Middleware runs before the options are read. A check that needs them goes into `check`, next to `run`:
+
+<include cwd>samples/src/middleware.rs#check</include>
+
+A moderator should not be able to act on somebody above them, and Discord does not let the bot do so either. `require_above` compares the highest roles of both with the one of the target:
+
+<include cwd>samples/src/middleware.rs#can-moderate</include>
+
+With [`keep_permissions`](/docs/guides/cache#permissions), this needs no requests. `ctx.can_moderate(..)` and `ctx.bot_can_moderate(..)` only give you the answer.
+
+## In your words
+
+Kido explains a refusal in English. `on_denied` replaces that in one place, for other words, another language or an embed. It gets every refusal: missing permissions, cooldowns, wrong arguments of prefix commands, and your own.
+
+<include cwd>samples/src/middleware.rs#denied</include>
+
+The reasons are listed in [`Denied`](https://docs.rs/kido/latest/kido/denied/enum.Denied.html). When a handler fails, the reason is `Denied::Failed` with the code of the error, unless you replaced [`on_error`](/docs/guides/errors).
+
+## The order
+
+1. Middleware for everything
+2. For a prefix command: the place, and the permissions of the user. For slash commands, Discord has done that
+3. Whether the command is switched off
+4. `bot_permissions` and middleware of the command, then of each subcommand
+5. The options are read. For a prefix command, this is when users, roles and channels are looked up
+6. `check`, then `run`
+
+So somebody who may not use a command costs no lookups.

@@ -1,0 +1,4 @@
+fn main() {
+    // `load!` finds the commands in this folder, so new files have to be noticed.
+    println!("cargo::rerun-if-changed=src/commands");
+}

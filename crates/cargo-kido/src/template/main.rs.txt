@@ -1,0 +1,32 @@
+use kido::client::ClientBuilder;
+use kido::prelude::*;
+
+// Every command, button, form and event in this folder belongs to the bot.
+kido::load!(pub mod commands: () = "src/commands");
+
+fn bot(token: &str) -> ClientBuilder<()> {
+    Client::builder(token){{prefix}}{{intents}}
+        .plugin(commands::all)
+}
+
+#[tokio::main]
+async fn main() -> kido::Result {
+    tracing_subscriber::fmt().init();
+    let token = std::env::var("DISCORD_TOKEN").map_err(|_| "set DISCORD_TOKEN to the token of the bot")?;
+    bot(&token).run().await
+}
+
+#[cfg(test)]
+mod tests {
+    use kido_test::TestDiscord;
+
+    #[tokio::test]
+    async fn it_says_hello() -> kido::Result {
+        let discord = TestDiscord::start().await;
+        let _bot = super::bot(discord.token()).api_url(discord.url()).start().await?;
+        let hello = discord.user("mia").slash("/hello").await;
+        hello.expect_reply("Hello mia!");
+        hello.click("Again").await.expect_reply("Hello again, mia!");
+        Ok(())
+    }
+}

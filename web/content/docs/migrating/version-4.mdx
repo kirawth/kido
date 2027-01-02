@@ -1,0 +1,200 @@
+---
+title: From Kido 3
+description: What to change when you update to 4.0.
+---
+
+```sh
+cargo add kido@4
+```
+
+If you use [gyo](/docs/gyo/setup), update it at the same time, because it has to use the same version of Kido.
+
+## What may not compile
+
+### Mentioned users
+
+`Message::mentions` is a list of `MentionedUser`. It dereferences to `User`, so reading fields works as before. Where you need the `User` itself, take it out:
+
+```rust
+// 3.0
+let first: Option<&User> = message.mentions.first();
+
+// 4.0
+let first: Option<&User> = message.mentions.first().map(|mentioned| &mentioned.user);
+```
+
+`mentioned.member` has their nickname and roles.
+
+### Commands have to be `Sync`
+
+A command, component or modal with a `Cell` or `RefCell` inside no longer compiles. Options are never like that, so this is rare.
+
+### Matching on `RouteInfo::Command`
+
+`RouteInfo::Command` from `client.routes()` has the new field `slash` and may get more. Add `..` to the pattern:
+
+```rust
+// 3.0
+RouteInfo::Command { name, kind, guild, prefix } => …
+
+// 4.0
+RouteInfo::Command { name, kind, guild, prefix, .. } => …
+```
+
+### Methods of your own on models
+
+`Member`, `User`, `Message` and `Channel` now have methods such as `ban`, `dm`, `reply` and `send`. If you added a method with the same name through a trait, Rust now takes the one from Kido. Rename yours, or use Kido's:
+
+```rust
+// 3.0
+ctx.http().create_guild_ban(guild, user.id, Default::default()).reason("Spam").await?;
+
+// 4.0
+member.ban(&ctx).reason("Spam").await?;
+```
+
+The methods on `http()` are all still there.
+
+### `OptionError`
+
+It can hold the reason why a text was refused, so it no longer implements `Eq`. `PartialEq` still works.
+
+### Questions between processes
+
+A question is a struct now, and says what comes back:
+
+```rust
+// 3.0
+bot.on_ask("songs", |client, _| async move { Ok(json!(client.state().count())) });
+let answers = peers.ask("songs", (), wait).await?;
+
+// 4.0
+#[derive(Serialize, Deserialize)]
+struct Songs;
+
+impl Question for Songs {
+    const NAME: &'static str = "songs";
+    type Answer = usize;
+}
+
+bot.on_ask(async |client, _: Songs| Ok(client.state().count()));
+let answers = peers.ask(&Songs, wait).await?;
+```
+
+To ask the process of one server, use `client.ask_guild(guild, &question, wait)`.
+
+## What works differently
+
+### Several processes
+
+What the processes store in Redis is encrypted now. Version 3 cannot read it, so stop all old processes first and then start the new ones, this one time. They begin with new sessions.
+
+### Optional options of prefix commands
+
+If a word does not fit an optional option, it now goes to the next option. With `times: Option<u32>` and `reason: Option<String>`, `!warn tom too loud` has no `times` and the reason "too loud". Before, the user was told that `times` has to be a number. The last option still says so.
+
+In reply to a message, the first user option is the author of that message, unless the user mentions somebody.
+
+### The order of checks
+
+A prefix command now makes its checks first and looks up its arguments last. Middleware added with `ClientBuilder::middleware` runs before everything else, so it also sees commands that are refused afterwards because of a missing permission. [The whole order](/docs/guides/middleware#the-order)
+
+### Middleware for suggestions
+
+Middleware now also runs while a user types an option with autocomplete. Before, anybody who saw the command got its suggestions. If a middleware has effects of its own, such as counting, leave them out there:
+
+```rust
+if ctx.is_autocomplete() {
+    return Ok(Flow::Continue(()));
+}
+```
+
+Cooldowns already do that. `.check_autocomplete(false)` brings the old behaviour back.
+
+### Slow commands
+
+A command that has not answered after 2 seconds now shows "thinking" on its own. Before, it failed after 3. This only matters for a command that opens a form later than that: a form has to be the first answer. Open it earlier, or write `#[command(defer = "never")]`.
+
+### `@everyone` and `@here`
+
+Messages no longer notify everyone by accident, for example because a user wrote `@everyone` in something the bot repeats. Users, roles and the author of the message you reply to are still notified. Where you mean it, say so:
+
+```rust
+// 3.0
+channel_message.content("@everyone The event starts!")
+
+// 4.0
+channel_message
+    .content("@everyone The event starts!")
+    .allowed_mentions(AllowedMentions::all())
+```
+
+To get the old behavior for every message, use `Client::builder(token).allowed_mentions(AllowedMentions::all())`.
+
+### The cache
+
+Reading gives you an `Arc`, not a copy. Reading a field works as before. Taking one out needs a clone:
+
+```rust
+// 3.0
+let name: String = ctx.cache().get::<Guild>(id).await?.name;
+
+// 4.0
+let name: String = ctx.cache().get::<Guild>(id).await?.name.clone();
+```
+
+If both the cache and a request can answer, put the answer into an `Arc` too: `Arc::new(ctx.http().get_guild(id).await?)`.
+
+A cache backend of your own stores and returns `Arc<P>` instead of `P`.
+
+### Smaller types
+
+- `member.user` is an `Option<Arc<User>>`. Use `member.user.as_deref()` for an `Option<&User>`
+- Some fields that are rarely set are in a `Box`: `avatar_decoration_data`, `collectibles` and `primary_guild` of users and members, `user` of emoji, stickers and sounds, `member` of voice states, and `thread_metadata`, `member` and `default_reaction_emoji` of channels
+- `ImageHash::as_str` is gone, because the hash is no longer stored as text. Use `to_string()` or `{}`
+
+### Old buttons
+
+A click on a button that nothing handles anymore is answered with "This menu has expired.". Before, the bot said nothing, and Discord showed "This interaction failed". If your bot answers such clicks in another way, for example in another process, turn it off with `.answer_expired(false)`. It is off on its own if you have an `event` handler for `InteractionCreate`.
+
+### Cooldowns
+
+A use only counts if the command ran. Somebody who mistyped an option, or was refused for another reason, can try again at once. Before, this used up the cooldown.
+
+### What `on_error` gets
+
+- New: if Discord cannot be asked about an argument of a prefix command, for example because it is down. Before, the user got no answer.
+- No longer: a custom ID that does not fit its pattern. The user is told that the menu has expired.
+
+### Texts
+
+Some default texts are different. "You do not have the permissions for this command." now says which ones are missing. If you compare these texts in tests, or want your own, use [`on_denied`](/docs/guides/middleware#in-your-words):
+
+```rust
+// 3.0: each middleware answers on its own
+ctx.reply(CreateMessage::new().content("Not now.").ephemeral()).await?;
+Ok(Flow::Stop)
+
+// 4.0: `on_denied` decides what it looks like
+ctx.deny("Not now.").await
+```
+
+The old way still works.
+
+"Something went wrong." now ends with a code that is also in the log: "Something went wrong. Error code: `ERR-7K2F`". For that, `Denied::Failed` has a value:
+
+```rust
+// 3.0
+Denied::Failed => "Oops!".to_owned(),
+
+// 4.0
+Denied::Failed(code) => format!("Oops! Tell us this code: {code}"),
+```
+
+## What you may be able to delete
+
+- Your help command: [the plugin `Help`](/docs/guides/help)
+- Code that compares roles before a ban: [`ctx.can_moderate`](/docs/guides/middleware#with-the-options)
+- Your own cooldowns: [`CooldownBy`](/docs/guides/middleware#cooldowns), also in Redis
+- A prefix parser for each server: [`.prefixes(…)`](/docs/guides/prefix-commands#a-prefix-for-each-server)
+- Functions that write bold text or escape names: [`kido::text`](/docs/guides/commands#text)

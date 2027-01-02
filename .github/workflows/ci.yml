@@ -68,6 +68,48 @@ jobs:
       - run: cargo check --locked
         working-directory: benches
 
+  # Kido's bots with the library before and after the change, in turns on the same machine.
+  speed:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: before
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: benches
+      - run: cargo build --release --locked -p events-kido -p cache-kido -p bench-runner
+        working-directory: benches
+      - name: Build the same bots with the older library
+        id: before
+        run: |
+          rm -rf before/benches && cp -r benches before/benches && rm -rf before/benches/target
+          cd before/benches
+          if cargo build --release -p events-kido -p cache-kido --target-dir ../../benches/target/before; then
+            echo "built=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::The bots do not build with the older library, so there is no comparison."
+          fi
+      - name: Compare
+        if: steps.before.outputs.built
+        working-directory: benches
+        run: |
+          set -o pipefail
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          ./target/release/bench-runner compare target/before/release 5 | tee -a "$GITHUB_STEP_SUMMARY" speed.txt
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: always() && steps.before.outputs.built
+        with:
+          name: speed
+          path: benches/speed.txt
+
   generated:
     runs-on: ubuntu-latest
     steps:

@@ -2,11 +2,13 @@
 //! fields as Twilight, or everything including a copy of the user with `BENCH_WHOLE`.
 
 use std::alloc::System;
+use std::hint::black_box;
 use std::sync::Arc;
+use std::time::Instant;
 
 use bench_common::{env, report_memory};
 use cap::Cap;
-use kido::cache::{Caching, InMemory, Policy, Projection};
+use kido::cache::{Caches, Caching, InMemory, Policy, Projection};
 use kido::model::event::{MessageCreate, Ready};
 use kido::model::*;
 use kido::prelude::*;
@@ -38,7 +40,8 @@ impl Projection for SlimMember {
     fn project(member: &Member) -> Self {
         Self {
             avatar: member.avatar.clone(),
-            avatar_decoration_data: member.avatar_decoration_data.clone().map(Box::new),
+            // Older versions have it without the box, and `compare` builds this with them.
+            avatar_decoration_data: member.avatar_decoration_data.clone().map(Into::into),
             banner: member.banner.clone(),
             communication_disabled_until: member.communication_disabled_until,
             deaf: member.deaf,
@@ -61,7 +64,30 @@ async fn done(client: Client<()>, message: Arc<MessageCreate>) -> kido::Result {
         ["guild", "channel", "role", "emoji", "member", "user"].map(entries);
     println!("entries {guilds} {channels} {roles} {emojis} {members} {users}");
     report_memory(&ALLOCATOR, "done");
+    if std::env::var_os("BENCH_WHOLE").is_some() {
+        reads(client.cache()).await;
+    }
     Ok(())
+}
+
+/// Prints the nanoseconds that it takes to read one guild and one member.
+async fn reads(cache: &Caches) {
+    const READS: usize = 200_000;
+    let guilds = cache.list::<Guild>(()).await;
+    let (guild, _) = guilds.first().expect("there are guilds");
+    let members = cache.list::<Member>(*guild).await;
+    let (member, _) = members.first().expect("there are members");
+    let start = Instant::now();
+    for _ in 0..READS {
+        black_box(cache.get::<Guild>(*guild).await);
+    }
+    let guilds = start.elapsed();
+    let start = Instant::now();
+    for _ in 0..READS {
+        black_box(cache.get::<Member>((*guild, *member)).await);
+    }
+    let members = start.elapsed();
+    println!("reads {} {}", guilds.as_nanos() / READS as u128, members.as_nanos() / READS as u128);
 }
 
 #[tokio::main]

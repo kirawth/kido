@@ -13,4 +13,6 @@ You register the outer enum. It passes the call on, so it needs no `Run` of its 
 
 <include cwd>samples/src/commands.rs#subcommands-register</include>
 
-Settings such as `permissions` and `contexts` belong on the outer enum, because Discord applies them to the command as a whole. [Middleware](/docs/guides/middleware) can be on every subcommand.
+Discord only knows `permissions`, `contexts` and `nsfw` for the command as a whole. Put what is true for all of it on the outer enum. A subcommand can ask for more with the same settings on itself, such as `/role delete`, which needs more than `/role list`. Discord then shows it to everybody who sees the command, and Kido checks when it is used.
+
+[Middleware](/docs/guides/middleware) can be on every subcommand.

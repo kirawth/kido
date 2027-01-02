@@ -4,7 +4,7 @@ members = ["crates/*", "examples", "web/samples"]
 exclude = ["benches", "web"]
 
 [workspace.package]
-version = "3.0.0"
+version = "4.0.0"
 edition = "2024"
 rust-version = "1.89"
 license = "MIT OR Apache-2.0"
@@ -13,10 +13,11 @@ homepage = "https://kido.h4sib.pro"
 authors = ["Hasibur Rahman (https://h4sib.pro)"]
 
 [workspace.dependencies]
-kido = { path = "crates/kido", version = "3.0.0", default-features = false }
-kido-core = { path = "crates/kido-core", version = "3.0.0", default-features = false }
-kido-macros = { path = "crates/kido-macros", version = "3.0.0" }
-kido-redis = { path = "crates/kido-redis", version = "3.0.0" }
+kido = { path = "crates/kido", version = "4.0.0", default-features = false }
+kido-core = { path = "crates/kido-core", version = "4.0.0", default-features = false }
+kido-macros = { path = "crates/kido-macros", version = "4.0.0" }
+kido-redis = { path = "crates/kido-redis", version = "4.0.0" }
+kido-test = { path = "crates/kido-test", version = "4.0.0" }
 
 bitflags = "2.9"
 bytes = "1.10"
@@ -33,12 +34,12 @@ quote = "1.0"
 ring = "0.17"
 rustls = { version = "0.23.25", default-features = false, features = ["ring", "std", "tls12"] }
 webpki-roots = "1.0"
-serde = { version = "1.0.219", features = ["derive"] }
+serde = { version = "1.0.219", features = ["derive", "rc"] }
 serde_json = { version = "1.0.140", features = ["raw_value"] }
-syn = "2.0"
+syn = { version = "2.0", features = ["full"] }
 thiserror = "2.0.12"
 toml = { version = "1.1", default-features = false, features = ["parse", "serde", "std"] }
-tokio = { version = "1.44", features = ["macros", "net", "rt", "signal", "sync", "time"] }
+tokio = { version = "1.44", features = ["fs", "macros", "net", "rt", "signal", "sync", "time"] }
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
 tower-service = "0.3"
 tracing = { version = "0.1.41", default-features = false, features = ["std"] }

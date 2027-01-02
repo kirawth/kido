@@ -249,7 +249,7 @@ impl<'de> Deserialize<'de> for Interaction {
 
         let raw = Raw::deserialize(deserializer)?;
         let data = raw.data.as_deref();
-        Ok(Self {
+        let mut interaction = Self {
             data: match raw.kind {
                 InteractionType::Ping => InteractionData::Ping,
                 InteractionType::ApplicationCommand => InteractionData::Command(read(data)?),
@@ -276,19 +276,30 @@ impl<'de> Deserialize<'de> for Interaction {
             authorizing_integration_owners: raw.authorizing_integration_owners,
             context: raw.context,
             attachment_size_limit: raw.attachment_size_limit,
-        })
+        };
+        // Discord only says once which guild all of this is from.
+        let members = match &mut interaction.data {
+            InteractionData::Command(data) | InteractionData::Autocomplete(data) => Some(&mut data.resolved.members),
+            InteractionData::Component(data) => Some(&mut data.resolved.members),
+            InteractionData::Modal(data) => Some(&mut data.resolved.members),
+            _ => None,
+        };
+        for member in members.into_iter().flat_map(HashMap::values_mut).chain(&mut interaction.member) {
+            member.guild_id = interaction.guild_id;
+        }
+        Ok(interaction)
     }
 }
 
 impl Interaction {
     /// Who caused the interaction, in guilds and in DMs. Missing only on pings.
     pub fn user(&self) -> Option<&User> {
-        self.member.as_ref().and_then(|member| member.user.as_ref()).or(self.direct_user.as_ref())
+        self.member.as_ref().and_then(|member| member.user.as_deref()).or(self.direct_user.as_ref())
     }
 }
 
 /// A form shown in a dialog.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct ModalForm {
     /// Identifier sent back on submit, up to 100 characters.
@@ -326,6 +337,22 @@ impl ModalForm {
             {
                 field.value = Some(text.param());
                 break;
+            }
+        }
+        self
+    }
+
+    /// Fills in what somebody entered before, so that they only have to correct what was wrong. Inputs are found by
+    /// their custom IDs. Uploaded files are not kept, because Discord does not allow it.
+    ///
+    /// [`ModalContext::try_again`](crate::context::Context::try_again) does this on its own.
+    #[must_use]
+    pub fn fill(mut self, entered: &ModalData) -> Self {
+        for component in &mut self.components {
+            if let AnyComponent::Label(label) = component
+                && let Some(input) = label.component.as_deref_mut()
+            {
+                input.fill(entered);
             }
         }
         self

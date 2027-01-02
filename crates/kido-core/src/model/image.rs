@@ -1,36 +1,93 @@
+use std::borrow::Cow;
+use std::fmt;
+
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::{Application, ApplicationId, Emoji, EmojiId, Guild, GuildId, Role, User, UserId};
 
 const CDN: &str = "https://cdn.discordapp.com";
 
 /// Hash of an uploaded image. Animated images start with `a_`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct ImageHash(Box<str>);
+///
+/// It is text for everyone else, from [`Display`](std::fmt::Display), but takes a third of the space here.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct ImageHash(Hash);
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum Hash {
+    /// What nearly all look like: 32 digits, after `a_` if it is animated.
+    Known { animated: bool, digits: [u8; 16] },
+    /// Such as those of default images.
+    Other(Box<str>),
+}
 
 impl ImageHash {
-    /// The hash as text.
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-
     /// Whether the image is animated.
     pub fn is_animated(&self) -> bool {
-        self.0.starts_with("a_")
+        match &self.0 {
+            Hash::Known { animated, .. } => *animated,
+            Hash::Other(text) => text.starts_with("a_"),
+        }
     }
 
     fn url(&self, path: std::fmt::Arguments<'_>) -> String {
         let extension = if self.is_animated() { "gif" } else { "png" };
-        format!("{CDN}/{path}/{}.{extension}", self.0)
+        format!("{CDN}/{path}/{}.{extension}", self)
     }
 }
 
 impl From<&str> for ImageHash {
     fn from(hash: &str) -> Self {
-        Self(hash.into())
+        let (animated, text) = hash.strip_prefix("a_").map_or((false, hash), |rest| (true, rest));
+        Self(match digits(text) {
+            Some(digits) => Hash::Known { animated, digits },
+            None => Hash::Other(hash.into()),
+        })
+    }
+}
+
+/// Reads 32 digits, if they are written as Discord does, so that they look the same again later.
+fn digits(text: &str) -> Option<[u8; 16]> {
+    if text.len() != 32 || text.bytes().any(|digit| !matches!(digit, b'0'..=b'9' | b'a'..=b'f')) {
+        return None;
+    }
+    Some(u128::from_str_radix(text, 16).ok()?.to_be_bytes())
+}
+
+impl Default for ImageHash {
+    fn default() -> Self {
+        Self(Hash::Other(Box::default()))
+    }
+}
+
+impl fmt::Display for ImageHash {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.0 {
+            Hash::Known { animated, digits } => {
+                write!(f, "{}{:032x}", if *animated { "a_" } else { "" }, u128::from_be_bytes(*digits))
+            }
+            Hash::Other(text) => f.write_str(text),
+        }
+    }
+}
+
+impl fmt::Debug for ImageHash {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "ImageHash({self})")
+    }
+}
+
+impl Serialize for ImageHash {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for ImageHash {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Cow::<str>::deserialize(deserializer).map(|hash| hash.as_ref().into())
     }
 }
 
@@ -51,8 +108,8 @@ impl ImageData {
     }
 }
 
-impl std::fmt::Debug for ImageData {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Debug for ImageData {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "ImageData({} bytes)", self.0.len())
     }
 }
@@ -130,5 +187,33 @@ impl Emoji {
     /// The emoji's image.
     pub fn url(&self) -> String {
         emoji_url(self.id, self.animated)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_hash_comes_out_as_it_went_in() {
+        let usual = "0123456789abcdef0123456789abcdef";
+        let animated = format!("a_{usual}");
+        let upper = usual.to_uppercase();
+        for text in [
+            usual,
+            &animated,
+            &upper,
+            "a_short",
+            "",
+            "00000000000000000000000000000000",
+            "+1234567890123456789012345678901",
+        ] {
+            let hash = ImageHash::from(text);
+            assert_eq!(hash.to_string(), text);
+            assert_eq!(hash.is_animated(), text.starts_with("a_"));
+            let json = serde_json::to_string(&hash).unwrap();
+            assert_eq!(serde_json::from_str::<ImageHash>(&json).unwrap(), hash);
+        }
+        assert_eq!(size_of::<Option<ImageHash>>(), 24);
     }
 }

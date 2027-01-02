@@ -1,12 +1,13 @@
 use std::collections::HashMap;
 use std::fmt;
-use std::marker::PhantomData;
 use std::sync::Arc;
 
 use kido_core::cache::{Key, Policy, Projection, Store};
 use redis::{Cmd, FromRedisValue, Value, cmd, from_redis_value};
 
+use crate::compact;
 use crate::link::Link;
+use crate::near::{Held, Near};
 
 /// Entries written by one command, so that a large guild does not keep Redis busy for long.
 const CHUNK: usize = 500;
@@ -52,13 +53,13 @@ return 0";
 
 /// The entries of one projection in Redis.
 ///
-/// Each guild, or channel for messages, is a hash from ID to JSON. With a limit or a time, a sorted set
+/// Each guild, or channel for messages, is a hash from ID to bytes in a compact format. With a limit or a time, a sorted set
 /// remembers when each entry was written.
 pub struct RedisStore<P> {
     link: Link,
     base: Arc<str>,
     policy: Policy,
-    projection: PhantomData<fn() -> P>,
+    near: Option<Arc<Near<P>>>,
 }
 
 impl<P> fmt::Debug for RedisStore<P> {
@@ -99,10 +100,30 @@ fn script(code: &str, base: &str) -> Cmd {
 }
 
 impl<P: Projection> RedisStore<P> {
-    pub(crate) fn new(link: Link, prefix: &str, policy: Policy) -> Self {
+    pub(crate) fn new(link: Link, prefix: &str, policy: Policy, held: Option<&Held>) -> Self {
         let timed = if is_timed(&policy) { "timed:" } else { "" };
         let base = format!("{prefix}:{}:{timed}", std::any::type_name::<P>()).into();
-        Self { link, base, policy, projection: PhantomData }
+        let near = held.and_then(|held| held.open(&link, &base, policy));
+        Self { link, base, policy, near }
+    }
+
+    /// Reads an entry from Redis.
+    async fn fetch(&self, key: Key) -> Option<Arc<P>> {
+        let mut get = cmd("HGET");
+        get.arg(self.hash(key.scope)).arg(key.id);
+        if self.policy.ttl.is_none() {
+            return parse(&read::<Option<Vec<u8>>>(self.link.ask(vec![get]).await?.pop())?);
+        }
+        let mut score = cmd("ZSCORE");
+        score.arg(format!("{}order", self.base)).arg(format!("{}:{}", key.scope, key.id));
+        let mut answers = self.link.ask(vec![get, score, cmd("TIME")]).await?;
+        let (seconds, micros): (u64, u64) = read(answers.pop());
+        let written: Option<f64> = read(answers.pop());
+        let age = (seconds * 1_000_000 + micros).saturating_sub(written? as u64);
+        if age >= self.ttl() * 1000 {
+            return None;
+        }
+        parse(&read::<Option<Vec<u8>>>(answers.pop())?)
     }
 
     fn scope(&self, scope: u64) -> Scope {
@@ -123,19 +144,19 @@ impl<P: Projection> RedisStore<P> {
         if is_timed(&self.policy) {
             let mut write = script(WRITE, &self.base);
             write.arg(self.ttl());
-            for (key, json) in entries {
-                write.arg(key.scope).arg(key.id).arg(json);
+            for (key, entry) in entries {
+                write.arg(key.scope).arg(key.id).arg(entry);
             }
             return vec![write, self.trim()];
         }
         let mut hashes = HashMap::new();
-        for (key, json) in entries {
+        for (key, entry) in entries {
             let new = || {
                 let mut set = cmd("HSET");
                 set.arg(self.hash(key.scope));
                 set
             };
-            hashes.entry(key.scope).or_insert_with(new).arg(key.id).arg(json);
+            hashes.entry(key.scope).or_insert_with(new).arg(key.id).arg(entry);
         }
         let mut remember = cmd("SADD");
         remember.arg(format!("{}scopes", self.base)).arg(hashes.keys().collect::<Vec<_>>());
@@ -187,48 +208,46 @@ fn read<T: FromRedisValue + Default>(answer: Option<Value>) -> T {
     })
 }
 
-fn parse<P: Projection>(json: &[u8]) -> Option<P> {
-    serde_json::from_slice(json)
+fn parse<P: Projection>(entry: &[u8]) -> Option<Arc<P>> {
+    compact::read(entry)
         .inspect_err(|error| {
             let projection = std::any::type_name::<P>();
             tracing::debug!(%error, projection, "skipped a cache entry in an unknown shape, probably from an older version");
         })
         .ok()
+        .map(Arc::new)
 }
 
 impl<P: Projection> Store<P> for RedisStore<P> {
-    async fn get(&self, key: Key) -> Option<P> {
-        let mut get = cmd("HGET");
-        get.arg(self.hash(key.scope)).arg(key.id);
-        if self.policy.ttl.is_none() {
-            return parse(&read::<Option<Vec<u8>>>(self.link.ask(vec![get]).await?.pop())?);
+    async fn get(&self, key: Key) -> Option<Arc<P>> {
+        let Some(near) = &self.near else { return self.fetch(key).await };
+        if let Some(entry) = near.get(key) {
+            return Some(entry);
         }
-        let mut score = cmd("ZSCORE");
-        score.arg(format!("{}order", self.base)).arg(format!("{}:{}", key.scope, key.id));
-        let mut answers = self.link.ask(vec![get, score, cmd("TIME")]).await?;
-        let (seconds, micros): (u64, u64) = read(answers.pop());
-        let written: Option<f64> = read(answers.pop());
-        let age = (seconds * 1_000_000 + micros).saturating_sub(written? as u64);
-        if age >= self.ttl() * 1000 {
-            return None;
-        }
-        parse(&read::<Option<Vec<u8>>>(answers.pop())?)
+        let before = near.before(key);
+        let entry = self.fetch(key).await?;
+        near.hold(key, &entry, before);
+        Some(entry)
     }
 
-    async fn set(&self, entries: Vec<(Key, P)>) {
-        let json = entries.iter().filter_map(|(key, value)| match serde_json::to_vec(value) {
-            Ok(json) => Some((*key, json)),
+    async fn set(&self, entries: Vec<(Key, Arc<P>)>) {
+        let written = entries.iter().filter_map(|(key, value)| match compact::write(&**value) {
+            Ok(entry) => Some((*key, entry)),
             Err(error) => {
-                tracing::error!(%error, projection = std::any::type_name::<P>(), "cannot write this type as JSON");
+                tracing::error!(%error, projection = std::any::type_name::<P>(), "cannot write this type");
                 None
             }
         });
-        let json: Vec<_> = json.collect();
-        for entries in json.chunks(CHUNK) {
+        let written: Vec<_> = written.collect();
+        for entries in written.chunks(CHUNK) {
             let mut scopes: Vec<u64> = entries.iter().map(|(key, _)| key.scope).collect();
             scopes.dedup();
             let changed = scopes.into_iter().map(|scope| self.scope(scope)).collect();
             self.link.tell(self.write(entries), changed).await;
+        }
+        // After the change, or others could read the old entry again.
+        if let Some(near) = &self.near {
+            self.link.tell(near.set(&entries), Vec::new()).await;
         }
     }
 
@@ -247,29 +266,54 @@ impl<P: Projection> Store<P> for RedisStore<P> {
         if !commands.is_empty() {
             self.link.tell(commands, keys.iter().map(|key| self.scope(key.scope)).collect()).await;
         }
+        if let Some(near) = &self.near {
+            self.link.tell(near.remove(&keys), Vec::new()).await;
+        }
     }
 
-    async fn list(&self, scope: u64) -> Vec<(u64, P)> {
+    async fn list(&self, scope: u64) -> Vec<(u64, Arc<P>)> {
         let mut all = cmd("HGETALL");
         all.arg(self.hash(scope));
         let entries: Vec<(u64, Vec<u8>)> = read(self.ask_trimmed(all).await);
-        entries.into_iter().filter_map(|(id, json)| Some((id, parse(&json)?))).collect()
+        entries.into_iter().filter_map(|(id, entry)| Some((id, parse(&entry)?))).collect()
+    }
+
+    async fn ids(&self, scope: u64) -> Vec<u64> {
+        let mut ids = cmd("HKEYS");
+        ids.arg(self.hash(scope));
+        read(self.ask_trimmed(ids).await)
+    }
+
+    async fn get_many(&self, scope: u64, ids: Vec<u64>) -> Vec<(u64, Arc<P>)> {
+        if ids.is_empty() {
+            return Vec::new();
+        }
+        let mut get = cmd("HMGET");
+        get.arg(self.hash(scope)).arg(&ids);
+        let entries: Vec<Option<Vec<u8>>> = read(self.ask_trimmed(get).await);
+        ids.into_iter().zip(entries).filter_map(|(id, entry)| Some((id, parse(&entry?)?))).collect()
     }
 
     async fn clear(&self, scope: u64) {
-        let scope = self.scope(scope);
-        self.link.tell(scope.clear(), vec![scope]).await;
+        let entries = self.scope(scope);
+        self.link.tell(entries.clear(), vec![entries]).await;
+        if let Some(near) = &self.near {
+            self.link.tell(vec![near.clear(Some(scope))], Vec::new()).await;
+        }
     }
 
     async fn clear_all(&self) {
         if is_timed(&self.policy) {
             // The script deletes a part at a time and returns 1 while there is more.
             while self.link.ask(vec![self.trim_to(0)]).await.is_some_and(|answers| answers == [Value::Int(1)]) {}
-            return;
+        } else {
+            for scopes in self.scopes().await.chunks(CHUNK) {
+                let scopes: Vec<_> = scopes.iter().map(|&scope| self.scope(scope)).collect();
+                self.link.tell(scopes.iter().flat_map(Scope::clear).collect(), scopes).await;
+            }
         }
-        for scopes in self.scopes().await.chunks(CHUNK) {
-            let scopes: Vec<_> = scopes.iter().map(|&scope| self.scope(scope)).collect();
-            self.link.tell(scopes.iter().flat_map(Scope::clear).collect(), scopes).await;
+        if let Some(near) = &self.near {
+            self.link.tell(vec![near.clear(None)], Vec::new()).await;
         }
     }
 

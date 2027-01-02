@@ -5,8 +5,9 @@
 
 use std::ops::Deref;
 
-use serde::Deserialize;
-use serde::de::DeserializeOwned;
+use serde::de::{DeserializeOwned, Error as _};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::value::RawValue;
 
 use super::presence::Presence;
 use super::*;
@@ -749,16 +750,35 @@ object! {
     }
 }
 
-object! {
-    /// A direct message during a session of the Social SDK. It dereferences to the [`Message`].
-    pub struct GameDirectMessage {
-        #[serde(flatten)]
-        pub message: Message,
-        /// The channel with its recipients.
-        pub channel: Option<Box<Channel>>,
-        pub recipient_id: Option<UserId>,
-        /// The lobby, for messages in a linked channel.
-        pub lobby_id: Option<LobbyId>,
+/// A direct message during a session of the Social SDK. It dereferences to the [`Message`].
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[non_exhaustive]
+pub struct GameDirectMessage {
+    /// The message.
+    #[serde(flatten)]
+    pub message: Message,
+    /// The channel with its recipients.
+    pub channel: Option<Box<Channel>>,
+    /// Who it is for.
+    pub recipient_id: Option<UserId>,
+    /// The lobby, for messages in a linked channel.
+    pub lobby_id: Option<LobbyId>,
+}
+
+impl<'de> Deserialize<'de> for GameDirectMessage {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Default, Deserialize)]
+        #[serde(default)]
+        struct Rest {
+            channel: Option<Box<Channel>>,
+            recipient_id: Option<UserId>,
+            lobby_id: Option<LobbyId>,
+        }
+        // Components need the JSON as it is, which `flatten` does not hand over.
+        let raw = Box::<RawValue>::deserialize(deserializer)?;
+        let message = serde_json::from_str(raw.get()).map_err(D::Error::custom)?;
+        let Rest { channel, recipient_id, lobby_id } = serde_json::from_str(raw.get()).map_err(D::Error::custom)?;
+        Ok(Self { message, channel, recipient_id, lobby_id })
     }
 }
 
@@ -780,5 +800,12 @@ mod tests {
             assert_eq!(EventKind::from_name(kind.name()), Some(kind));
         }
         assert_eq!(EventKind::from_name("SOMETHING_NEW"), None);
+    }
+
+    #[test]
+    fn direct_messages_of_games_may_have_components() {
+        let json = r#"{"id":"1","channel_id":"2","components":[{"type":10,"content":"Hi"}],"lobby_id":"3"}"#;
+        let message: GameDirectMessage = serde_json::from_str(json).unwrap();
+        assert_eq!((message.components.len(), message.lobby_id), (1, Some(LobbyId::new(3))));
     }
 }

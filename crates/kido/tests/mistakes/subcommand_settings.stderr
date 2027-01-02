@@ -1,4 +1,4 @@
-error[E0080]: evaluation panicked: a subcommand cannot be a context menu command or have `prefix`, `permissions`, `contexts`, `integrations` or `nsfw`, set them on the command it belongs to
+error[E0080]: evaluation panicked: a subcommand cannot be a context menu command or have `prefix` or `integrations`, set them on the command it belongs to
   --> tests/mistakes/subcommand_settings.rs:17:11
    |
 17 |     Close(Close),

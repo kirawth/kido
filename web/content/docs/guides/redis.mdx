@@ -1,6 +1,6 @@
 ---
 title: Redis
-description: A cache that survives a restart.
+description: A cache and cooldowns that survive a restart.
 ---
 
 Turn on the feature `redis`. With `redis-tls`, connections to `rediss://` addresses are encrypted.
@@ -13,18 +13,44 @@ cargo add kido --features redis
 
 You can use several caches at once and choose for each type where it goes. Reading works [as before](/docs/guides/cache#read).
 
+Entries are stored in a compact format, not as JSON. A member takes 158 bytes instead of 754. Entries that an older version of Kido wrote can still be read.
+
+## Close at hand
+
+`.near(Duration::from_secs(5))` holds what you read from the cache in the memory of the process for that time. Reading it again then takes no way to Redis. If another process changes an entry, it tells the others. Should that message get lost, what you read is at most those five seconds old.
+
+<include cwd>samples/src/cache.rs#redis-near</include>
+
+Entries with a `limit`, or with a `ttl` of less than ten times this, are always read from Redis.
+
+Prefixes and [settings](/docs/guides/settings) are in memory anyway.
+
 ## While the bot is away
 
 Events that happen while the bot is offline never reach it. What was deleted in that time would stay in Redis for good, so give everything a `ttl`.
 
 When a server becomes available again, Discord sends its channels, roles and emojis. Kido replaces what was stored with them.
 
+## Cooldowns
+
+<include cwd>samples/src/cache.rs#redis-cooldowns</include>
+
+All [cooldowns](/docs/guides/middleware#cooldowns) are then counted in Redis. They survive a restart, and several processes count together.
+
+## Large values of buttons
+
+`.stash(redis.clone())` keeps the values that are [too large for a custom ID](/docs/guides/components#larger-values), so that buttons with them work after a restart and in every process.
+
+## Tasks, jobs and settings
+
+`.storage(redis.clone())` remembers [tasks and jobs](/docs/guides/later) and [server settings](/docs/guides/settings). Redis then has to write to disk, with `appendonly yes` in its configuration, and it must not delete keys when its memory is full.
+
 ## If Redis is away
 
-The bot goes on without its cache: reads find nothing, and a warning is in the log. Kido connects again on its own and removes what may have become outdated in between.
+The bot goes on without its cache and without cooldowns: reads find nothing, and a warning is in the log. Kido connects again on its own and removes what may have become outdated in between.
 
 ## Limits
 
 - Bots that share a Redis need different prefixes.
-- Redis Cluster is not supported.
+- Redis Cluster is not supported, and neither is the address of a Redis Sentinel. `Redis::connect` fails with a message that says so. Use one server, and give the address of the main one or of a proxy such as HAProxy that always leads to it.
 - Do not let two bots with different versions of a projection use the same prefix. Entries that cannot be read count as missing.

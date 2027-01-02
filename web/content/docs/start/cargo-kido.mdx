@@ -1,0 +1,84 @@
+---
+title: cargo kido
+description: A tool that starts, runs, checks and deploys bots.
+---
+
+```sh
+cargo install cargo-kido
+```
+
+## Start a bot
+
+```sh
+cargo kido new my-bot
+```
+
+It asks a few questions and writes a bot with one command, a button and a test. Put the token into the file `.env`, as `.env.example` shows, and Git leaves that file out. With `--yes`, it asks nothing. `--prefix` and `--docker` add prefix commands and a Dockerfile.
+
+## Add something
+
+| Command | Writes |
+| --- | --- |
+| `cargo kido add command ban` | `src/commands/ban.rs` with a command |
+| `cargo kido add button vote` | A button that carries a number |
+| `cargo kido add form report` | A form with two inputs |
+| `cargo kido add event guild_member_add` | A handler for an event |
+
+A name such as `admin/ban` puts the file into a folder. Because the bot uses [`load!`](/docs/start/project-layout#load-a-whole-folder), the file is all it takes. Nothing is ever overwritten.
+
+## While you write
+
+```sh
+cargo kido dev
+```
+
+This builds the bot and starts it. When you save a file, it builds again, and replaces the bot once the new one compiles. Until then, the old one keeps running. The new one goes on with the session of the old one, so it also gets the events from in between, unless the bot has a cache. The bot gets the variables from `.env`.
+
+### Without Discord
+
+```sh
+cargo kido play
+```
+
+This is the same with a pretend Discord that you use in your browser. You need no token and no server, and you can be several users. The [guide on testing](/docs/guides/testing#in-your-browser) shows a picture.
+
+### Faster builds
+
+The first build compiles everything that Kido needs. After that, only your own code is compiled again, which takes a few seconds. Most of the rest is information for debuggers. These lines leave most of it out, and `cargo kido new` writes them for you:
+
+```toml title="Cargo.toml"
+[profile.dev]
+debug = "line-tables-only"
+```
+
+| | First build | After a change | Size of `target` |
+|---|---:|---:|---:|
+| Default | 89 s | 4.1 s | 1.8 GB |
+| `"line-tables-only"` | 78 s | 3.0 s | 0.9 GB |
+| `debug = false` | 69 s | 2.8 s | 0.8 GB |
+
+That is a bot with one command on a laptop with 4 cores. Errors still name the file and the line with `"line-tables-only"`, and do not with `debug = false`.
+
+- Run `cargo check` while you write. It finds the same errors without building the bot.
+- Leave out features of Kido that you do not use. `voice` brings the most, more than 100 other crates.
+- Build in release mode only for the server.
+
+## Before you ask why it does not work
+
+```sh
+cargo kido check
+```
+
+It asks Discord about the bot and compares the answers with your code:
+
+- whether the token is right
+- whether the privileged intents that the code names are switched on
+- whether the bot has the permissions from your `bot_permissions` in its servers
+- how many of the 100 slash commands are used
+- settings that surprise people, such as an address for interactions, which keeps them from a bot on the gateway
+
+It changes nothing. If something has to be fixed, it ends with an error, so it can run before a release.
+
+## Deploy
+
+`cargo kido deploy docker` writes a `Dockerfile`. `compose`, `kubernetes`, `systemd` and `fly` write what those need, and tell you which commands to run. [Deployment](/docs/start/deployment) explains the files.

@@ -1,0 +1,93 @@
+---
+title: Prefix commands
+description: Commands in messages, such as !ban @mia spam, with a prefix for each server.
+---
+
+With `prefix`, a slash command can also be used by writing a message, such as `!roll 20`. Both run the same code.
+
+<include cwd>samples/src/prefixes.rs#command</include>
+
+<include cwd>samples/src/prefixes.rs#register</include>
+
+To read messages, the bot needs the **Message Content Intent** from the Developer Portal. Discord wants large bots to give a reason for it, so prefer slash commands.
+
+The checks that Discord makes for a slash command are made by Kido here: permissions, the kind of place, limits and choices. [This is the order](/docs/guides/middleware#the-order).
+
+## How options are typed
+
+| Message | Meaning |
+|---|---|
+| `!warn @tom`, `!warn tom` | Users, roles and channels by mention, ID or name. If several people fit, the user picks one from a menu |
+| `!warn "tom the cat"` | Quotes keep words together. The last text option needs none |
+| `!warn` in reply to a message | The author of that message. Mention somebody to choose another person: a name after the command belongs to the next option here |
+| `!warn tom too loud` | `too` is not a number, so the optional option `times` is skipped |
+| `!warn tom --times 3 --silent` | Flags set an option by its name, in any order. `true` can be left out. Everything after `--` is text |
+| `!give @mia @tom @artist` | A `Vec` takes words as long as they fit |
+
+If the command has an `Attachment` and the message has no file, the file of the message it replies to is taken.
+
+With `.ask_missing()` on the builder, the bot asks for a required option that was left out. It shows a menu, buttons or a form, only the user can answer, and after a minute without an answer they see how to use the command.
+
+## Other names
+
+`aliases` gives a command or a subcommand further names. `shortcuts` gives a subcommand a name of its own, so `!purge bots 5`, `!purge b 5` and `!pb 5` are the same:
+
+<include cwd>samples/src/prefixes.rs#shortcuts</include>
+
+## Only as a prefix command
+
+Discord allows 100 slash commands. With `prefix_only`, a command is not registered with Discord and does not count:
+
+<include cwd>samples/src/prefixes.rs#prefix-only</include>
+
+## A prefix for each server
+
+`prefixes` asks a function of yours, which may read a database:
+
+<include cwd>samples/src/prefixes.rs#prefixes</include>
+
+A server without an answer uses the prefix from `.prefix(..)`. The answer is remembered for a minute, so the database is not asked for every message. When somebody changes the prefix, let Kido forget the old one:
+
+<include cwd>samples/src/prefixes.rs#change</include>
+
+If you run several processes, the others use the old prefix for up to a minute.
+
+`ctx.prefix()` is what the message started with.
+
+## Mentions, capital letters and no prefix
+
+<include cwd>samples/src/prefixes.rs#more</include>
+
+- `mention_prefix` accepts `@Bot roll`. Discord sends the content of messages that mention the bot in any case, so this alone does not need the intent.
+- `ignore_case` makes `!` commands work as `!ROLL`, and a prefix such as `m!` as `M!`.
+- `prefix_optional` decides for each message whether it needs a prefix. It is only asked if the message starts with the name of a command.
+
+## Typing mistakes
+
+A message with a prefix but without a command is ignored. To answer it, add a hook:
+
+<include cwd>samples/src/prefixes.rs#unknown</include>
+
+`suggestions` has up to three commands with a similar name, the closest first. Middleware does not run here, so keep the answer short.
+
+## Around the command
+
+<include cwd>samples/src/prefixes.rs#habits</include>
+
+- `edited_commands` runs a command again if its message is edited within this time, and changes the answers it gave. An answer that is no longer needed is deleted. The bot remembers its answers in memory, so after a restart it sends a new one.
+- `delete_answers` deletes the answers if somebody deletes the message with the command within an hour.
+- `remove_command_messages` deletes the message with a command that ran. This needs the permission to manage messages.
+- `allow_bots` takes the IDs of bots and webhooks that may use commands. All others are ignored, so that two bots cannot answer each other forever.
+
+## Answers for the user alone
+
+Only slash commands, buttons and forms can have answers that nobody else sees. For a prefix command, `private_answers` decides what becomes of an `ephemeral` message:
+
+| Setting | What happens |
+|---|---|
+| `PrivateAnswers::Show` | Everybody sees it. This is the default |
+| `PrivateAnswers::DeleteAfter(time)` | Everybody sees it, until it is deleted |
+| `PrivateAnswers::DirectMessage` | It is sent as a direct message. A user who does not accept those is told so |
+| `PrivateAnswers::button()` | The message only has a button. It shows the answer to the user of the command, and to nobody else. The answer stays in memory for 15 minutes |
+
+In direct messages, this changes nothing.

@@ -1,3 +1,4 @@
+use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Error, Value};
 
@@ -13,6 +14,13 @@ pub(crate) fn parse<T: DeserializeOwned>(json: &str) -> Result<T, Error> {
         // The first error says more, because it has the position.
         without_nulls(json).and_then(|json| serde_json::from_str(&json)).map_err(|_| error)
     })
+}
+
+/// What something looks like in JSON.
+///
+/// Written as text first, because `serde_json::to_value` would compile the code of all models once more.
+pub(crate) fn to_value(object: &(impl Serialize + ?Sized)) -> Result<Value, Error> {
+    serde_json::from_str(&serde_json::to_string(object)?)
 }
 
 fn without_nulls(json: &str) -> Result<String, Error> {

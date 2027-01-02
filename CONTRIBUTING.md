@@ -28,6 +28,7 @@ To try a change on Discord, copy `.env.example` to `.env`, fill in the token of 
 | `crates/kido-macros` | The derives. `crates/kido/tests/mistakes` has the errors they report |
 | `crates/kido-redis`, `crates/gyo` | The Redis cache and the console. They use only what is public |
 | `crates/kido-test` | The stand-in for Discord |
+| `crates/cargo-kido` | The tool `cargo kido` |
 | `spec` | Discord's API description, and what generates code from it |
 | `examples`, `web/samples` | Bots to run, and the code samples of the site |
 | `benches` | Benchmarks, a workspace of its own |

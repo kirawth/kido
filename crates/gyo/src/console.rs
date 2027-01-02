@@ -8,7 +8,7 @@ use std::time::Duration;
 use futures_util::FutureExt;
 use kido::client::Client;
 use kido::http::{Http, HttpError};
-use kido::model::{CreateMessage, EditMessage, UserId};
+use kido::model::{CreateMessage, EditMessage, GuildId, UserId};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep};
 
@@ -169,8 +169,17 @@ impl<S: Send + Sync + 'static> Console<S> {
     }
 
     /// The text after a trigger. `None` if the message is not for the console.
-    pub fn triggered(&self, content: &str) -> Option<String> {
-        parse::after_trigger(content, self.triggers.get()?).map(str::to_owned)
+    pub async fn triggered(&self, client: &Client<S>, guild: Option<GuildId>, content: &str) -> Option<String> {
+        if let Some(text) = parse::after_trigger(content, self.triggers.get()?) {
+            return Some(text.to_owned());
+        }
+        if !parse::may_be_trigger(content) {
+            return None;
+        }
+        // The guild may have prefixes of its own.
+        let prefixes = client.prefixes_in(guild).await;
+        let triggers = parse::triggers(prefixes.iter().map(String::as_str), client.user_id());
+        parse::after_trigger(content, &triggers).map(str::to_owned)
     }
 
     /// Runs a mode and shows what it does.

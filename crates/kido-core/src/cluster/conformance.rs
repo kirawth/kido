@@ -3,7 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::panic, reason = "a failure here is a failed test")]
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -21,6 +21,7 @@ struct Inner {
     state: Mutex<State>,
     messages: broadcast::Sender<String>,
     broken: AtomicBool,
+    delay: AtomicU64,
 }
 
 #[derive(Debug, Default)]
@@ -43,7 +44,12 @@ impl TestHub {
     /// An empty hub.
     pub fn new() -> Self {
         let (messages, _) = broadcast::channel(1024);
-        Self(Arc::new(Inner { state: Mutex::default(), messages, broken: AtomicBool::new(false) }))
+        Self(Arc::new(Inner {
+            state: Mutex::default(),
+            messages,
+            broken: AtomicBool::new(false),
+            delay: AtomicU64::new(0),
+        }))
     }
 
     /// Lets everything fail until it is set back, as if the hub could not be reached.
@@ -51,7 +57,16 @@ impl TestHub {
         self.0.broken.store(broken, Ordering::Relaxed);
     }
 
-    fn state(&self) -> Result<MutexGuard<'_, State>, HubError> {
+    /// Lets everything take at least this long, as if the hub were far away.
+    pub fn set_delay(&self, delay: Duration) {
+        self.0.delay.store(delay.as_millis() as u64, Ordering::Relaxed);
+    }
+
+    async fn state(&self) -> Result<MutexGuard<'_, State>, HubError> {
+        let delay = self.0.delay.load(Ordering::Relaxed);
+        if delay > 0 {
+            sleep(Duration::from_millis(delay)).await;
+        }
         if self.0.broken.load(Ordering::Relaxed) {
             return Err(HubError("switched off by a test".into()));
         }
@@ -79,7 +94,7 @@ impl State {
 
 impl Hub for TestHub {
     async fn take(&self, windows: Vec<Window>) -> Result<Duration, HubError> {
-        let mut state = self.state()?;
+        let mut state = self.state().await?;
         let now = Instant::now();
         state.windows.retain(|_, (_, end)| *end > now);
         let full = windows.iter().filter_map(|window| state.windows.get(&window.key)).filter(|(left, _)| *left == 0);
@@ -93,7 +108,7 @@ impl Hub for TestHub {
     }
 
     async fn correct(&self, key: String, remaining: u32, ends_in: Duration) -> Result<(), HubError> {
-        let mut state = self.state()?;
+        let mut state = self.state().await?;
         let now = Instant::now();
         let window = state.windows.entry(key).or_insert((remaining, now));
         if window.1 <= now {
@@ -104,7 +119,7 @@ impl Hub for TestHub {
     }
 
     async fn claim(&self, lease: Lease, keys: Vec<String>, most: usize) -> Result<Vec<Entry>, HubError> {
-        let mut state = self.state()?;
+        let mut state = self.state().await?;
         let now = Instant::now();
         state.owners.retain(|_, (_, until)| *until > now);
         state.values.retain(|_, (_, until)| *until > now);
@@ -120,7 +135,7 @@ impl Hub for TestHub {
     }
 
     async fn renew(&self, lease: Lease, entries: Vec<Entry>) -> Result<Vec<String>, HubError> {
-        let mut state = self.state()?;
+        let mut state = self.state().await?;
         let mut lost = Vec::new();
         for entry in entries {
             if state.own(&lease, &entry.key) {
@@ -133,7 +148,7 @@ impl Hub for TestHub {
     }
 
     async fn release(&self, lease: Lease, entries: Vec<Entry>) -> Result<(), HubError> {
-        let mut state = self.state()?;
+        let mut state = self.state().await?;
         for entry in entries {
             if state.own(&lease, &entry.key) {
                 state.owners.remove(&entry.key);
@@ -144,7 +159,7 @@ impl Hub for TestHub {
     }
 
     async fn announce(&self, id: String, about: String, lives: Duration) -> Result<Vec<(String, String)>, HubError> {
-        let mut state = self.state()?;
+        let mut state = self.state().await?;
         let now = Instant::now();
         state.members.insert(id, (about, now + lives));
         state.members.retain(|_, (_, until)| *until > now);
@@ -152,7 +167,7 @@ impl Hub for TestHub {
     }
 
     async fn agree(&self, key: String, value: String, lasts: Duration) -> Result<String, HubError> {
-        let mut state = self.state()?;
+        let mut state = self.state().await?;
         let now = Instant::now();
         let settled = state.settled.entry(key).or_insert((value.clone(), now + lasts));
         if settled.1 <= now {
@@ -163,7 +178,7 @@ impl Hub for TestHub {
     }
 
     async fn publish(&self, message: String) -> Result<(), HubError> {
-        drop(self.state()?);
+        drop(self.state().await?);
         // Nobody may be listening.
         let _ = self.0.messages.send(message);
         Ok(())

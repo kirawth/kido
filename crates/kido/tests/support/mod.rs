@@ -19,6 +19,8 @@ pub struct Bot<S> {
     pub discord: FakeDiscord,
     pub gateway: Connection,
     pub running: Running<S>,
+    /// What interactions say the bot may do.
+    pub app_permissions: String,
     next: u64,
 }
 
@@ -30,7 +32,7 @@ pub async fn start<S: State>(bot: ClientBuilder<S>) -> Bot<S> {
 pub async fn start_with<S: State>(discord: FakeDiscord, bot: ClientBuilder<S>) -> Bot<S> {
     let running = bot.api_url(discord.rest.url()).start().await.unwrap();
     let gateway = discord.gateway.accept_ready().await;
-    Bot { discord, gateway, running, next: 1000 }
+    Bot { discord, gateway, running, app_permissions: u64::MAX.to_string(), next: 1000 }
 }
 
 pub fn token() -> &'static str {
@@ -53,6 +55,7 @@ impl<S: State> Bot<S> {
         let mut interaction = json!({
             "id": id, "application_id": kido_test::APPLICATION_ID.to_string(), "type": kind, "token": format!("token{id}"),
             "version": 1, "guild_id": GUILD, "channel_id": CHANNEL, "locale": "en-US", "data": data, "member": by,
+            "app_permissions": self.app_permissions,
         });
         if kind == 3 {
             interaction["message"] = message("70", MIA, "a message with a button");

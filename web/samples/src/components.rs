@@ -5,37 +5,25 @@ mod button {
 
     // #region button
     #[derive(Component)]
-    #[component("cookie:{owner}:{eaten}")]
+    #[component("cookie:{eaten}", owner_only)]
     struct EatCookie {
-        owner: UserId,
         eaten: u32,
     }
 
     impl EatCookie {
-        fn message(self) -> CreateMessage {
-            let text = format!(
-                "{} ate {} cookies.",
-                self.owner.mention(),
-                self.eaten
-            );
+        fn message<S: State>(self, ctx: &BaseContext<S>) -> CreateMessage {
+            let (who, eaten) = (ctx.user().mention(), self.eaten);
+            let button = ctx.sign(self).button("Eat one");
             CreateMessage::new()
-                .content(text)
-                .component(ActionRow::new([self.button("Eat one")]))
+                .content(format!("{who} ate {eaten} cookies."))
+                .component(ActionRow::new([button]))
         }
     }
 
     impl<S: State> Run<S> for EatCookie {
         async fn run(self, ctx: ComponentContext<S>) -> kido::Result {
-            // The values come from the user, so check them before you act on them.
-            if ctx.user().id != self.owner {
-                let refusal = CreateMessage::new()
-                    .content("Get your own cookies.")
-                    .ephemeral();
-                ctx.reply(refusal).await?;
-                return Ok(());
-            }
             let eaten = self.eaten.saturating_add(1);
-            ctx.update(Self { eaten, ..self }.message()).await
+            ctx.update(Self { eaten }.message(&ctx)).await
         }
     }
     // #endregion
@@ -106,45 +94,101 @@ mod layout {
 mod collector {
     use std::time::Duration;
 
+    use kido::collector::Ended;
+    use kido::dialog::{Confirm, Pages};
     use kido::prelude::*;
 
-    #[derive(Component)]
-    #[component("confirm:{asked_by}:{yes}")]
-    struct Confirm {
-        asked_by: UserId,
-        yes: bool,
+    // #region confirm
+    /// Forget all notes
+    #[command_fn]
+    async fn forget<S: State>(ctx: Context<S>) -> kido::Result {
+        let question = Confirm::new("Delete all your notes?");
+        if question.yes("Delete").danger().ask(&ctx).await? {
+            // ... delete them
+            ctx.reply("They are gone.").await?;
+        }
+        Ok(())
     }
+    // #endregion
+
+    // #region pages
+    /// List the members
+    #[command_fn]
+    async fn members<S: State>(ctx: Context<S>) -> kido::Result {
+        let names = ["mia".to_owned(), "tom".to_owned()];
+        let pages = names.chunks(20).map(|names| names.join("\n"));
+        Pages::of(pages)
+            .search(|text| {
+                let index = names.iter().position(|name| *name >= text);
+                async move { Ok(index.map(|index| index / 20)) }
+            })
+            .show(&ctx)
+            .await
+    }
+    // #endregion
 
     // #region collector
-    /// Asks a question. `None` if nobody answers within a minute.
-    async fn confirm<S: State>(
+    /// Counts thumbs up, until ten are there or a minute has passed without
+    /// one.
+    async fn count_votes<S: State>(
         ctx: &Context<S>,
-        question: &str,
-    ) -> kido::Result<Option<bool>> {
-        let asked_by = ctx.user().id;
-        let mut clicks = ctx.client().collect_components(
-            Duration::from_secs(60),
-            move |confirm: &Confirm, click| {
-                confirm.asked_by == asked_by && click.user().id == asked_by
-            },
-        );
-        let buttons = ActionRow::new([
-            Confirm { asked_by, yes: true }.button("Yes"),
-            Confirm { asked_by, yes: false }
-                .button("No")
-                .style(ButtonStyle::Secondary),
-        ]);
-        ctx.reply(
-            CreateMessage::new().content(question).component(buttons),
-        )
-        .await?;
-        let Some((answer, click)) = clicks.next().await else {
-            return Ok(None);
+        message: MessageId,
+    ) -> kido::Result {
+        let hour = Duration::from_secs(60 * 60);
+        let mut votes = ctx
+            .client()
+            .collect::<MessageReactionAdd>(hour, move |vote| {
+                vote.message_id == message
+                    && vote.emoji.name.as_deref() == Some("👍")
+            })
+            .most(10)
+            .idle(Duration::from_secs(60));
+        let mut count = 0;
+        while votes.next().await.is_some() {
+            count += 1;
+        }
+        let end = match votes.ended() {
+            Some(Ended::Enough) => "Accepted",
+            _ => "Not enough votes",
         };
-        click
-            .update(if answer.yes { "Alright." } else { "Never mind." })
-            .await?;
-        Ok(Some(answer.yes))
+        ctx.reply(format!("{end}: {count}")).await?;
+        Ok(())
+    }
+    // #endregion
+}
+
+mod stashed {
+    // #region stash
+    use std::time::Duration;
+
+    use kido::prelude::*;
+    use kido::stash::Stashed;
+
+    #[derive(Component)]
+    #[component("search:{words}:{page}")]
+    struct Turn {
+        words: Stashed<Vec<String>>,
+        page: u32,
+    }
+
+    async fn button<S: State>(
+        ctx: &BaseContext<S>,
+        words: Vec<String>,
+    ) -> kido::Result<Button> {
+        let week = Duration::from_secs(7 * 24 * 60 * 60);
+        let words = ctx.client().stash(&words, week).await?;
+        Ok(Turn { words, page: 2 }.button("Next page"))
+    }
+
+    impl<S: State> Run<S> for Turn {
+        async fn run(self, ctx: ComponentContext<S>) -> kido::Result {
+            let Some(words) = self.words.load(ctx.client()).await? else {
+                return ctx.update("This search is too old.").await;
+            };
+            let text =
+                format!("Page {} for {}", self.page, words.join(", "));
+            ctx.update(text).await
+        }
     }
     // #endregion
 }

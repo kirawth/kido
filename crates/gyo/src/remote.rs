@@ -7,8 +7,9 @@ use std::time::{Duration, Instant};
 use futures_util::FutureExt;
 use kido::Result;
 use kido::client::Client;
-use kido::model::UserId;
-use serde_json::{Value, json};
+use kido::cluster::{AskError, HubError, Question};
+use kido::model::{ChannelId, GuildId, UserId};
+use serde::{Deserialize, Serialize};
 use tokio::time::timeout;
 
 use crate::audit::{AuditEntry, Outcome};
@@ -20,8 +21,37 @@ use crate::parse::{self, Flags};
 use crate::session::{Place, Sessions};
 use crate::text::{duration, truncate};
 
-/// What the processes call each other's questions.
-pub(crate) const TOPIC: &str = "gyo";
+/// What the processes ask each other.
+#[derive(Serialize, Deserialize)]
+pub(crate) enum Remote {
+    Run(Box<Input>),
+    /// Ends the run with this ID.
+    Stop(String),
+}
+
+/// An input to run, and where it came from.
+#[derive(Serialize, Deserialize)]
+pub(crate) struct Input {
+    run: String,
+    mode: String,
+    text: String,
+    user: UserId,
+    channel: ChannelId,
+    guild: Option<GuildId>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct Ran {
+    ok: bool,
+    took: Duration,
+    output: String,
+}
+
+impl Question for Remote {
+    const NAME: &'static str = "gyo";
+    type Answer = Option<Ran>;
+}
+
 /// How long to wait for the slowest process.
 const PATIENCE: Duration = Duration::from_secs(60);
 /// The other processes stop a little earlier, so that they can still say so.
@@ -45,10 +75,6 @@ impl Target {
     }
 }
 
-fn field<'a>(message: &'a Value, name: &str) -> &'a str {
-    message.get(name).and_then(Value::as_str).unwrap_or_default()
-}
-
 /// Runs the input of a context in other processes and puts together what they say.
 pub(crate) async fn ask<S: Send + Sync + 'static>(ctx: ModeContext<S>, mode: &str, target: Target) -> Result<Output> {
     let Some(peers) = ctx.client.peers() else {
@@ -65,29 +91,38 @@ pub(crate) async fn ask<S: Send + Sync + 'static>(ctx: ModeContext<S>, mode: &st
             }
         }
     };
-    let question = json!({
-        "run": ctx.session.id, "only": only, "mode": mode, "text": ctx.session.state().raw,
-        "user": ctx.session.owner, "channel": ctx.session.channel, "guild": ctx.session.guild,
-    });
+    let question = Remote::Run(Box::new(Input {
+        run: ctx.session.id.clone(),
+        mode: mode.to_owned(),
+        text: ctx.session.state().raw.clone(),
+        user: ctx.session.owner,
+        channel: ctx.session.channel,
+        guild: ctx.session.guild,
+    }));
+    let asked = async {
+        Ok::<_, HubError>(match &only {
+            Some(only) => vec![(only.clone(), peers.ask_one(only, &question, PATIENCE).await)],
+            None => peers.ask(&question, PATIENCE).await?,
+        })
+    };
     let answers = tokio::select! {
-        answers = peers.ask(TOPIC, question, PATIENCE) => answers?,
+        answers = asked => answers?,
         () = ctx.stopped() => {
             // They stop on their own after a while if this gets lost.
-            peers.ask(TOPIC, json!({ "stop": ctx.session.id }), Duration::from_secs(1)).await?;
+            peers.ask(&Remote::Stop(ctx.session.id.clone()), Duration::from_secs(1)).await?;
             return Ok(Output::code("Stopped.").failed());
         }
     };
 
-    let (mut sections, mut failed) = (Vec::new(), false);
+    let (mut sections, mut failed, mut answered) = (Vec::new(), false, 0);
     for process in processes.iter().filter(|process| only.as_ref().is_none_or(|only| *only == process.id)) {
         let answer = answers.iter().find(|(id, _)| *id == process.id).map(|(_, answer)| answer);
         let (state, text) = match answer {
-            None => ("❌ no answer".to_owned(), ""),
-            Some(Err(error)) => ("❌".to_owned(), error.as_str()),
-            Some(Ok(answer)) => {
-                let took = answer.get("took").and_then(Value::as_u64).unwrap_or_default();
-                let mark = if answer.get("ok") == Some(&Value::Bool(true)) { "✅" } else { "❌" };
-                (format!("{mark} {}", duration(Duration::from_millis(took))), field(answer, "output"))
+            None | Some(Ok(None) | Err(AskError::NoAnswer)) => ("❌ no answer".to_owned(), String::new()),
+            Some(Err(error)) => ("❌".to_owned(), error.to_string()),
+            Some(Ok(Some(Ran { ok, took, output }))) => {
+                answered += 1;
+                (format!("{} {}", if *ok { "✅" } else { "❌" }, duration(*took)), output.clone())
             }
         };
         failed |= !state.starts_with('✅');
@@ -95,8 +130,7 @@ pub(crate) async fn ask<S: Send + Sync + 'static>(ctx: ModeContext<S>, mode: &st
         let shards = if shards.is_empty() { String::new() } else { format!(" · shards {}", shards.join(" ")) };
         sections.push(format!("── {}{shards} · {state}\n{text}", process.id));
     }
-    let output =
-        Output::code(sections.join("\n\n")).status(format!("{} of {} processes", answers.len(), sections.len()));
+    let output = Output::code(sections.join("\n\n")).status(format!("{answered} of {} processes", sections.len()));
     Ok(if failed { output.failed() } else { output })
 }
 
@@ -105,31 +139,28 @@ pub(crate) async fn ask<S: Send + Sync + 'static>(ctx: ModeContext<S>, mode: &st
 pub(crate) async fn answer<S: Send + Sync + 'static>(
     console: Arc<Console<S>>,
     client: Client<S>,
-    question: Value,
-) -> Result<Value> {
-    if let Some(run) = question.get("stop").and_then(Value::as_str) {
-        if let Some(cancel) = lock(&console.remote_runs).get(run) {
-            cancel.cancel();
+    question: Remote,
+) -> Result<Option<Ran>> {
+    let Input { run, mode, text, user, channel, guild } = match question {
+        Remote::Run(input) => *input,
+        Remote::Stop(run) => {
+            if let Some(cancel) = lock(&console.remote_runs).get(&run) {
+                cancel.cancel();
+            }
+            return Ok(None);
         }
-        return Ok(Value::Null);
-    }
-    let only = question.get("only").and_then(Value::as_str);
-    if only.is_some_and(|only| client.peers().is_none_or(|me| me.id() != only)) {
-        return Ok(Value::Null);
-    }
-    let user: UserId = field(&question, "user").parse()?;
+    };
     if !console.is_owner(client.http(), user).await {
         console.audit(AuditEntry { outcome: Outcome::Denied, ..AuditEntry::new("denied", user) });
         return Err("this process does not count the user as an owner".into());
     }
-    let Some(mode) = console.modes.get(field(&question, "mode")) else {
+    let Some(mode) = console.modes.get(&mode) else {
         return Err("this process has no such mode".into());
     };
 
-    let input = parse::input(field(&question, "text"), |word| Some(console.modes.get(word)?.name.clone()));
+    let input = parse::input(&text, |word| Some(console.modes.get(word)?.name.clone()));
     let cancel = Cancel::default();
     // Nothing is shown here, so nobody finds this session.
-    let (channel, guild) = (field(&question, "channel").parse()?, field(&question, "guild").parse().ok());
     let session = Sessions::default().create(user, channel, guild, None, Place::default());
     let mut entry = AuditEntry::new("remote", user);
     (entry.mode, entry.input_length) = (Some(mode.name.clone()), input.body.len());
@@ -142,7 +173,6 @@ pub(crate) async fn answer<S: Send + Sync + 'static>(
         cancel: cancel.clone(),
         editor: Arc::default(),
     };
-    let run = field(&question, "run").to_owned();
     lock(&console.remote_runs).insert(run.clone(), cancel.clone());
     let _forget = Forget(&console, run);
     let started = Instant::now();
@@ -170,10 +200,10 @@ pub(crate) async fn answer<S: Send + Sync + 'static>(
         }
     };
     (entry.outcome, entry.duration) = (output.outcome, Some(started.elapsed()));
-    let took = started.elapsed().as_millis() as u64;
+    let took = started.elapsed();
     let ok = output.outcome == Outcome::Ok;
     console.audit(entry);
-    Ok(json!({ "ok": ok, "took": took, "output": truncate(&hide(&shown), LONGEST) }))
+    Ok(Some(Ran { ok, took, output: truncate(&hide(&shown), LONGEST) }))
 }
 
 /// Takes a run out of the list.

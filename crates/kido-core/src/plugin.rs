@@ -25,3 +25,16 @@ pub trait Plugin<S: State> {
     /// Adds the plugin to a bot.
     fn install(self, bot: ClientBuilder<S>) -> ClientBuilder<S>;
 }
+
+/// A function that adds something is a plugin too, such as one that adds all commands of a module.
+impl<S: State, F: FnOnce(ClientBuilder<S>) -> ClientBuilder<S>> Plugin<S> for F {
+    fn install(self, bot: ClientBuilder<S>) -> ClientBuilder<S> {
+        self(bot)
+    }
+}
+
+/// Used by the macros that add several things.
+#[doc(hidden)]
+pub fn from_fn<S: State, F: FnOnce(ClientBuilder<S>) -> ClientBuilder<S>>(add: F) -> F {
+    add
+}

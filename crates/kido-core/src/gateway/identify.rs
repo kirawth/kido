@@ -44,6 +44,11 @@ impl IdentifyQueue {
         }
     }
 
+    /// How many shards may identify at the same time.
+    pub fn at_once(&self) -> u32 {
+        self.keys.len() as u32
+    }
+
     /// Waits until a shard may identify. The payload has to be sent right after.
     pub async fn wait(&self, shard: u32) {
         let Some(key) = self.keys.get(shard as usize % self.keys.len()) else { return };

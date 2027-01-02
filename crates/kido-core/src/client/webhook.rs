@@ -1,27 +1,104 @@
 //! Feeds what arrives over HTTP into the same handlers as the gateway.
 
-use std::sync::Arc;
+use std::collections::{HashSet, VecDeque};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use hyper::StatusCode;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use tokio::sync::mpsc::{Sender, WeakSender};
+use tokio::time::Instant;
 
+use crate::cluster::Question;
 use crate::endpoint::{self, Endpoint, PublicKey};
 use crate::gateway::{Incoming, RawEvent, Wanted};
 use crate::model::event::{EventKind, InteractionCreate};
-use crate::model::{Interaction, InteractionData, parse};
+use crate::model::{Interaction, InteractionData, InteractionId, parse};
 
 /// Where requests go. The bot holds the only strong sender and drops it when it stops.
 #[derive(Clone)]
 pub(super) struct Intake {
     pub events: WeakSender<Incoming>,
     pub wanted: Arc<Wanted>,
+    pub requests: Arc<Requests>,
+}
+
+/// Interactions that arrived over HTTP in the last minutes.
+#[derive(Default)]
+pub(crate) struct Requests {
+    /// Whether there are other processes.
+    has_peers: bool,
+    recent: Mutex<Recent>,
+}
+
+#[derive(Default)]
+struct Recent {
+    /// For longer than a request stays valid, so that nobody can send one again.
+    seen: HashSet<InteractionId>,
+    order: VecDeque<(Instant, InteractionId)>,
+    /// Clicks and forms as they came. Whoever waits for one may be in another process, which then gets it from here.
+    clicks: VecDeque<(InteractionId, String)>,
+}
+
+impl Requests {
+    /// More clicks than are ever on their way to their handlers.
+    const MOST: usize = 1024;
+
+    pub fn new(has_peers: bool) -> Self {
+        Self { has_peers, recent: Mutex::default() }
+    }
+
+    fn recent(&self) -> MutexGuard<'_, Recent> {
+        self.recent.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Notes an interaction. Returns whether it is new.
+    fn add(&self, interaction: &Interaction, body: &str) -> bool {
+        let (mut recent, now) = (self.recent(), Instant::now());
+        while let Some(&(at, old)) = recent.order.front()
+            && now - at > 2 * endpoint::MAX_AGE
+        {
+            recent.order.pop_front();
+            recent.seen.remove(&old);
+        }
+        if !recent.seen.insert(interaction.id) {
+            return false;
+        }
+        recent.order.push_back((now, interaction.id));
+        if self.has_peers && matches!(interaction.data, InteractionData::Component(_) | InteractionData::Modal(_)) {
+            if recent.clicks.len() == Self::MOST {
+                recent.clicks.pop_front();
+            }
+            recent.clicks.push_back((interaction.id, body.to_owned()));
+        }
+        true
+    }
+
+    pub fn take_click(&self, id: InteractionId) -> Option<String> {
+        let clicks = &mut self.recent().clicks;
+        let place = clicks.iter().position(|(other, _)| *other == id)?;
+        clicks.remove(place).map(|(_, body)| body)
+    }
+
+    /// Whether another process may have got the same request.
+    pub fn is_shared(&self, id: InteractionId) -> bool {
+        self.has_peers && self.recent().seen.contains(&id)
+    }
+}
+
+/// Asks the other processes whether one of them waits for a click.
+#[derive(Serialize, Deserialize)]
+pub(super) struct Click(pub String);
+
+impl Question for Click {
+    const NAME: &'static str = "kido.click";
+    /// Whether it did.
+    type Answer = bool;
 }
 
 impl Intake {
-    pub fn new(events: &Sender<Incoming>, wanted: Arc<Wanted>) -> Self {
-        Self { events: events.downgrade(), wanted }
+    pub fn new(events: &Sender<Incoming>, wanted: Arc<Wanted>, requests: Arc<Requests>) -> Self {
+        Self { events: events.downgrade(), wanted, requests }
     }
 
     /// Hands an event to the bot. A full queue makes Discord show an error or try again.
@@ -52,6 +129,13 @@ impl Intake {
             };
             if interaction.data == InteractionData::Ping {
                 return endpoint::json(r#"{"type":1}"#);
+            }
+            if self.events.upgrade().is_none() {
+                return endpoint::status(StatusCode::SERVICE_UNAVAILABLE);
+            }
+            if !self.requests.add(&interaction, body) {
+                tracing::warn!("refused an interaction that came twice");
+                return endpoint::status(StatusCode::CONFLICT);
             }
             self.observe(EventKind::InteractionCreate.name(), body);
             let event = Arc::new(InteractionCreate(interaction));

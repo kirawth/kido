@@ -9,7 +9,7 @@ Kido caches nothing until you ask for it. A bot that only answers commands does 
 
 <include cwd>samples/src/cache.rs#keep</include>
 
-You can keep `Guild`, `Channel`, `Role`, `Emoji`, `Sticker`, `SoundboardSound`, `Member`, `User`, `Presence`, `VoiceState`, `Message`, `StageInstance` and `ScheduledEvent`. Kido asks for the intents that are needed to keep them up to date.
+You can keep `Guild`, `Channel`, `Role`, `Emoji`, `Sticker`, `SoundboardSound`, `Member`, `User`, `Presence`, `VoiceState`, `Message`, `StageInstance`, `ScheduledEvent`, `Ban`, `Invite` and `AutoModerationRule`. Kido asks for the intents that are needed to keep them up to date.
 
 A `Policy` can limit the number of entries, set how long they stay, and keep things that were deleted on Discord.
 
@@ -17,9 +17,35 @@ A `Policy` can limit the number of entries, set how long they stay, and keep thi
 
 <include cwd>samples/src/cache.rs#read</include>
 
-The result is your own copy. No lock is held, so you can wait for something else while you have it.
+The result is an `Arc`, which is shared with the cache. Nothing is copied, and no lock is held, so you can wait for something else while you have it. It stays as it is when the cache learns something newer. To change it, take a copy with `Arc::unwrap_or_clone(guild)`.
+
+A user who shares many servers with the bot is in memory once. The members of all those servers, and `User` itself, point to the same one.
 
 A cache can miss things: after a start, after a lost connection, or because of a limit. Ask Discord with `ctx.http()` if you need an answer. Large servers do not send all their members at the start, so a cache of members fills over time.
+
+To find something by a field, use `search`. It goes through the cache in parts, so it does not copy a large server at once. `scan` hands out the same parts.
+
+<include cwd>samples/src/cache.rs#search</include>
+
+## Load and repair
+
+Discord sends bans, invites and AutoMod rules only when they change, not when the bot starts. `refresh_cache` loads what was there before:
+
+<include cwd>samples/src/cache.rs#refresh</include>
+
+It also repairs a cache that missed something: it compares everything of this kind with Discord, and returns how much was missing, different or gone. This works with channels, roles, emoji, stickers, sounds, members and scheduled events too.
+
+## After a restart
+
+A cache in memory is empty after a restart. Kido can write it to disk when the bot stops, and read it when it starts:
+
+<include cwd>samples/src/cache.rs#saved</include>
+
+The files contain what you keep, so they can be as private as the messages in them. After a crash there are no files, and the cache begins empty.
+
+## Is it worth it?
+
+`cache.stats()` says for each kind how many entries there are, and how often something was found or not. The command `gyo cache` shows the same. A kind that is hardly ever found only costs memory.
 
 ## Keep only some fields
 
@@ -28,6 +54,14 @@ Most bots read two or three fields of a type with thirty. A projection keeps jus
 <include cwd>samples/src/cache.rs#projection</include>
 
 Keep and read it like the others, with `.keep::<ChannelName>(..)` and `.get::<ChannelName>(..)`. You can keep several projections of the same thing.
+
+## Permissions
+
+`keep_permissions` keeps what permissions depend on, and nothing else: the owner of each server, the permissions of its roles, the overwrites of its channels and the roles of the bot.
+
+<include cwd>samples/src/cache.rs#permissions</include>
+
+`ctx.permissions()`, `ctx.bot_permissions()` and the checks of prefix commands then work without a request. What is missing is still asked from Discord, so the answer is the same with and without it.
 
 ## Somewhere else
 

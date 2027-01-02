@@ -35,4 +35,6 @@ Discord sends an event again only if your server does not take it. If your handl
 
 ## With several processes
 
-A click that a [collector](/docs/guides/components) waits for has to reach the process that waits. Behind a load balancer it may reach another one, so use components with [their own handler](/docs/guides/components) there.
+A click that a [collector](/docs/guides/components) waits for may reach another process behind a load balancer. If the processes form a [cluster](/docs/guides/scaling), it is passed on. Otherwise use components with [their own handler](/docs/guides/components).
+
+Kido refuses a request that is older than five minutes, and one that it has had before. So somebody who records a request cannot send it again.

@@ -59,6 +59,18 @@ async fn the_owner_gets_a_reply_and_nobody_else_does() {
 }
 
 #[tokio::test]
+async fn listens_to_the_prefix_of_the_server() {
+    let (bot, log) = bot(Gyo::builder().mode(echo()));
+    let bot = start(bot.prefixes(async |_, guild| Ok(guild.map(|_| "hey bot ".to_owned())))).await;
+    let mut console = Console { bot, log, next: 5000 };
+    assert!(text(&console.say("hey bot gyo echo hi").await).contains("\nhi\n"));
+    assert!(text(&console.say("!g echo hi").await).contains("\nhi\n"), "the usual one still works");
+    console.write(OWNER, "hey you gyo echo hi").await;
+    console.nothing_was_sent().await;
+    console.bot.stop().await;
+}
+
+#[tokio::test]
 async fn nobody_gets_in_when_the_owner_is_unknown() {
     let discord = FakeDiscord::start().await;
     let (bot, log) = bot(Gyo::builder().mode(echo()).warn_others(false));

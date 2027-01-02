@@ -1,61 +1,30 @@
 //! `/mod ban`, `/mod kick`, `/mod timeout` and a menu to report a message.
 //!
-//! Shows subcommands, choices, a middleware that passes data to its commands, and errors that users
-//! should see.
+//! Shows subcommands, choices, and checks that tell users why something is not possible.
 
 use std::time::Duration;
 
 use kido::client::ClientBuilder;
-use kido::model::body::{CreateGuildBan, UpdateGuildMember};
+use kido::model::body::CreateGuildBan;
 use kido::prelude::*;
+use kido::text::message_link;
 
 const REPORTS: &str = "mod-reports";
 
-/// The guild and the member who uses the command. Discord checks their permissions before the command
-/// runs, but not whether their role is high enough for the target.
-struct InGuild;
-
-struct Moderator {
-    guild: Guild,
-    member: Member,
+/// Tells the moderator if the role of somebody is too high. Discord checks the permissions of the moderator
+/// before the command runs, but not this.
+async fn may_act<S: State>(ctx: &Context<S>, user: UserId) -> kido::Result<Flow> {
+    if !ctx.can_moderate(user).await? {
+        return ctx.deny("Their highest role is not below yours.").await;
+    }
+    if !ctx.bot_can_moderate(user).await? {
+        return ctx.deny("Their highest role is not below mine.").await;
+    }
+    Ok(Flow::Continue(()))
 }
 
-impl<S: State> Middleware<S> for InGuild {
-    type Output = Moderator;
-
-    async fn call(ctx: &BaseContext<S>) -> kido::Result<Flow<Moderator>> {
-        let (Some(id), Some(member)) = (ctx.guild_id(), ctx.member()) else { return Ok(Flow::Stop) };
-        let guild = ctx.http().get_guild(id).await?;
-        Ok(Flow::Continue(Moderator { guild, member: member.clone() }))
-    }
-}
-
-impl Moderator {
-    fn position(&self, member: &Member) -> i32 {
-        let roles = self.guild.roles.iter().filter(|role| member.roles.contains(&role.id));
-        roles.map(|role| role.position).max().unwrap_or(0)
-    }
-
-    /// Why the moderator cannot act on somebody. `target` is `None` for users who are not in the guild.
-    fn objection(&self, moderator: UserId, user: UserId, target: Option<&Member>) -> Option<&'static str> {
-        if user == moderator {
-            return Some("You cannot do that to yourself.");
-        }
-        if user == self.guild.owner_id {
-            return Some("That is the owner of this server.");
-        }
-        let target = target.filter(|_| moderator != self.guild.owner_id)?;
-        (self.position(target) >= self.position(&self.member)).then_some("Their highest role is not below yours.")
-    }
-}
-
-type ModContext<S> = Context<S, InGuild>;
-
-/// Tells only the moderator why something is not possible. Returns whether it is.
-async fn may_act<S: State>(ctx: &ModContext<S>, user: UserId, target: Option<&Member>) -> kido::Result<bool> {
-    let Some(objection) = ctx.middleware().objection(ctx.user().id, user, target) else { return Ok(true) };
-    ctx.reply(CreateMessage::new().content(objection).ephemeral()).await?;
-    Ok(false)
+fn id(member: &Member) -> UserId {
+    member.user.as_ref().map(|user| user.id).unwrap_or_default()
 }
 
 /// Keep the server in order
@@ -69,7 +38,6 @@ enum Moderate {
 
 /// Ban a member
 #[derive(Command)]
-#[command(middleware = InGuild)]
 struct Ban {
     /// Who to ban
     user: User,
@@ -82,13 +50,13 @@ struct Ban {
 }
 
 impl<S: State> Run<S> for Ban {
-    async fn run(self, ctx: ModContext<S>) -> kido::Result {
-        let guild = ctx.middleware().guild.id;
-        // Users can be banned before they join, so this may find nobody.
-        let target = ctx.http().get_guild_member(guild, self.user.id).await.ok();
-        if !may_act(&ctx, self.user.id, target.as_ref()).await? {
-            return Ok(());
-        }
+    async fn check(&self, ctx: &Context<S>) -> kido::Result<Flow> {
+        may_act(ctx, self.user.id).await
+    }
+
+    async fn run(self, ctx: Context<S>) -> kido::Result {
+        // Users can be banned before they join, so this is not about a member.
+        let guild = ctx.guild_id().ok_or("not in a server")?;
         let body = CreateGuildBan::new().delete_message_seconds(self.days.unwrap_or(0) * 24 * 60 * 60);
         let reason = self.reason.unwrap_or("No reason given".to_owned());
         ctx.http().create_guild_ban(guild, self.user.id, body).reason(&reason).await?;
@@ -99,7 +67,6 @@ impl<S: State> Run<S> for Ban {
 
 /// Remove a member, who can come back with an invite
 #[derive(Command)]
-#[command(middleware = InGuild)]
 struct Kick {
     /// Who to kick
     member: Member,
@@ -109,14 +76,14 @@ struct Kick {
 }
 
 impl<S: State> Run<S> for Kick {
-    async fn run(self, ctx: ModContext<S>) -> kido::Result {
-        let user = self.member.user.as_ref().ok_or("Discord left out the user")?;
-        if !may_act(&ctx, user.id, Some(&self.member)).await? {
-            return Ok(());
-        }
+    async fn check(&self, ctx: &Context<S>) -> kido::Result<Flow> {
+        may_act(ctx, id(&self.member)).await
+    }
+
+    async fn run(self, ctx: Context<S>) -> kido::Result {
         let reason = self.reason.unwrap_or("No reason given".to_owned());
-        ctx.http().delete_guild_member(ctx.middleware().guild.id, user.id).reason(&reason).await?;
-        ctx.reply(format!("Kicked {}: {reason}", user.mention())).await?;
+        self.member.kick(&ctx).reason(&reason).await?;
+        ctx.reply(format!("Kicked {}: {reason}", id(&self.member).mention())).await?;
         Ok(())
     }
 }
@@ -143,7 +110,7 @@ impl Length {
 
 /// Keep a member from writing for a while
 #[derive(Command)]
-#[command(name = "timeout", middleware = InGuild)]
+#[command(name = "timeout")]
 struct TimeOut {
     /// Who needs a break
     member: Member,
@@ -152,15 +119,16 @@ struct TimeOut {
 }
 
 impl<S: State> Run<S> for TimeOut {
-    async fn run(self, ctx: ModContext<S>) -> kido::Result {
-        let user = self.member.user.as_ref().ok_or("Discord left out the user")?;
-        if !may_act(&ctx, user.id, Some(&self.member)).await? {
-            return Ok(());
-        }
-        let end = Timestamp::now() + self.length.duration();
-        let body = UpdateGuildMember::new().communication_disabled_until(end);
-        ctx.http().update_guild_member(ctx.middleware().guild.id, user.id, body).await?;
-        ctx.reply(format!("{} can write again {}.", user.mention(), end.format(TimestampStyle::Relative))).await?;
+    async fn check(&self, ctx: &Context<S>) -> kido::Result<Flow> {
+        may_act(ctx, id(&self.member)).await
+    }
+
+    async fn run(self, ctx: Context<S>) -> kido::Result {
+        let length = self.length.duration();
+        self.member.timeout(&ctx, length).await?;
+        let end = Timestamp::now() + length;
+        ctx.reply(format!("{} can write again {}.", id(&self.member).mention(), end.format(TimestampStyle::Relative)))
+            .await?;
         Ok(())
     }
 }
@@ -179,14 +147,14 @@ impl<S: State> Run<S> for Report {
             ctx.reply(format!("This server has no channel named #{REPORTS}.")).await?;
             return Ok(());
         };
-        let link = format!("https://discord.com/channels/{guild}/{}/{}", message.channel_id, message.id);
+        let link = message_link(Some(guild), message.channel_id, message.id);
         let embed = Embed::new()
             .title("Reported message")
             .url(link)
             .description(message.content)
             .inline_field("Author", message.author.mention())
             .inline_field("Reported by", ctx.user().mention());
-        ctx.http().create_message(reports.id, CreateMessage::new().embed(embed)).await?;
+        reports.send(&ctx, embed).await?;
         ctx.reply("Thank you, the moderators will look at it.").await?;
         Ok(())
     }

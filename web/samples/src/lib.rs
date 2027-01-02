@@ -12,17 +12,27 @@ mod config;
 mod console;
 mod errors;
 mod events;
+mod help;
 mod http;
 mod landing;
+mod languages;
+mod later;
+mod lavalink;
+mod messages;
 mod middleware;
 mod migrating;
 mod modals;
+mod monitor;
 mod oauth;
+mod options;
 mod plugins;
+mod prefixes;
 mod raw;
+mod screens;
 mod state;
 #[cfg(test)]
 mod testing;
+mod tools;
 mod tour;
 mod voice;
 

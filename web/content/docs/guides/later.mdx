@@ -1,0 +1,60 @@
+---
+title: Reminders and long work
+description: Do something in a month, every morning, or for ten thousand members.
+---
+
+## Once, later
+
+A task is a type with what it needs and a `run` method. Plan it with a time, and Kido remembers it, also if the bot restarts in between.
+
+<include cwd>samples/src/later.rs#task</include>
+
+`client.tasks::<Reminder>()` can also plan `.at(time, ..)`, show the `.list()`, and `.cancel(id)`. With `.set(id, time, ..)`, you choose the ID yourself. That is useful for a ban that ends, because a second ban then replaces the first time.
+
+If `run` returns an error, Kido tries again, five times in all unless the task says otherwise. The error goes to `on_error` each time.
+
+## Every day
+
+<include cwd>samples/src/later.rs#every</include>
+
+If the time passes while the bot is off, it happens once at the next start. There are also `Every::hour(minute)` and `Every::time(duration)`.
+
+## Long lists
+
+Some work takes minutes or hours: a role for all members, a message to everyone who asked for one. A job goes through such a list in the background.
+
+<include cwd>samples/src/later.rs#job</include>
+
+<include cwd>samples/src/later.rs#start</include>
+
+Add it with `.job::<GiveRole>()`. The requests keep to Discord's limits. An item that fails is tried three times and then counted in `status.failed`. When the job has ended, an event `JobEnded` goes to `app_event` handlers.
+
+Be careful with direct messages to many people. Discord blocks bots that send unwanted ones.
+
+## Where it is remembered
+
+Without more, everything is in memory and gone after a restart. A file is enough for a bot that runs as one process:
+
+<include cwd>samples/src/later.rs#file</include>
+
+With several processes, use Redis. Each task and job then runs in only one of them:
+
+<include cwd>samples/src/later.rs#redis</include>
+
+Your own database works too: implement the trait [`Storage`](https://docs.rs/kido/latest/kido/storage/trait.Storage.html), which has four methods and needs one table.
+
+If a process dies in the middle of a task, another one starts it again after a minute. So a task can happen twice in bad luck, but it is never forgotten.
+
+## Only one at a time
+
+A lock is for what only one process may do:
+
+<include cwd>samples/src/later.rs#lock</include>
+
+`client.lock("import")` waits until it is free. If the process dies, the lock ends after 15 seconds.
+
+## Test it
+
+Nobody wants to wait 30 days for a test. Give the bot a clock that you can turn:
+
+<include cwd>samples/src/later.rs#clock</include>

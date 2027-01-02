@@ -33,6 +33,9 @@ object! {
         pub max_length: Option<u32>,
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         pub autocomplete: bool,
+        /// What a list holds. Discord knows no lists, so for it, this is a text.
+        #[serde(skip)]
+        pub item: Option<Box<CommandOption>>,
     }
 }
 
@@ -44,6 +47,15 @@ pub enum Number {
     Integer(i64),
     /// Limit of a number option.
     Float(f64),
+}
+
+impl std::fmt::Display for Number {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Integer(number) => number.fmt(f),
+            Self::Float(number) => number.fmt(f),
+        }
+    }
 }
 
 impl From<i64> for Number {

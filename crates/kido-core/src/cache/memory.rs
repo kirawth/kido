@@ -1,7 +1,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::hash::{BuildHasherDefault, Hasher};
-use std::sync::{PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Arc, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::Duration;
 
 use tokio::time::Instant;
@@ -38,7 +38,7 @@ impl<P> fmt::Debug for MemoryStore<P> {
 }
 
 impl<P> MemoryStore<P> {
-    fn new(policy: Policy) -> Self {
+    pub(super) fn new(policy: Policy) -> Self {
         // Each shard gets its share of the limit, so small limits need few shards to be exact.
         let shards = policy.limit.map_or(SHARDS, |limit| (limit / 256).clamp(1, SHARDS));
         let shard = |index: usize| {
@@ -58,6 +58,37 @@ impl<P> MemoryStore<P> {
         self.shards.get(index).expect("the remainder is less than the number of shards")
     }
 
+    /// Puts back an entry that was written some time ago.
+    pub(super) fn restore(&self, key: Key, value: Arc<P>, age: Duration) {
+        // A clock that began later cannot tell the age. Such an entry may be too old.
+        let Some(at) = Instant::now().checked_sub(age) else { return };
+        write(self.shard(key)).set(key, value, at);
+    }
+
+    pub(super) fn parts(&self) -> usize {
+        self.shards.len()
+    }
+
+    /// Hands out the entries of one part, the oldest first, and how long ago they were written.
+    pub(super) fn visit(&self, part: usize, mut visit: impl FnMut(Key, &P, Duration)) {
+        let Some(shard) = self.shards.get(part).map(read) else { return };
+        let find = |key: Key| shard.scopes.get(&key.scope)?.get(&key.id);
+        let Some(age) = &shard.age else {
+            for (&scope, entries) in &shard.scopes {
+                entries.iter().for_each(|(&id, entry)| visit(Key { scope, id }, entry, Duration::ZERO));
+            }
+            return;
+        };
+        for &(key, number) in &age.order {
+            if let Some(&(current, at)) = age.written.get(&key)
+                && current == number
+                && let Some(entry) = find(key)
+            {
+                visit(key, entry, at.elapsed());
+            }
+        }
+    }
+
     /// The shards that can have entries of a scope.
     fn shards_of(&self, scope: u64) -> &[RwLock<Shard<P>>] {
         if self.spread || scope == 0 { &self.shards } else { std::slice::from_ref(self.shard(Key { scope, id: 0 })) }
@@ -74,7 +105,7 @@ fn write<P>(shard: &RwLock<Shard<P>>) -> RwLockWriteGuard<'_, Shard<P>> {
 }
 
 struct Shard<P> {
-    scopes: IdMap<IdMap<P>>,
+    scopes: IdMap<IdMap<Arc<P>>>,
     /// Only there with a limit or a time, because it needs about 60 bytes per entry.
     age: Option<Age>,
 }
@@ -97,9 +128,9 @@ impl Age {
         self.ttl.zip(written).is_some_and(|(ttl, written)| written.elapsed() >= ttl)
     }
 
-    fn write(&mut self, key: Key) {
+    fn write(&mut self, key: Key, at: Instant) {
         self.next += 1;
-        self.written.insert(key, (self.next, Instant::now()));
+        self.written.insert(key, (self.next, at));
         self.order.push_back((key, self.next));
         if self.order.len() > 2 * self.written.len() + 64 {
             let written = &self.written;
@@ -125,10 +156,10 @@ impl Age {
 }
 
 impl<P> Shard<P> {
-    fn set(&mut self, key: Key, value: P) {
+    fn set(&mut self, key: Key, value: Arc<P>, at: Instant) {
         self.scopes.entry(key.scope).or_default().insert(key.id, value);
         if let Some(age) = &mut self.age {
-            age.write(key);
+            age.write(key, at);
         }
         self.drop_old();
     }
@@ -154,13 +185,13 @@ impl<P> Shard<P> {
 }
 
 impl<P: Projection> Store<P> for MemoryStore<P> {
-    async fn get(&self, key: Key) -> Option<P> {
+    async fn get(&self, key: Key) -> Option<Arc<P>> {
         let shard = read(self.shard(key));
         let value = shard.scopes.get(&key.scope)?.get(&key.id)?;
         (!shard.is_expired(key)).then(|| value.clone())
     }
 
-    async fn set(&self, entries: Vec<(Key, P)>) {
+    async fn set(&self, entries: Vec<(Key, Arc<P>)>) {
         if !self.spread {
             // The start of a guild brings many entries for one scope. Making room for them at once keeps
             // the map as small as possible.
@@ -169,7 +200,7 @@ impl<P: Projection> Store<P> for MemoryStore<P> {
             }
         }
         for (key, value) in entries {
-            write(self.shard(key)).set(key, value);
+            write(self.shard(key)).set(key, value, Instant::now());
         }
     }
 
@@ -183,7 +214,7 @@ impl<P: Projection> Store<P> for MemoryStore<P> {
         }
     }
 
-    async fn list(&self, scope: u64) -> Vec<(u64, P)> {
+    async fn list(&self, scope: u64) -> Vec<(u64, Arc<P>)> {
         let mut entries = Vec::new();
         for shard in self.shards_of(scope) {
             let shard = read(shard);
@@ -192,6 +223,13 @@ impl<P: Projection> Store<P> for MemoryStore<P> {
             entries.extend(current.map(|(&id, value)| (id, value.clone())));
         }
         entries
+    }
+
+    async fn ids(&self, scope: u64) -> Vec<u64> {
+        let of = |shard: &RwLock<Shard<P>>| -> Vec<u64> {
+            read(shard).scopes.get(&scope).map(|entries| entries.keys().copied().collect()).unwrap_or_default()
+        };
+        self.shards_of(scope).iter().flat_map(of).collect()
     }
 
     async fn clear(&self, scope: u64) {
@@ -226,11 +264,11 @@ impl<P: Projection> Store<P> for MemoryStore<P> {
     }
 }
 
-type IdMap<V> = HashMap<u64, V, BuildHasherDefault<IdHasher>>;
+pub(super) type IdMap<V> = HashMap<u64, V, BuildHasherDefault<IdHasher>>;
 
 /// Hashes IDs from Discord, which are spread well enough for a much simpler hash than the default.
 #[derive(Default)]
-struct IdHasher(u64);
+pub(super) struct IdHasher(u64);
 
 impl Hasher for IdHasher {
     fn finish(&self) -> u64 {
@@ -269,7 +307,7 @@ mod tests {
         let store = MemoryStore::new(Policy::new().limit(1000).ttl(Duration::from_secs(60)));
         for round in 0..50_000u64 {
             let key = Key { scope: round % 7 + 1, id: round % 3_000 };
-            store.set(vec![(key, Note::new(round))]).await;
+            store.set(vec![(key, Arc::new(Note::new(round)))]).await;
             if round % 3 == 0 {
                 store.remove(vec![Key { scope: round % 7 + 1, id: round % 500 }]).await;
             }

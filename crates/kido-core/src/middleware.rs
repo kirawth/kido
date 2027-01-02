@@ -1,15 +1,19 @@
 //! Checks that run before a handler and can pass data to it.
 
 use std::any::type_name;
-use std::hash::{DefaultHasher, Hash, Hasher};
+use std::collections::HashSet;
+use std::marker::PhantomData;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use tokio::time::Instant;
 
 use crate::Result;
 use crate::context::BaseContext;
+pub use crate::cooldown::Cooldown;
+use crate::denied::Denied;
 use crate::handler::State;
-use crate::model::{CreateMessage, Permissions};
+use crate::model::{ChannelId, Permissions, RoleId};
 
 /// Runs before a handler.
 ///
@@ -30,8 +34,7 @@ use crate::model::{CreateMessage, Permissions};
 ///         if ctx.member().is_some_and(|member| member.roles.contains(&role)) {
 ///             return Ok(Flow::Continue(role));
 ///         }
-///         ctx.reply("You need the helper role.").await?;
-///         Ok(Flow::Stop)
+///         ctx.deny("You need the helper role.").await
 ///     }
 /// }
 /// ```
@@ -43,7 +46,7 @@ pub trait Middleware<S>: 'static {
     /// What the handler gets from [`Context::middleware`](crate::context::Context::middleware).
     type Output: Send + Sync + 'static;
 
-    /// Decides whether the handler runs. Whoever stops it should tell the user why.
+    /// Decides whether the handler runs. Whoever stops it should tell the user why, with [`BaseContext::deny`].
     fn call(ctx: &BaseContext<S>) -> impl Future<Output = Result<Flow<Self::Output>>> + Send;
 
     /// Calls it and tells observers about the result.
@@ -146,11 +149,154 @@ tuples! {
     (A a, B b, C c, D d)
     (A a, B b, C c, D d, E e)
     (A a, B b, C c, D d, E e, F f)
+    (A a, B b, C c, D d, E e, F f, G g)
+    (A a, B b, C c, D d, E e, F f, G g, H h)
+    (A a, B b, C c, D d, E e, F f, G g, H h, I i)
+    (A a, B b, C c, D d, E e, F f, G g, H h, I i, J j)
+    (A a, B b, C c, D d, E e, F f, G g, H h, I i, J j, K k)
+    (A a, B b, C c, D d, E e, F f, G g, H h, I i, J j, K k, L l)
 }
 
-async fn refuse<S, T>(ctx: &BaseContext<S>, reason: impl Into<String>) -> Result<Flow<T>> {
-    ctx.reply(CreateMessage::new().content(reason.into()).ephemeral()).await?;
-    Ok(Flow::Stop)
+/// Runs the handler if one of several checks lets it through: `Any<(OwnerOnly, HasRole<123>)>`.
+///
+/// Nobody hears about the ones that did not. If all refuse, the user gets the reason of the first. This works
+/// with middleware that refuses with [`BaseContext::deny`].
+#[derive(Debug)]
+pub struct Any<T>(PhantomData<fn() -> T>);
+
+macro_rules! any {
+    ($(($($name:ident),+))*) => {$(
+        impl<S: State, $($name: Middleware<S>),+> Middleware<S> for Any<($($name,)+)> {
+            type Output = ();
+
+            async fn call(ctx: &BaseContext<S>) -> Result<Flow> {
+                let mut first = None;
+                $(
+                    let (flow, denied) = trial::<S, $name>(ctx).await;
+                    if let Flow::Continue(_) = flow? {
+                        return Ok(Flow::Continue(()));
+                    }
+                    first = first.or(denied);
+                )+
+                ctx.deny(first.unwrap_or(Denied::NotAllowed)).await
+            }
+        }
+    )*};
+}
+
+any! {
+    (A, B)
+    (A, B, C)
+    (A, B, C, D)
+    (A, B, C, D, E)
+    (A, B, C, D, E, F)
+    (A, B, C, D, E, F, G)
+    (A, B, C, D, E, F, G, H)
+}
+
+/// Makes a check without telling the user if it fails.
+async fn trial<S: State, M: Middleware<S>>(ctx: &BaseContext<S>) -> (Result<Flow<M::Output>>, Option<Denied>) {
+    ctx.begin_trial();
+    let flow = M::observed(ctx).await;
+    (flow, ctx.end_trial())
+}
+
+/// Runs the handler if a check would not: `Not<InChannel<123>>`.
+#[derive(Debug)]
+pub struct Not<M>(PhantomData<fn() -> M>);
+
+impl<S: State, M: Middleware<S>> Middleware<S> for Not<M> {
+    type Output = ();
+
+    async fn call(ctx: &BaseContext<S>) -> Result<Flow> {
+        match trial::<S, M>(ctx).await.0? {
+            Flow::Stop => Ok(Flow::Continue(())),
+            Flow::Continue(_) => ctx.deny(Denied::NotAllowed).await,
+        }
+    }
+}
+
+/// Only runs for members with this role.
+#[derive(Debug)]
+pub struct HasRole<const ID: u64>;
+
+impl<S: State, const ID: u64> Middleware<S> for HasRole<ID> {
+    type Output = ();
+
+    async fn call(ctx: &BaseContext<S>) -> Result<Flow> {
+        let role = RoleId::new(ID);
+        if ctx.member().is_some_and(|member| member.roles.contains(&role)) {
+            return Ok(Flow::Continue(()));
+        }
+        ctx.deny(Denied::Role(role)).await
+    }
+}
+
+/// Only runs in this channel.
+#[derive(Debug)]
+pub struct InChannel<const ID: u64>;
+
+impl<S: State, const ID: u64> Middleware<S> for InChannel<ID> {
+    type Output = ();
+
+    async fn call(ctx: &BaseContext<S>) -> Result<Flow> {
+        if ctx.channel_id() == ChannelId::new(ID) {
+            return Ok(Flow::Continue(()));
+        }
+        ctx.deny(format!("This only works in <#{ID}>.")).await
+    }
+}
+
+/// Runs a handler only once at a time for each user, so that a double click does nothing twice.
+///
+/// It counts in this process. Interactions of one server always arrive in the same one.
+#[derive(Debug)]
+pub struct Alone;
+
+/// Like [`Alone`], once at a time for everyone in a server.
+#[derive(Debug)]
+pub struct AloneInGuild;
+
+/// Nobody else can run the handler until this is dropped, with its context.
+#[derive(Debug)]
+pub struct Turn(Option<(Arc<Mutex<HashSet<String>>>, String)>);
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        if let Some((running, key)) = &self.0 {
+            running.lock().unwrap_or_else(PoisonError::into_inner).remove(key);
+        }
+    }
+}
+
+async fn take_turn<S: State>(ctx: &BaseContext<S>, who: String) -> Result<Flow<Turn>> {
+    if ctx.is_autocomplete() {
+        return Ok(Flow::Continue(Turn(None)));
+    }
+    let running = ctx.client().shared().running.clone();
+    let key = format!("{}:{who}", ctx.name());
+    let free = running.lock().unwrap_or_else(PoisonError::into_inner).insert(key.clone());
+    if free { Ok(Flow::Continue(Turn(Some((running, key))))) } else { ctx.deny(Denied::Running).await }
+}
+
+impl<S: State> Middleware<S> for Alone {
+    type Output = Turn;
+
+    async fn call(ctx: &BaseContext<S>) -> Result<Flow<Turn>> {
+        take_turn(ctx, format!("user:{}", ctx.user().id)).await
+    }
+}
+
+impl<S: State> Middleware<S> for AloneInGuild {
+    type Output = Turn;
+
+    async fn call(ctx: &BaseContext<S>) -> Result<Flow<Turn>> {
+        let who = match ctx.guild_id() {
+            Some(guild) => format!("guild:{guild}"),
+            None => format!("channel:{}", ctx.channel_id()),
+        };
+        take_turn(ctx, who).await
+    }
 }
 
 /// Only runs in guilds.
@@ -163,7 +309,7 @@ impl<S: State> Middleware<S> for GuildOnly {
     async fn call(ctx: &BaseContext<S>) -> Result<Flow<Self::Output>> {
         match ctx.guild_id() {
             Some(guild) => Ok(Flow::Continue(guild)),
-            None => refuse(ctx, "This only works in a server.").await,
+            None => ctx.deny(Denied::GuildOnly).await,
         }
     }
 }
@@ -179,7 +325,7 @@ impl<S: State> Middleware<S> for OwnerOnly {
         if ctx.client().owners().contains(&ctx.user().id) {
             return Ok(Flow::Continue(()));
         }
-        refuse(ctx, "Only the owner of this bot can do that.").await
+        ctx.deny(Denied::OwnerOnly).await
     }
 }
 
@@ -194,84 +340,7 @@ impl<S: State, const BITS: u64> Middleware<S> for RequirePermissions<BITS> {
 
     async fn call(ctx: &BaseContext<S>) -> Result<Flow<Permissions>> {
         let has = ctx.permissions().await?;
-        let missing = Permissions::from_bits_retain(BITS) - has;
-        if missing.is_empty() || has.contains(Permissions::ADMINISTRATOR) {
-            return Ok(Flow::Continue(has));
-        }
-        let names: Vec<_> = missing.iter_names().map(|(name, _)| name.replace('_', " ").to_lowercase()).collect();
-        refuse(ctx, format!("You need these permissions: {}.", names.join(", "))).await
-    }
-}
-
-/// Lets each user run a handler `USES` times per `SECONDS`.
-///
-/// The count is kept in memory, so it starts over when the bot restarts.
-#[derive(Debug)]
-pub struct Cooldown<const SECONDS: u64, const USES: u32 = 1>;
-
-impl<S: State, const SECONDS: u64, const USES: u32> Middleware<S> for Cooldown<SECONDS, USES> {
-    type Output = ();
-
-    async fn call(ctx: &BaseContext<S>) -> Result<Flow> {
-        let mut key = DefaultHasher::new();
-        (ctx.name(), ctx.user().id, SECONDS, USES).hash(&mut key);
-        match ctx.client().cooldowns().take(key.finish(), USES, Duration::from_secs(SECONDS)) {
-            None => Ok(Flow::Continue(())),
-            Some(wait) => refuse(ctx, format!("Try again in {} seconds.", wait.as_secs_f64().ceil())).await,
-        }
-    }
-}
-
-/// Uses of handlers with a cooldown.
-#[derive(Default)]
-pub(crate) struct Cooldowns(std::sync::Mutex<CooldownMap>);
-
-#[derive(Default)]
-struct CooldownMap {
-    entries: std::collections::HashMap<u64, (Instant, u32)>,
-    sweep_at: usize,
-}
-
-impl Cooldowns {
-    /// Counts one use. Returns how long to wait if there were too many.
-    fn take(&self, key: u64, uses: u32, window: Duration) -> Option<Duration> {
-        let now = Instant::now();
-        let mut map = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if map.entries.len() >= map.sweep_at {
-            map.entries.retain(|_, (ends, _)| *ends > now);
-            map.sweep_at = (map.entries.len() * 2).max(1024);
-        }
-        let (ends, used) = map.entries.entry(key).or_insert((now + window, 0));
-        if *ends <= now {
-            (*ends, *used) = (now + window, 0);
-        }
-        if *used >= uses {
-            return Some(*ends - now);
-        }
-        *used += 1;
-        None
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test(start_paused = true)]
-    async fn cooldowns_count_per_window_and_forget() {
-        let cooldowns = Cooldowns::default();
-        let window = Duration::from_secs(5);
-        assert_eq!(cooldowns.take(1, 2, window), None);
-        tokio::time::advance(Duration::from_secs(1)).await;
-        assert_eq!(cooldowns.take(1, 2, window), None);
-        assert_eq!(cooldowns.take(1, 2, window), Some(Duration::from_secs(4)));
-        assert_eq!(cooldowns.take(2, 2, window), None);
-        tokio::time::advance(window).await;
-        assert_eq!(cooldowns.take(1, 2, window), None);
-        for key in 10..50_000 {
-            cooldowns.take(key, 1, Duration::from_millis(1));
-            tokio::time::advance(Duration::from_micros(10)).await;
-        }
-        assert!(cooldowns.0.lock().unwrap().entries.len() < 3_000);
+        let missing = has.missing(Permissions::from_bits_retain(BITS));
+        if missing.is_empty() { Ok(Flow::Continue(has)) } else { ctx.deny(Denied::UserPermissions(missing)).await }
     }
 }

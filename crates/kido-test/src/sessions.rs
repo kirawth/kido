@@ -19,7 +19,25 @@ pub struct Sessions {
     _server: JoinSet<()>,
 }
 
+/// Events that something causes.
+type Cause = Box<dyn Fn(&Value) -> Vec<(String, Value)> + Send + Sync>;
+
+/// What a server with a world of its own adds to the sessions.
+pub(crate) struct Play {
+    /// Events for a new session, from its identify.
+    pub greet: Cause,
+    /// Events in answer to what a client sent.
+    pub command: Cause,
+}
+
+impl Default for Play {
+    fn default() -> Self {
+        Self { greet: Box::new(|_| Vec::new()), command: Box::new(|_| Vec::new()) }
+    }
+}
+
 struct Log {
+    play: Play,
     shards: Mutex<BTreeMap<u64, Session>>,
     record: Mutex<Record>,
     /// Changes when there is something to send.
@@ -55,7 +73,12 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 impl FakeDiscord {
     /// Accepts every connection from now on. `concurrency` is the number of identifies per 5 seconds.
     pub async fn run_sessions(self: &Arc<Self>, concurrency: u64) -> Sessions {
-        let log = Arc::new(Log { shards: Mutex::default(), record: Mutex::default(), changed: watch::Sender::new(0) });
+        self.run_play(concurrency, Play::default()).await
+    }
+
+    pub(crate) async fn run_play(self: &Arc<Self>, concurrency: u64, play: Play) -> Sessions {
+        let log =
+            Arc::new(Log { play, shards: Mutex::default(), record: Mutex::default(), changed: watch::Sender::new(0) });
         let (discord, shared) = (self.clone(), log.clone());
         let mut server = JoinSet::new();
         server.spawn(async move {
@@ -71,7 +94,28 @@ impl FakeDiscord {
 impl Sessions {
     /// Sends an event to a shard, now or when it comes back.
     pub fn dispatch(&self, shard: u64, name: &str, data: Value) {
-        lock(&self.log.shards).get_mut(&shard).expect("no session").events.push((name.to_owned(), data));
+        assert!(self.try_dispatch(shard, name, data), "no session");
+    }
+
+    /// Like [`Sessions::dispatch`]. Returns false if the shard never connected.
+    pub(crate) fn try_dispatch(&self, shard: u64, name: &str, data: Value) -> bool {
+        let known = match lock(&self.log.shards).get_mut(&shard) {
+            Some(session) => {
+                session.events.push((name.to_owned(), data));
+                true
+            }
+            None => false,
+        };
+        self.log.changed.send_modify(|count| *count += 1);
+        known
+    }
+
+    /// Closes all connections. Clients can resume their sessions.
+    pub fn disconnect(&self) {
+        for session in lock(&self.log.shards).values_mut() {
+            session.connection += 1;
+            session.ready = false;
+        }
         self.log.changed.send_modify(|count| *count += 1);
     }
 
@@ -94,15 +138,20 @@ async fn client(mut connection: Connection, url: String, log: Arc<Log>, concurre
         Some(2) => {
             let shard = first["d"]["shard"][0].as_u64().unwrap();
             identified(&log, shard, concurrency);
-            let (id, number) = {
+            let (id, number, guilds) = {
                 let mut shards = lock(&log.shards);
                 let session = shards.entry(shard).or_default();
                 let number = session.connection + 1;
-                *session =
-                    Session { id: format!("{shard}-{number}"), events: Vec::new(), connection: number, ready: true };
-                (session.id.clone(), number)
+                let (id, events) = (format!("{shard}-{number}"), (log.play.greet)(&first));
+                let guilds: Vec<_> = events
+                    .iter()
+                    .filter(|(name, _)| name == "GUILD_CREATE")
+                    .map(|(_, guild)| guild["id"].clone())
+                    .collect();
+                *session = Session { id, events, connection: number, ready: true };
+                (session.id.clone(), number, guilds)
             };
-            connection.ready(&id, &url, &first["d"]["shard"]).await;
+            connection.ready_with(&id, &url, &first["d"]["shard"], &guilds).await;
             (shard, number)
         }
         Some(6) => {
@@ -142,7 +191,13 @@ async fn client(mut connection: Connection, url: String, log: Arc<Log>, concurre
             _ = changed.changed() => {}
             payload = connection.next_raw() => match payload {
                 Ok(payload) if payload["op"] == 1 => connection.send(json!({ "op": 11 })).await,
-                Ok(payload) => lock(&log.record).commands.push((shard, payload)),
+                Ok(payload) => {
+                    let answer = (log.play.command)(&payload);
+                    if let Some(session) = lock(&log.shards).get_mut(&shard) {
+                        session.events.extend(answer);
+                    }
+                    lock(&log.record).commands.push((shard, payload));
+                }
                 Err(code) => {
                     let mut shards = lock(&log.shards);
                     let session = shards.get_mut(&shard).unwrap();

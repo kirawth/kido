@@ -9,21 +9,18 @@ mod poise {
     #[command(permissions = Permissions::BAN_MEMBERS, contexts(Guild))]
     struct Ban {
         /// Who to ban
-        user: User,
+        member: Member,
         /// Why they are being banned
         reason: Option<String>,
     }
 
     impl<S: State> Run<S> for Ban {
         async fn run(self, ctx: Context<S>) -> kido::Result {
-            let guild = ctx.guild_id().ok_or("not in a server")?;
             let reason =
                 self.reason.as_deref().unwrap_or("No reason given");
-            ctx.http()
-                .create_guild_ban(guild, self.user.id, Default::default())
-                .reason(reason)
-                .await?;
-            ctx.reply(format!("Banned {}", self.user.username)).await?;
+            self.member.ban(&ctx).reason(reason).await?;
+            let name = self.member.display_name();
+            ctx.reply(format!("Banned {name}")).await?;
             Ok(())
         }
     }
@@ -51,10 +48,7 @@ mod serenity {
         message: Arc<MessageCreate>,
     ) -> kido::Result {
         if message.content == "!ping" {
-            client
-                .http()
-                .create_message(message.channel_id, "Pong!")
-                .await?;
+            message.reply(&client, "Pong!").await?;
         }
         Ok(())
     }

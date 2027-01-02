@@ -11,17 +11,43 @@ A button or menu is a struct with a pattern for its custom ID. The same struct m
 
 The values are part of the custom ID, which Discord stores with the message. A button therefore still works after a restart, with no database.
 
-## Check who clicked
+## Who may click
 
-<Callout type="warn" title="Values from custom IDs are untrusted">
-Everyone who sees a message can use its buttons, and a changed client can send any custom ID it likes. Kido makes sure that the values have the right type. Whether this user may do this is for you to check, as the example above does.
+Everyone who sees a message can use its buttons. `owner_only` lets only the user through for whom it was made, and tells others "This is not for you.". `ctx.sign(..)` writes that user into the custom ID. Without it, the program does not build.
+
+With a signature, nobody can change the values either. It is made from the bot's token and checked before your code runs.
+
+| Setting | Who can click | Can the values be made up? |
+|---|---|---|
+| none | Everyone | Yes |
+| `signed` | Everyone | No |
+| `owner_only` | One user | No |
+
+`ctx.sign(..)` takes the user who is there right now. `ctx.client().sign_for(user, ..)` takes another one, and `ctx.client().sign(..)` is for `signed` when there is no context.
+
+Forms can have `signed` too: `#[modal("report:{user}", title = "Report", signed)]`. Nothing else has to change, because the form is signed when it opens.
+
+If you reset the bot's token, old signatures no longer fit, and those buttons have expired. Give the bot a secret of its own with `.signing_key(..)` to avoid that.
+
+<Callout type="warn" title="Without a signature, values are untrusted">
+A changed client can send any custom ID it likes. Kido makes sure that the values have the right type. Whether this user may do this is then for you to check.
 </Callout>
+
+A signature says that the bot made the button, but not when. If something has changed since, such as the price of an item, check that as well.
 
 ## What fits in
 
-A custom ID has at most 100 characters. Put IDs and small numbers in it, and keep everything else in your database. Fields need `Display` and `FromStr`, so your own types work too. Text may contain any character, because Kido escapes the ones that separate the parts.
+A custom ID has at most 100 characters, and a signature takes up to 29 of them. Put IDs and small numbers in it. Fields need `Display` and `FromStr`, so your own types work too. Text may contain any character, because Kido escapes the ones that separate the parts.
 
 If you change the pattern, buttons on old messages no longer match. Use a new first word for a new meaning.
+
+## Larger values
+
+`stash` stores a value and gives you a short key for it, which is a field like any other:
+
+<include cwd>samples/src/components.rs#stash</include>
+
+Values are kept in memory and are gone after a restart. With `.stash(redis)` on the builder, they are in Redis and every process finds them. For a place of your own, implement `StashStore`, which has three functions.
 
 ## Menus
 
@@ -35,10 +61,42 @@ Discord's newer components replace the content and embeds of a message with a la
 
 <include cwd>samples/src/components.rs#layout</include>
 
-## Waiting for a click
+## Are you sure?
 
-Sometimes a command needs an answer before it goes on. A collector waits for it inside the handler, and the component does not have to be registered.
+`Confirm` asks yes or no and waits for the answer inside the handler. Only the user of the command can answer, and everybody else is told so. Afterwards, the buttons are off.
+
+<include cwd>samples/src/components.rs#confirm</include>
+
+Without an answer within a minute, `ask` returns `false`. `.time(..)` changes the minute, and `.user(..)` asks somebody else. If you want to replace the question, or tell "no" from no answer, call `wait` instead of `ask`. It gives you the click.
+
+## Pages
+
+`Pages` shows a message with buttons to the first, previous, next and last page. The button in the middle opens a form to go to a page by its number.
+
+<include cwd>samples/src/components.rs#pages</include>
+
+With `search`, the form takes words as well. If pages are expensive, `Pages::new(count, |page| async { .. })` builds each one when somebody opens it, and keeps it. After 5 minutes without a click, the buttons are switched off. `.idle(..)` changes that, `.public()` lets everybody turn the pages, and `.texts(..)` changes the words.
+
+For pages that only the user sees, call `ctx.defer_ephemeral()` before.
+
+## Waiting for what comes next
+
+A collector waits for anything else inside the handler: clicks, forms, messages, reactions, votes, or any other event.
 
 <include cwd>samples/src/components.rs#collector</include>
 
-A collector ends with its time, when it is dropped, or when the bot stops. For buttons that should work longer than a few minutes, register a component.
+| Method of the client | Collects |
+| --- | --- |
+| `collect_components` | Clicks on a component, with its values. It does not have to be registered |
+| `collect_clicks` | Clicks on any button or menu, such as those on one message |
+| `collect_modals` | Submitted forms |
+| `collect_messages` | Messages |
+| `collect::<Event>` | Any event. The bot needs its intent |
+
+A collector ends with its time, when it is dropped, or when the bot stops. `.most(..)` ends it after a number of items and `.idle(..)` after some time without any. `restart(..)` gives it new time, and `ended()` says why it ended.
+
+`reply.disable()` then switches off all buttons and menus of the message. For buttons that should work longer than a few minutes, register a component.
+
+## Old buttons
+
+Messages stay, and so do their buttons. When somebody clicks one that nothing handles anymore, Kido answers "This menu has expired.". Change the words with [`on_denied`](/docs/guides/middleware#in-your-words), or turn the answer off with `.answer_expired(false)`.

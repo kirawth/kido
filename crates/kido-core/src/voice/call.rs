@@ -14,6 +14,7 @@ use super::listen::Ears;
 use super::player::{Player, Track};
 use super::udp::Sealer;
 use super::{VoiceError, lock};
+use crate::http::Http;
 use crate::model::{ChannelId, GuildId, Secret, UserId};
 
 /// How long [`Call::join`] waits in all.
@@ -29,6 +30,7 @@ pub struct Call(pub(super) Arc<Shared>);
 /// What the parts of a call share: its handles, the connection, and whatever sends and receives sound.
 pub(super) struct Shared {
     pub guild: GuildId,
+    pub http: Http,
     pub wants: watch::Sender<Wants>,
     pub signals: watch::Sender<Signals>,
     pub status: watch::Sender<Status>,
@@ -37,6 +39,7 @@ pub(super) struct Shared {
     /// Where to send sound, while there is a connection.
     pub output: Mutex<Option<Output>>,
     pub player: Arc<Player>,
+    pub alone: watch::Sender<Alone>,
     /// Where sound of others goes, while somebody listens.
     pub ears: Mutex<Option<Ears>>,
     pub users: Mutex<Users>,
@@ -54,6 +57,13 @@ pub(super) struct Wants {
     pub speaking: bool,
     pub listening: bool,
     pub leave: bool,
+}
+
+/// Whether nobody else is in the channel, and what to do about it.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Alone {
+    pub since: Option<Instant>,
+    pub leave_after: Option<Duration>,
 }
 
 /// What the main gateway says about this call.
@@ -90,6 +100,33 @@ pub(super) struct Users {
     pub present: BTreeSet<UserId>,
     /// Whose sound has which source number.
     pub sources: HashMap<u32, UserId>,
+}
+
+impl Shared {
+    /// Somebody came or left.
+    pub fn count(&self) {
+        let is_alone = lock(&self.users).present.is_empty();
+        self.player.change(|queue| queue.is_alone = is_alone);
+        self.alone.send_modify(|alone| alone.since = is_alone.then(|| alone.since.unwrap_or_else(Instant::now)));
+    }
+
+    /// Waits until the bot has been alone for too long.
+    pub async fn lonely(&self) {
+        let mut alone = self.alone.subscribe();
+        loop {
+            let Alone { since, leave_after } = *alone.borrow_and_update();
+            let until = since.zip(leave_after).and_then(|(since, after)| since.checked_add(after));
+            tokio::select! {
+                changed = alone.changed() => if changed.is_err() { return },
+                () = async {
+                    match until {
+                        Some(until) => tokio::time::sleep_until(until.into()).await,
+                        None => std::future::pending().await,
+                    }
+                } => return,
+            }
+        }
+    }
 }
 
 /// Something that happened in a call.
@@ -141,10 +178,11 @@ impl fmt::Debug for Call {
 }
 
 impl Call {
-    pub(super) fn new(guild: GuildId, channel: ChannelId) -> Self {
+    pub(super) fn new(guild: GuildId, channel: ChannelId, http: Http) -> Self {
         let wants = Wants { channel, asked: 0, speaking: false, listening: false, leave: false };
         Self(Arc::new(Shared {
             guild,
+            http,
             wants: watch::Sender::new(wants),
             signals: watch::Sender::default(),
             status: watch::Sender::new(Status::Connecting),
@@ -152,6 +190,7 @@ impl Call {
             keys: Arc::default(),
             output: Mutex::default(),
             player: Player::new(Handle::current()),
+            alone: watch::Sender::default(),
             ears: Mutex::default(),
             users: Mutex::default(),
             code: Mutex::default(),

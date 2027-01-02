@@ -5,14 +5,17 @@
 mod support;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use http_body_util::{BodyExt, Full};
 use hyper::body::Bytes;
 use hyper::{Method, Request};
 use kido::cache::{Caching, InMemory, Policy};
 use kido::client::{ClientBuilder, ClientError, Running};
+use kido::cluster::Cluster;
 use kido::endpoint::{Endpoint, PublicKey};
 use kido::prelude::*;
+use kido_core::cluster::conformance::TestHub;
 use kido_test::{FakeDiscord, sign};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -187,4 +190,56 @@ fn public_keys_are_64_digits() {
     for wrong in ["", "ab", &"g".repeat(64), &"é".repeat(32)] {
         assert!(wrong.parse::<PublicKey>().is_err());
     }
+}
+
+#[tokio::test]
+async fn an_interaction_counts_once() {
+    let discord = FakeDiscord::start().await;
+    let hub = TestHub::new();
+    let start = || {
+        let cluster = Cluster::new(hub.clone());
+        Client::builder("test.token")
+            .command::<Hello>()
+            .gateway(false)
+            .api_url(discord.rest.url())
+            .cluster(cluster)
+            .start()
+    };
+    let (one, two) = (start().await.unwrap(), start().await.unwrap());
+    let (at_one, at_two) = (one.interactions().unwrap(), two.interactions().unwrap());
+    assert_eq!(signed(&at_one, &hello()).await.0, 202);
+    discord.rest.take("POST", "/callback").await;
+    assert_eq!(signed(&at_one, &hello()).await.0, 409, "sent again");
+    // The other process finds out a moment later.
+    assert_eq!(signed(&at_two, &hello()).await.0, 202);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(discord.rest.received("POST", "/callback").is_empty(), "it ran twice");
+}
+
+#[tokio::test]
+async fn a_click_finds_the_process_that_waits_for_it() {
+    let discord = FakeDiscord::start().await;
+    let hub = TestHub::new();
+    let start = || {
+        let cluster = Cluster::new(hub.clone());
+        Client::builder("test.token").gateway(false).api_url(discord.rest.url()).cluster(cluster).start()
+    };
+    let (one, two) = (start().await.unwrap(), start().await.unwrap());
+    let mut clicks = one.client().collect_clicks(Duration::from_secs(10), |_| true);
+    let click = |id: &str, custom_id: &str| {
+        let mut click = hello();
+        (click["id"], click["type"]) = (id.into(), 3.into());
+        click["data"] = json!({ "custom_id": custom_id, "component_type": 2 });
+        click["message"] = support::message("1", "8", "a");
+        click
+    };
+    assert_eq!(signed(&two.interactions().unwrap(), &click("6", "anything")).await.0, 202);
+    let got = clicks.next().await.expect("the click did not come");
+    assert_eq!(got.interaction().unwrap().id.get(), 6);
+    drop(clicks);
+
+    // Nobody waits anymore, and the user hears about it.
+    assert_eq!(signed(&two.interactions().unwrap(), &click("7", "anything")).await.0, 202);
+    let answer = discord.rest.take("POST", "/callback").await.json().to_string();
+    assert!(answer.contains("expired"), "{answer}");
 }

@@ -5,7 +5,9 @@ use syn::{
     Data, DataEnum, DeriveInput, Expr, ExprLit, ExprUnary, Field, Fields, Ident, Lit, LitInt, LitStr, Type, UnOp,
 };
 
-use crate::attr::{Errors, Localized, Shared, Text, docs, list, no_generics, plain, settings, text, value, words};
+use crate::attr::{
+    Errors, Localized, Shared, Text, docs, list, more_docs, no_generics, plain, settings, text, value, words,
+};
 
 #[derive(Default)]
 struct Settings {
@@ -19,8 +21,15 @@ struct Settings {
     integrations: Option<Vec<Ident>>,
     nsfw: bool,
     prefix: Option<Span>,
+    prefix_only: bool,
     aliases: Vec<Text>,
+    shortcuts: Vec<Text>,
     entry_point: Option<Span>,
+    category: Option<Text>,
+    examples: Vec<Text>,
+    hidden: bool,
+    long_description: Option<Text>,
+    data: Vec<Expr>,
 }
 
 impl Settings {
@@ -41,18 +50,22 @@ impl Settings {
                     "integrations" => read.integrations = Some(list(meta)?),
                     "nsfw" => read.nsfw = true,
                     "prefix" => read.prefix = Some(meta.path.span()),
+                    "prefix_only" => (read.prefix, read.prefix_only) = (Some(meta.path.span()), true),
                     "aliases" => read.aliases = list::<LitStr>(meta)?.into_iter().map(Text::from).collect(),
+                    "shortcuts" => read.shortcuts = list::<LitStr>(meta)?.into_iter().map(Text::from).collect(),
+                    "category" => read.category = text(meta)?,
+                    "examples" => read.examples = list::<LitStr>(meta)?.into_iter().map(Text::from).collect(),
+                    "hidden" => read.hidden = true,
+                    "long_description" => read.long_description = text(meta)?,
+                    "data" => read.data.push(value(meta)?),
                     "entry_point" => read.entry_point = Some(meta.path.span()),
                     _ => return read.shared.read(meta),
                 }
                 Ok(true)
             },
-            "name, description, middleware, defer, permissions, contexts, integrations, nsfw, names, descriptions, \
-             prefix, aliases, entry_point",
+            "name, description, middleware, defer, timeout, permissions, require, bot_permissions, contexts, integrations, nsfw, names, descriptions, \
+             prefix, prefix_only, aliases, shortcuts, entry_point, category, examples, hidden, long_description, data",
         );
-        if !read.aliases.is_empty() && read.prefix.is_none() {
-            errors.add(&input.ident, "`aliases` are for the prefix version, add `prefix` as well");
-        }
         read
     }
 }
@@ -111,7 +124,8 @@ pub fn derive(input: DeriveInput) -> TokenStream {
     let name = if body.slash {
         let name = set.name.take().unwrap_or_else(|| {
             let name = default_name("-");
-            Text { value: name.value.to_lowercase(), ..name }
+            // A function has underscores.
+            Text { value: name.value.to_lowercase().replace('_', "-"), ..name }
         });
         let description = set.description.take().or_else(|| docs(&input.attrs)).unwrap_or_else(|| {
             errors.add(ident, "describe the command with a doc comment or `#[command(description = \"…\")]`");
@@ -131,7 +145,7 @@ pub fn derive(input: DeriveInput) -> TokenStream {
         set.description = None;
         name
     };
-    for alias in &set.aliases {
+    for alias in set.aliases.iter().chain(&set.shortcuts) {
         alias.limit("an alias", 32, &mut errors);
         if alias.value.contains(char::is_whitespace) {
             errors.add(alias.span, "an alias cannot contain spaces");
@@ -139,10 +153,10 @@ pub fn derive(input: DeriveInput) -> TokenStream {
     }
 
     let handler = set.shared.handler(ident, &quote!(Command));
-    let Body { kind, options, parse, depth, extra, .. } = body;
-    let Settings { names, descriptions, aliases, description, .. } = &set;
+    let Body { kind, options, parse, depth, size, subcommands, extra, .. } = body;
+    let Settings { names, descriptions, aliases, shortcuts, description, .. } = &set;
     let description = description.as_ref().map(|text| quote!(command.description = #text.into();));
-    let permissions = set.permissions.as_ref().map(|permissions| {
+    let permissions = set.permissions.as_ref().or(set.shared.require.as_ref()).map(|permissions| {
         quote_spanned!(permissions.span()=> command.default_member_permissions = ::core::option::Option::Some(#permissions);)
     });
     let contexts = set.contexts.as_ref().map(|contexts| {
@@ -159,24 +173,32 @@ pub fn derive(input: DeriveInput) -> TokenStream {
         .is_some()
         .then(|| quote!(command.handler = ::core::option::Option::Some(::kido::model::CommandHandler::AppHandler);));
     let nsfw = set.nsfw.then(|| quote!(command.nsfw = true;));
-    let prefix = set.prefix.is_some();
-    let top_level = !body.slash
-        || prefix
-        || permissions.is_some()
-        || contexts.is_some()
-        || integrations.is_some()
-        || nsfw.is_some();
+    let (prefix, slash) = (set.prefix.is_some(), !set.prefix_only);
+    let top_level = !body.slash || prefix || integrations.is_some();
+    let long_description = set.long_description.clone().or_else(|| more_docs(&input.attrs));
+    let long_description =
+        long_description.map(|text| quote!(info.long_description = ::core::option::Option::Some(#text);));
+    let category = set.category.as_ref().map(|text| quote!(info.category = ::core::option::Option::Some(#text);));
+    let (examples, hidden, data) = (&set.examples, set.hidden, &set.data);
+    let own_size = name.len() + set.description.as_ref().map_or(0, Text::len);
     let errors = errors.into_tokens();
     quote! {
         #errors
         #handler
+        const _: () = ::core::assert!(
+            <#ident as ::kido::command::Command>::SIZE <= 8000,
+            "the names, descriptions and choices of a command can have 8000 characters in total"
+        );
         #[automatically_derived]
         impl ::kido::command::Command for #ident {
             const NAME: &'static str = #name;
             const ALIASES: &'static [&'static str] = &[#(#aliases),*];
+            const SHORTCUTS: &'static [&'static str] = &[#(#shortcuts),*];
             const PREFIX: bool = #prefix;
+            const SLASH: bool = #slash;
             const DEPTH: u8 = #depth;
             const TOP_LEVEL: bool = #top_level;
+            const SIZE: usize = #own_size + #size;
 
             fn definition() -> ::kido::model::ApplicationCommand {
                 let mut command = ::kido::model::ApplicationCommand::default();
@@ -188,6 +210,16 @@ pub fn derive(input: DeriveInput) -> TokenStream {
                 command.options = #options;
                 #permissions #contexts #integrations #nsfw #app_handler
                 command
+            }
+
+            fn info() -> ::kido::command::CommandInfo {
+                let mut info = ::kido::command::CommandInfo::new::<Self>();
+                #category #long_description
+                info.examples = &[#(#examples),*];
+                info.hidden = #hidden;
+                info.subcommands = ::std::vec![#(<#subcommands as ::kido::command::Command>::info()),*];
+                #(info.add_data(#data);)*
+                info
             }
 
             fn parse(options: ::kido::command::Options<'_>) -> ::kido::Result<Self, ::kido::command::OptionError> {
@@ -206,6 +238,9 @@ struct Body {
     options: TokenStream,
     parse: TokenStream,
     depth: TokenStream,
+    /// Characters besides its own name and description.
+    size: TokenStream,
+    subcommands: Vec<Type>,
     /// Further implementations and checks.
     extra: TokenStream,
 }
@@ -228,6 +263,8 @@ fn entry_point(input: &DeriveInput, set: &Settings, errors: &mut Errors) -> Body
         options: quote!(::std::vec::Vec::new()),
         parse: quote!(let _ = options; ::core::result::Result::Ok(Self {})),
         depth: quote!(0),
+        size: quote!(0),
+        subcommands: Vec::new(),
         extra: no_suggestions(ident),
     }
 }
@@ -250,6 +287,8 @@ fn context_menu(ident: &Ident, fields: &Fields, set: &Settings, errors: &mut Err
         options: quote!(::std::vec::Vec::new()),
         parse,
         depth: quote!(0),
+        size: quote!(0),
+        subcommands: Vec::new(),
         extra: no_suggestions(ident),
     }
 }
@@ -280,8 +319,8 @@ fn subcommands(input: &DeriveInput, data: &DataEnum, set: &Settings, errors: &mu
             );
             const _: () = ::core::assert!(
                 !<#ty as ::kido::command::Command>::TOP_LEVEL,
-                "a subcommand cannot be a context menu command or have `prefix`, `permissions`, `contexts`, \
-                 `integrations` or `nsfw`, set them on the command it belongs to"
+                "a subcommand cannot be a context menu command or have `prefix` or `integrations`, set them on the \
+                 command it belongs to"
             );
         }
     });
@@ -306,8 +345,14 @@ fn subcommands(input: &DeriveInput, data: &DataEnum, set: &Settings, errors: &mu
             })*
             depth + 1
         }),
+        size: quote!(0 #(+ <#types as ::kido::command::Command>::SIZE)*),
+        subcommands: types.iter().map(|&ty| ty.clone()).collect(),
         extra: quote! {
             #(#checks)*
+            const _: () = ::core::assert!(
+                ::kido::__private::all_different(&[#(<#types as ::kido::command::Command>::NAME),*]),
+                "two subcommands have the same name"
+            );
 
             #[automatically_derived]
             impl<S: ::kido::handler::State> ::kido::handler::Run<S> for #ident
@@ -318,6 +363,21 @@ fn subcommands(input: &DeriveInput, data: &DataEnum, set: &Settings, errors: &mu
                     <#types as ::kido::handler::Handler>::Middleware: ::kido::middleware::Middleware<S>,
                 )*
             {
+                async fn guard(
+                    ctx: &::kido::context::BaseContext<S>,
+                    options: ::kido::command::Options<'_>,
+                ) -> ::kido::Result<::kido::middleware::Flow> {
+                    if ::kido::__private::guard::<S, Self>(ctx).await? == ::kido::middleware::Flow::Stop {
+                        return ::core::result::Result::Ok(::kido::middleware::Flow::Stop);
+                    }
+                    match options.subcommand() {
+                        #(::core::option::Option::Some((name, options)) if name == <#types as ::kido::command::Command>::NAME => {
+                            <#types as ::kido::handler::Run<S>>::guard(ctx, options).await
+                        })*
+                        _ => ::core::result::Result::Ok(::kido::middleware::Flow::Continue(())),
+                    }
+                }
+
                 async fn run(self, ctx: ::kido::Context<S, #middleware>) -> ::kido::Result {
                     match self {
                         #(Self::#variants(command) => ::kido::__private::run_subcommand(command, ctx).await,)*
@@ -362,6 +422,11 @@ fn chat(ident: &Ident, fields: &Fields, errors: &mut Errors) -> Body {
         let (field, ty, name) = (option.field, option.ty, &option.name);
         quote_spanned!(ty.span()=> #field: options.get::<#ty>(#name)?)
     });
+    let texts: usize = options.iter().map(|option| option.name.len() + option.description.len()).sum();
+    let sizes = options.iter().map(|option| {
+        let ty = option.ty;
+        quote_spanned!(ty.span()=> <#ty as ::kido::command::OptionValue>::SIZE)
+    });
     let unused = options.is_empty().then(|| quote!(let _ = options;));
     let suggestions = options.iter().filter_map(|option| Some((&option.name, option.autocomplete.as_ref()?)));
     let (suggested, sources): (Vec<_>, Vec<_>) = suggestions.unzip();
@@ -383,6 +448,8 @@ fn chat(ident: &Ident, fields: &Fields, errors: &mut Errors) -> Body {
         options: quote!(::kido::__private::required_first(::std::vec![#(#definitions),*])),
         parse: quote!(#unused ::core::result::Result::Ok(Self { #(#reads),* })),
         depth: quote!(0),
+        size: quote!(#texts #(+ #sizes)*),
+        subcommands: Vec::new(),
         extra: quote! {
             #(#checks)*
             #[automatically_derived]

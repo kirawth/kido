@@ -50,6 +50,44 @@ mod replies {
     }
 }
 
+mod markup {
+    use kido::text::{bold, escape, heading, link, list, small};
+
+    fn rules(server: &str, rules: &[&str]) -> String {
+        // #region text
+        let lines = [
+            heading(2, "Rules"),
+            format!("Welcome to {}!", bold(escape(server))),
+            list(rules),
+            small(link("Why we have rules", "https://example.com")),
+        ];
+        // #endregion
+        lines.join("\n")
+    }
+}
+
+mod mentions {
+    use kido::client::ClientBuilder;
+    use kido::prelude::*;
+
+    async fn mentions<S: State>(ctx: Context<S>) -> kido::Result {
+        // #region mentions
+        let loud = CreateMessage::new()
+            .content("@everyone The event starts!")
+            .allowed_mentions(AllowedMentions::all());
+        ctx.reply(loud).await?;
+        // #endregion
+        Ok(())
+    }
+
+    fn bot(token: &str) -> ClientBuilder<()> {
+        // #region mentions-default
+        // Nobody, unless a message says otherwise.
+        Client::builder(token).allowed_mentions(AllowedMentions::none())
+        // #endregion
+    }
+}
+
 mod settings {
     use kido::prelude::*;
 
@@ -67,12 +105,78 @@ mod settings {
     // #endregion
 }
 
+mod data {
+    use kido::prelude::*;
+
+    // #region data
+    /// The part of the bot that a server can subscribe to.
+    struct Premium;
+
+    /// Play with sound effects
+    #[derive(Command)]
+    #[command(data = Premium, category = "Music")]
+    struct Effects;
+
+    struct CheckPremium;
+
+    impl<S: State> Middleware<S> for CheckPremium {
+        type Output = ();
+
+        async fn call(ctx: &BaseContext<S>) -> kido::Result<Flow> {
+            let command = ctx.command();
+            if command.is_some_and(|it| it.data::<Premium>().is_some()) {
+                return ctx.deny("This needs a subscription.").await;
+            }
+            Ok(Flow::Continue(()))
+        }
+    }
+    // #endregion
+}
+
 mod slow {
     use kido::prelude::*;
 
     async fn summarize<S: State>(_: &Context<S>) -> kido::Result<String> {
         Ok(String::new())
     }
+
+    fn finish(token: &str) -> kido::client::ClientBuilder<()> {
+        // #region finish
+        Client::builder(token).on_finish(|ctx, finished| async move {
+            println!(
+                "{} {:?} after {:?}",
+                ctx.name(),
+                finished.ending,
+                finished.duration
+            );
+        })
+        // #endregion
+    }
+
+    // #region other
+    async fn add_command(
+        ctx: &BaseContext<()>,
+        guild: GuildId,
+        name: &str,
+    ) -> kido::Result {
+        let mut command = ApplicationCommand::default();
+        command.name = name.to_owned();
+        command.description = "Made by this server".to_owned();
+        let app = ctx.client().application_id();
+        ctx.http()
+            .create_guild_application_command(app, guild, &command)
+            .await?;
+        Ok(())
+    }
+
+    fn other(token: &str) -> kido::client::ClientBuilder<()> {
+        Client::builder(token).on_other_command(|ctx| async move {
+            // Look up in your database what this server wants to say here.
+            ctx.reply(format!("This is `{}`.", ctx.name())).await?;
+            Ok(())
+        })
+    }
+    // #endregion
 
     // #region defer
     /// Summarize this channel
@@ -106,34 +210,6 @@ mod menus {
         }
     }
     // #endregion
-}
-
-mod prefixes {
-    use kido::client::ClientBuilder;
-    use kido::prelude::*;
-
-    // #region prefix
-    /// Roll dice
-    #[derive(Command)]
-    #[command(prefix, aliases("r"))]
-    struct Roll {
-        /// Number of sides
-        #[option(min = 2, max = 100)]
-        sides: Option<u32>,
-    }
-    // #endregion
-
-    impl<S: State> Run<S> for Roll {
-        async fn run(self, _: Context<S>) -> kido::Result {
-            Ok(())
-        }
-    }
-
-    fn bot(token: &str) -> ClientBuilder<()> {
-        // #region prefix-register
-        Client::builder(token).prefix("!").command::<Roll>()
-        // #endregion
-    }
 }
 
 mod options {
@@ -248,6 +324,31 @@ mod subcommands {
     fn bot(token: &str) -> ClientBuilder<()> {
         // #region subcommands-register
         Client::builder(token).command::<Note>()
+        // #endregion
+    }
+}
+
+mod functions {
+    // #region function
+    use kido::prelude::*;
+
+    /// Roll a die
+    #[command_fn(prefix)]
+    async fn roll<S: State>(
+        ctx: Context<S>,
+        /// How many sides it has
+        #[option(min = 2)]
+        sides: Option<u32>,
+    ) -> kido::Result {
+        let sides = sides.unwrap_or(6);
+        ctx.reply(format!("Up to {sides}")).await?;
+        Ok(())
+    }
+    // #endregion
+
+    fn bot(token: &str) -> kido::client::ClientBuilder<()> {
+        // #region function-register
+        Client::builder(token).command::<roll>()
         // #endregion
     }
 }

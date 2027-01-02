@@ -22,7 +22,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 use serde_json::value::RawValue;
 
-use super::{AnyId, AttachmentId, ChannelType, Param, PartialEmoji, SkuId};
+use super::{AnyId, AttachmentId, ChannelType, ModalData, ModalValue, Param, PartialEmoji, RoleId, SkuId};
 
 macro_rules! component {
     ($(#[$meta:meta])* pub struct $name:ident {
@@ -679,6 +679,66 @@ component! {
     }
 }
 
+fn select_options(options: &mut [SelectOption], picked: &[String]) {
+    for option in options {
+        option.selected = Some(picked.contains(&option.value));
+    }
+}
+
+impl AnyComponent {
+    /// The custom ID of an input in a modal.
+    fn input_id(&self) -> Option<&str> {
+        Some(match self {
+            Self::TextInput(input) => &input.custom_id,
+            Self::Checkbox(input) => &input.custom_id,
+            Self::ColorPicker(input) => &input.custom_id,
+            Self::RadioGroup(input) => &input.custom_id,
+            Self::CheckboxGroup(input) => &input.custom_id,
+            Self::StringSelect(input) => &input.custom_id,
+            Self::UserSelect(input) => &input.custom_id,
+            Self::RoleSelect(input) => &input.custom_id,
+            Self::ChannelSelect(input) => &input.custom_id,
+            Self::MentionableSelect(input) => &input.custom_id,
+            _ => return None,
+        })
+    }
+
+    /// Puts back what somebody entered in this input of a modal.
+    pub(super) fn fill(&mut self, entered: &ModalData) {
+        let ids = |values: &[String], kind: &dyn Fn(AnyId) -> DefaultValueKind| {
+            let ids = values.iter().filter_map(|value| value.parse().ok());
+            Some(ids.map(|id| DefaultValue { id, kind: kind(id) }).collect::<Vec<_>>())
+        };
+        let Some(value) = self.input_id().and_then(|custom_id| entered.get(custom_id)) else { return };
+        match (self, value) {
+            (Self::TextInput(input), ModalValue::Text(text)) => input.value = Some(text.clone()),
+            (Self::Checkbox(input), ModalValue::Checked(checked)) => input.checked = Some(*checked),
+            (Self::ColorPicker(input), ModalValue::Color(color)) => input.color = *color,
+            (Self::RadioGroup(input), ModalValue::Choice(picked)) => {
+                select_options(&mut input.options, picked.as_slice());
+            }
+            (Self::CheckboxGroup(input), ModalValue::Choices(picked)) => select_options(&mut input.options, picked),
+            (Self::StringSelect(input), ModalValue::Choices(picked)) => select_options(&mut input.options, picked),
+            (Self::UserSelect(input), ModalValue::Choices(picked)) => {
+                input.default_values = ids(picked, &|_| DefaultValueKind::User);
+            }
+            (Self::RoleSelect(input), ModalValue::Choices(picked)) => {
+                input.default_values = ids(picked, &|_| DefaultValueKind::Role);
+            }
+            (Self::ChannelSelect(input), ModalValue::Choices(picked)) => {
+                input.default_values = ids(picked, &|_| DefaultValueKind::Channel);
+            }
+            (Self::MentionableSelect(input), ModalValue::Choices(picked)) => {
+                input.default_values = ids(picked, &|id| {
+                    let is_role = entered.resolved.roles.contains_key(&RoleId::new(id.get()));
+                    if is_role { DefaultValueKind::Role } else { DefaultValueKind::User }
+                });
+            }
+            _ => {}
+        }
+    }
+}
+
 macro_rules! any_component {
     ($($variant:ident = $value:literal,)*) => {
         /// Any component, by type.
@@ -729,7 +789,12 @@ macro_rules! any_component {
                     #[serde(default, rename = "type")]
                     kind: Option<u64>,
                 }
-                let raw = Box::<RawValue>::deserialize(deserializer)?;
+                let raw = if deserializer.is_human_readable() {
+                    Box::<RawValue>::deserialize(deserializer)?
+                } else {
+                    // A store of the cache with a format of its own, which cannot hand over a part as JSON.
+                    serde_json::value::to_raw_value(&Value::deserialize(deserializer)?).map_err(D::Error::custom)?
+                };
                 let raw = raw.get();
                 let component = match serde_json::from_str::<Tag>(raw).map_err(D::Error::custom)?.kind {
                     $(Some($value) => serde_json::from_str(raw).map(Self::$variant),)*
@@ -845,5 +910,34 @@ impl From<&str> for AnyComponent {
 impl From<String> for AnyComponent {
     fn from(text: String) -> Self {
         TextDisplay::new(text).into()
+    }
+}
+
+impl AnyComponent {
+    /// Switches off every button, menu and menu item in it. Links still work.
+    pub fn disable(&mut self) {
+        match self {
+            Self::Button(button) => match button.style {
+                Some(ButtonStyle::Link | ButtonStyle::Premium) => {}
+                _ => button.disabled = Some(true),
+            },
+            Self::StringSelect(menu) => menu.disabled = Some(true),
+            Self::UserSelect(menu) => menu.disabled = Some(true),
+            Self::RoleSelect(menu) => menu.disabled = Some(true),
+            Self::MentionableSelect(menu) => menu.disabled = Some(true),
+            Self::ChannelSelect(menu) => menu.disabled = Some(true),
+            Self::MenuActionItem(item) if item.style != Some(MenuItemStyle::Link) => item.disabled = Some(true),
+            Self::ActionRow(ActionRow { components, .. }) | Self::Container(Container { components, .. }) => {
+                components.iter_mut().for_each(Self::disable);
+            }
+            Self::Section(section) => section.accessory.disable(),
+            Self::Collapsible(collapsible) => {
+                collapsible.items.iter_mut().flat_map(|item| &mut item.components).for_each(Self::disable);
+            }
+            Self::OverflowMenu(menu) => {
+                menu.groups.iter_mut().flat_map(|group| &mut group.components).for_each(Self::disable);
+            }
+            _ => {}
+        }
     }
 }

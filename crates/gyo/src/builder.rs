@@ -392,7 +392,7 @@ impl<S: State> Plugin<S> for Gyo<S> {
                     Ok(())
                 }
             })
-            .on_ask(remote::TOPIC, move |client, question| {
+            .on_ask(move |client, question| {
                 let console = asked.clone();
                 async move { remote::answer(console, client, question).await }
             })

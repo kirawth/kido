@@ -9,15 +9,24 @@ pub fn derive(input: DeriveInput) -> TokenStream {
     let mut errors = Errors::default();
     let Some(fields) = named_fields(&input, "component", &mut errors) else { return errors.into_tokens() };
     let name = &input.ident;
-    let mut shared = Shared::default();
+    let (mut shared, mut sign) = (Shared::default(), quote!(No));
     let pattern = pattern::read(
         &input.attrs,
         "component",
         name.span(),
         &fields,
         &mut errors,
-        |meta| shared.read(meta),
-        "middleware, defer",
+        |meta| {
+            if meta.path.is_ident("signed") {
+                sign = quote!(Value);
+            } else if meta.path.is_ident("owner_only") {
+                sign = quote!(Owner);
+            } else {
+                return shared.read(meta);
+            }
+            Ok(true)
+        },
+        "owner_only, signed, middleware, defer, timeout, require, bot_permissions",
     );
     for (field, _) in fields.iter().filter(|(field, _)| !pattern.contains(field)) {
         errors.add(field, format!("`{0}` is not in the pattern, add `:{{{0}}}`", plain(field)));
@@ -43,7 +52,9 @@ pub fn derive(input: DeriveInput) -> TokenStream {
         impl ::kido::component::Component for #name {
             const PATTERN: &'static str = #text;
 
-            fn custom_id(&self) -> ::std::string::String {
+            const SIGN: ::kido::component::Sign = ::kido::component::Sign::#sign;
+
+            fn write_id(&self) -> ::std::string::String {
                 #custom_id
             }
 

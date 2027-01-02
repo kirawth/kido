@@ -126,10 +126,11 @@ impl Driver {
     }
 
     pub async fn run(mut self) {
-        let mut wants = self.wants.clone();
+        let (mut wants, shared) = (self.wants.clone(), self.shared.clone());
         let error = tokio::select! {
             biased;
             _ = wants.wait_for(|wants| wants.leave) => VoiceError::Left,
+            () = shared.lonely() => VoiceError::Left,
             error = self.drive() => error,
         };
         if !matches!(error, VoiceError::Disconnected) {
@@ -151,13 +152,16 @@ impl Driver {
 
     async fn drive(&mut self) -> VoiceError {
         let (mut used, mut failures, mut patience) = (0, 0, ANSWER);
+        // New sessions on the main gateway, each of which takes the bot out of the channel.
+        let mut restarts = self.signals.borrow().restarts;
         if let Err(error) = self.ask().await {
             return error.into();
         }
         loop {
-            let end = match self.credentials(used, patience).await {
+            let end = match self.credentials(used, restarts, patience).await {
                 Some(credentials) => {
                     used = credentials.server;
+                    restarts = credentials.restarts;
                     let began = Instant::now();
                     let end = self.session(&credentials).await;
                     if began.elapsed() >= HEALTHY {
@@ -166,6 +170,9 @@ impl Driver {
                     end
                 }
                 None if !self.arrived => return VoiceError::NoAnswer,
+                None if self.signals.borrow().restarts != restarts => {
+                    End::Lost("the bot has a new session on the main gateway".into())
+                }
                 None if patience == GRACE && self.is_connected() => End::Disconnected,
                 None => End::Lost("Discord did not name a voice server".into()),
             };
@@ -191,7 +198,10 @@ impl Driver {
                     if let Err(error) = self.rejoin().await {
                         return error.into();
                     }
-                    used = self.signals.borrow().servers;
+                    (used, restarts) = {
+                        let signals = self.signals.borrow();
+                        (signals.servers, signals.restarts)
+                    };
                     if let Err(error) = self.ask().await {
                         return error.into();
                     }
@@ -227,12 +237,16 @@ impl Driver {
         Ok(())
     }
 
-    /// Waits for a voice server that comes after the last one.
-    async fn credentials(&mut self, used: u32, patience: Duration) -> Option<Credentials> {
+    /// Waits for a voice server that comes after the last one. `None` if there is none, or if the bot has a new
+    /// session on the main gateway.
+    async fn credentials(&mut self, used: u32, restarts: u32, patience: Duration) -> Option<Credentials> {
         let deadline = Instant::now() + patience;
         loop {
             {
                 let signals = self.signals.borrow_and_update();
+                if signals.restarts != restarts && self.arrived {
+                    return None;
+                }
                 if let Signals {
                     channel: Some(channel), session: Some(session), server: Some((endpoint, token)), ..
                 } = &*signals
@@ -305,7 +319,21 @@ impl Driver {
     }
 
     async fn connection(&mut self, credentials: &Credentials, session: &mut Session, resume: bool) -> Closed {
-        let mut socket = match open(&credentials.endpoint, &self.tls).await {
+        let tls = self.tls.clone();
+        let opening = open(&credentials.endpoint, &tls);
+        tokio::pin!(opening);
+        let opened = loop {
+            tokio::select! {
+                opened = &mut opening => break opened,
+                // No need to wait for a server that is not the right one anymore.
+                _ = self.signals.changed() => {
+                    if let Some(end) = self.overtaken(credentials) {
+                        return Closed::End(end);
+                    }
+                }
+            }
+        };
+        let mut socket = match opened {
             Ok(socket) => socket,
             Err(error) => return Closed::Resume(error.to_string()),
         };
@@ -411,6 +439,7 @@ impl Driver {
                         Some(Output { socket: sender, sealer, announced: false, since: std::time::Instant::now() });
                     settled = true;
                     self.arrived = true;
+                    self.shared.count();
                     self.shared.status.send_replace(Status::Connected(credentials.channel));
                     let _ = self.shared.events.send(CallEvent::Connected(credentials.channel));
                     answers
@@ -426,6 +455,7 @@ impl Driver {
                             let _ = self.shared.events.send(CallEvent::Joined(user));
                         }
                     }
+                    self.shared.count();
                     continue;
                 }
                 Incoming::Left(user) => {
@@ -439,6 +469,7 @@ impl Driver {
                         ears.left(user);
                     }
                     if was_there {
+                        self.shared.count();
                         let _ = self.shared.events.send(CallEvent::Left(user));
                     }
                     continue;

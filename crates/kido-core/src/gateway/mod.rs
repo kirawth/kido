@@ -8,7 +8,9 @@
 //! far behind that the queue is full, the shard stops reading and only keeps the connection alive,
 //! so memory stays bounded.
 
+mod census;
 mod command;
+mod director;
 mod envelope;
 mod identify;
 mod inflate;
@@ -19,26 +21,31 @@ mod shard;
 mod tests;
 
 use std::any::Any;
+use std::collections::HashSet;
 use std::fmt;
 use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock};
 use std::time::Duration;
 
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinSet;
 
 pub use command::{GatewayCommand, RequestMembers, UpdateVoiceState};
 #[cfg(feature = "voice")]
 pub(crate) use shard::tls;
 
+pub use director::ReshardError;
+pub(crate) use director::{Keep, Order};
+
 use crate::cluster::{About, Cluster, Peers, Seal};
-use crate::model::event::{Event, EventKind, MessageCreate};
+use crate::model::event::{Event, EventKind};
 use crate::model::presence::UpdatePresence;
 use crate::model::{GatewayBotInfo, GuildId, Intents, Timestamp, parse};
+use census::{Census, Count};
+use director::{Director, Draft, Mode, Plan, Set};
 use identify::IdentifyQueue;
 use keeper::{Keeper, Slot};
 use serde::{Deserialize, Serialize};
-use session::{Identity, Machine};
 
 /// Events that may wait for handlers, per shard.
 pub(crate) const EVENT_QUEUE: usize = 1024;
@@ -108,8 +115,40 @@ pub struct RawEvent<'a> {
 pub(crate) struct Wanted {
     decoders: Vec<Option<Decode>>,
     pub observers: Vec<RawObserver>,
-    /// How many collectors wait for messages. They need messages parsed even without a handler.
-    pub message_collectors: Arc<AtomicUsize>,
+    /// What collectors wait for. Those events are parsed even without a handler.
+    pub collecting: Arc<Collecting>,
+}
+
+/// How many collectors wait for each kind of event.
+pub(crate) struct Collecting(Box<[(AtomicUsize, OnceLock<Decode>)]>);
+
+impl Default for Collecting {
+    fn default() -> Self {
+        Self(EventKind::ALL.iter().map(|_| Default::default()).collect())
+    }
+}
+
+impl Collecting {
+    pub fn add<E: Event>(&self) {
+        if let Some((count, decoder)) = self.0.get(E::KIND as usize) {
+            decoder.get_or_init(|| decode::<E>);
+            count.fetch_add(1, Ordering::Release);
+        }
+    }
+
+    pub fn remove(&self, kind: EventKind) {
+        if let Some((count, _)) = self.0.get(kind as usize) {
+            count.fetch_sub(1, Ordering::Release);
+        }
+    }
+
+    pub fn has(&self, kind: EventKind) -> bool {
+        self.0.get(kind as usize).is_some_and(|(count, _)| count.load(Ordering::Acquire) > 0)
+    }
+
+    fn decoder(&self, kind: EventKind) -> Option<Decode> {
+        self.has(kind).then(|| self.0.get(kind as usize)?.1.get().copied())?
+    }
 }
 
 impl Wanted {
@@ -128,11 +167,26 @@ impl Wanted {
     }
 
     pub fn decoder(&self, kind: EventKind) -> Option<Decode> {
-        let collecting = || {
-            let waiting = kind == EventKind::MessageCreate && self.message_collectors.load(Ordering::Relaxed) > 0;
-            waiting.then_some(decode::<MessageCreate> as Decode)
-        };
-        self.decoders.get(kind as usize).copied().flatten().or_else(collecting)
+        self.decoders.get(kind as usize).copied().flatten().or_else(|| self.collecting.decoder(kind))
+    }
+
+    /// Shows an event to everybody who wants to see them as they come.
+    pub fn observe(&self, shard: u32, name: &str, data: &str) {
+        for observe in &self.observers {
+            observe(&RawEvent { shard: Some(shard), name, data });
+        }
+    }
+
+    /// Decodes an event if anything wants it. One that cannot be read is logged and skipped.
+    pub fn decode(&self, shard: u32, name: &str, data: &str) -> Option<Incoming> {
+        let kind = EventKind::from_name(name)?;
+        match self.decoder(kind)?(data) {
+            Ok(event) => Some(Incoming { kind, event }),
+            Err(error) => {
+                tracing::warn!(shard, name, %error, "skipped an event that could not be read");
+                None
+            }
+        }
     }
 }
 
@@ -187,6 +241,12 @@ pub struct ShardInfo {
     pub resumes: u32,
     /// Connections that were dropped because Discord stopped answering heartbeats.
     pub missed_heartbeats: u32,
+    /// Guilds of the shard. Zero until it is connected.
+    #[serde(default)]
+    pub guilds: u32,
+    /// Members of those guilds, as of when Discord sent them.
+    #[serde(default)]
+    pub members: u64,
 }
 
 #[derive(Default)]
@@ -196,6 +256,7 @@ struct Stats {
     identifies: AtomicU32,
     resumes: AtomicU32,
     missed_heartbeats: AtomicU32,
+    census: Mutex<Census>,
 }
 
 struct Handle {
@@ -206,9 +267,14 @@ struct Handle {
 /// The bot's shards. Clones refer to the same ones.
 #[derive(Clone)]
 pub struct Shards {
-    handles: Arc<[Handle]>,
+    /// Replaced when their number changes.
+    handles: Arc<RwLock<Arc<[Handle]>>>,
     /// Set in a cluster.
     peers: Option<Peers>,
+    /// Takes orders to change their number. `None` in a cluster and without a gateway.
+    orders: Option<mpsc::Sender<Order>>,
+    /// What all of them were told last.
+    presence: Arc<Mutex<Option<UpdatePresence>>>,
 }
 
 impl fmt::Debug for Shards {
@@ -224,13 +290,36 @@ pub(crate) struct Settings {
     /// How many shards to start. `None` for the number Discord recommends.
     pub shards: Option<u32>,
     pub cluster: Option<(Cluster, Peers, Seal)>,
+    /// Where to keep sessions over a restart.
+    pub keep: Option<Keep>,
 }
 
 /// Shards that were started, with the events of each one.
 pub(crate) struct Started {
     pub shards: Shards,
-    pub events: Vec<mpsc::Receiver<Incoming>>,
+    pub queues: Vec<Queue>,
+    /// The queues of all shards again, each time their number has changed.
+    pub sets: mpsc::UnboundedReceiver<Vec<Queue>>,
     pub tasks: JoinSet<Result<(), GatewayError>>,
+}
+
+/// The events of one shard on their way to the handlers.
+pub(crate) struct Queue {
+    /// `None` for what comes over HTTP.
+    pub shard: Option<u32>,
+    /// What comes before the others.
+    pub first: Vec<Incoming>,
+    pub events: mpsc::Receiver<Incoming>,
+    /// Guilds of the shard with an outage.
+    pub down: HashSet<GuildId>,
+    /// Dropped when the last event is with the handlers.
+    pub end: Option<mpsc::Sender<()>>,
+}
+
+impl From<mpsc::Receiver<Incoming>> for Queue {
+    fn from(events: mpsc::Receiver<Incoming>) -> Self {
+        Self { shard: None, first: Vec::new(), events, down: HashSet::new(), end: None }
+    }
 }
 
 /// Starts every shard. They stop when `stop` turns true.
@@ -240,48 +329,55 @@ pub(crate) fn start(
     wanted: Arc<Wanted>,
     stop: &watch::Receiver<bool>,
 ) -> Started {
-    let total = settings.shards.unwrap_or(info.shards).max(1);
     let hub = settings.cluster.as_ref().map(|(cluster, ..)| cluster.hub.clone());
-    let queue = Arc::new(IdentifyQueue::new(&info.session_start_limit, hub));
-    let url: Arc<str> = info.url.trim_end_matches('/').into();
-    let tls = shard::tls();
-    let (mut handles, mut events, mut runners) = (Vec::new(), Vec::new(), Vec::new());
-    for shard in 0..total {
-        let (command_sender, commands) = mpsc::channel(COMMAND_QUEUE);
-        let (event_sender, event_receiver) = mpsc::channel(EVENT_QUEUE);
-        let stats = Arc::new(Stats::default());
-        handles.push(Handle { stats: stats.clone(), commands: command_sender });
-        events.push(event_receiver);
-        let identity = Identity {
-            token: settings.token.clone(),
-            intents: settings.intents,
-            shard,
-            total,
-            presence: settings.presence.clone(),
-        };
-        runners.push(shard::Runner {
-            id: shard,
-            machine: Machine::new(identity),
-            url: url.clone(),
-            tls: tls.clone(),
-            queue: queue.clone(),
-            wanted: wanted.clone(),
-            stats,
-            events: event_sender,
-            commands,
-            stop: stop.clone(),
-            progress: None,
-        });
-    }
-    let peers = settings.cluster.as_ref().map(|(_, peers, _)| peers.clone());
-    let shards = Shards { handles: handles.into(), peers };
+    let plan = Plan {
+        token: settings.token,
+        intents: settings.intents,
+        presence: settings.presence,
+        url: info.url.trim_end_matches('/').into(),
+        tls: shard::tls(),
+        queue: Arc::new(IdentifyQueue::new(&info.session_start_limit, hub)),
+        wanted,
+    };
+    let sessions = settings.keep.as_ref().and_then(|keep| keep.read(settings.shards, plan.intents));
+    let total = sessions.as_ref().map(|sessions| sessions.len() as u32).or(settings.shards);
+    let total = total.unwrap_or(info.shards).max(1);
+    let (stop_set, stopped) = watch::channel(false);
+    let Draft { mut runners, handles, events } = plan.draft(total, &stopped, Mode::Live);
+    let (end, drained) = mpsc::channel(1);
+    let queue = |(shard, events)| Queue { shard: Some(shard), end: Some(end.clone()), ..Queue::from(events) };
+    let queues = (0..).zip(events).map(queue).collect();
+    let (orders, received) = mpsc::channel(1);
+    let (sets, new_sets) = mpsc::unbounded_channel();
+    let shards = Shards {
+        handles: Arc::new(RwLock::new(handles)),
+        peers: settings.cluster.as_ref().map(|(_, peers, _)| peers.clone()),
+        orders: settings.cluster.is_none().then_some(orders),
+        presence: Arc::default(),
+    };
     let mut tasks = JoinSet::new();
     match settings.cluster {
         None => {
-            for mut runner in runners {
-                let group = runner.id / info.session_start_limit.max_concurrency.max(1);
-                tasks.spawn(async move { runner.run(START_SPACING * group).await });
+            if settings.keep.is_some() {
+                let sessions = sessions.unwrap_or_default().into_iter().map(Some).chain(std::iter::repeat(None));
+                for (runner, session) in runners.iter_mut().zip(sessions) {
+                    runner.progress = Some(Arc::default());
+                    if let Some((session, count)) = session.flatten() {
+                        runner.continue_from(Some(session), count);
+                    }
+                }
             }
+            let director = Director {
+                set: Set::start(runners, stop_set, plan.queue.at_once()),
+                plan,
+                shards: shards.clone(),
+                orders: received,
+                sets,
+                keep: settings.keep,
+                drained,
+                leaving: JoinSet::new(),
+            };
+            tasks.spawn(director.run(stop.clone()));
         }
         Some((cluster, peers, seal)) => {
             let slot = |mut runner: shard::Runner| {
@@ -302,11 +398,12 @@ pub(crate) fn start(
                 about: about(total, cluster.most),
                 alone: false,
                 short: false,
+                wished: Vec::new(),
             };
             tasks.spawn(keeper.run(stop.clone()));
         }
     }
-    Started { shards, events, tasks }
+    Started { shards, queues, sets: new_sets, tasks }
 }
 
 /// What a process says about itself when it starts.
@@ -318,7 +415,16 @@ pub(crate) fn about(total_shards: u32, max_shards: u32) -> About {
         version: env!("CARGO_PKG_VERSION").to_owned(),
         total_shards,
         max_shards,
+        extra: 0,
+        memory: None,
     }
+}
+
+/// Bytes of memory that this process uses. Only Linux says so without `unsafe` code.
+fn memory() -> Option<u64> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    let used = status.lines().find_map(|line| line.strip_prefix("VmRSS:"))?;
+    Some(used.trim().strip_suffix("kB")?.trim().parse::<u64>().ok()? * 1024)
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -329,33 +435,60 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 impl Shards {
     /// For bots without a gateway connection.
     pub(crate) fn none() -> Self {
-        Self { handles: Arc::new([]), peers: None }
+        Self { handles: Arc::new(RwLock::new(Arc::new([]))), peers: None, orders: None, presence: Arc::default() }
+    }
+
+    fn handles(&self) -> Arc<[Handle]> {
+        self.handles.read().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// Changes their number. Waits until the new ones have taken over.
+    pub(crate) async fn change_number(&self, total: u32) -> Result<(), ReshardError> {
+        let orders = match &self.orders {
+            Some(orders) => orders,
+            None if self.peers.is_some() => return Err(ReshardError::Cluster),
+            None => return Err(ReshardError::NoGateway),
+        };
+        let (done, result) = oneshot::channel();
+        orders.send(Order { total, done }).await.map_err(|_| ReshardError::Stopped)?;
+        result.await.unwrap_or(Err(ReshardError::Stopped))
+    }
+
+    fn count(&self, shard: usize) -> Count {
+        self.handles().get(shard).map(|handle| lock(&handle.stats.census).count).unwrap_or_default()
     }
 
     fn set_status(&self, shard: usize, status: ShardStatus) {
-        if let Some(handle) = self.handles.get(shard) {
+        if let Some(handle) = self.handles().get(shard) {
             handle.stats.status.store(status as u8, Ordering::Relaxed);
         }
     }
 
     /// Number of shards.
     pub fn len(&self) -> u32 {
-        self.handles.len() as u32
+        self.handles().len() as u32
     }
 
     /// Whether the bot runs without a gateway connection.
     pub fn is_empty(&self) -> bool {
-        self.handles.is_empty()
+        self.handles().is_empty()
     }
 
     /// A look at every shard.
     pub fn iter(&self) -> impl Iterator<Item = ShardInfo> + '_ {
-        (0..).zip(self.handles.iter()).map(|(id, handle)| handle.info(id))
+        let handles = self.handles();
+        (0..self.len()).map_while(move |id| handles.get(id as usize).map(|handle| handle.info(id)))
+    }
+
+    /// What this process says about itself.
+    pub(crate) fn about(&self, most: u32) -> About {
+        let here = self.iter().filter(|shard| shard.status != ShardStatus::Elsewhere);
+        About { shards: here.collect(), memory: memory(), ..about(self.len(), most) }
     }
 
     /// A look at one shard.
     pub fn get(&self, id: u32) -> Option<ShardInfo> {
-        self.handles.get(id as usize).map(|handle| handle.info(id))
+        self.handles().get(id as usize).map(|handle| handle.info(id))
     }
 
     /// The shard that receives a guild's events.
@@ -382,12 +515,14 @@ impl Shards {
         if self.get(shard).is_none_or(|shard| matches!(shard.status, ShardStatus::Elsewhere | ShardStatus::Stopped)) {
             return Err(GatewayError::NotRunning);
         }
-        let handle = self.handles.get(shard as usize).ok_or(GatewayError::NotRunning)?;
+        let handles = self.handles();
+        let handle = handles.get(shard as usize).ok_or(GatewayError::NotRunning)?;
         handle.commands.send(command).await.map_err(|_| GatewayError::NotRunning)
     }
 
     /// Changes the bot's presence on every shard.
     pub async fn update_presence(&self, presence: UpdatePresence) -> Result<(), GatewayError> {
+        *lock(&self.presence) = Some(presence.clone());
         for shard in 0..self.len() {
             self.send(shard, GatewayCommand::UpdatePresence(presence.clone())).await?;
         }
@@ -427,6 +562,7 @@ impl Handle {
             _ => ShardStatus::Waiting,
         };
         let latency = stats.latency_micros.load(Ordering::Relaxed);
+        let count = lock(&stats.census).count;
         ShardInfo {
             id,
             status,
@@ -434,6 +570,8 @@ impl Handle {
             identifies: stats.identifies.load(Ordering::Relaxed),
             resumes: stats.resumes.load(Ordering::Relaxed),
             missed_heartbeats: stats.missed_heartbeats.load(Ordering::Relaxed),
+            guilds: count.guilds,
+            members: count.members,
         }
     }
 }

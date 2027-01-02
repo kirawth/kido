@@ -40,8 +40,8 @@ use std::time::Duration;
 
 pub(crate) use hub::AnyHub;
 pub use hub::{Entry, Hub, HubError, Lease, Window};
-pub(crate) use peers::{About, Listener, Task};
-pub use peers::{Peers, Process};
+pub(crate) use peers::{About, Listener, Task, read};
+pub use peers::{AskError, Peers, Process, Question};
 pub(crate) use seal::Seal;
 
 /// How this process works together with others. Pass it to

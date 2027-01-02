@@ -1,0 +1,60 @@
+---
+title: Languages
+description: Answer everyone in their own language.
+---
+
+Put a file for each language into a folder. The names are those that Discord uses, such as `en-US`, `de` or `pt-BR`.
+
+```toml title="languages/en-US.toml"
+hello = "Hello, {name}!"
+
+[ticket]
+closed = "{user} closed this ticket."
+
+[members]
+one = "{count} member"
+other = "{count} members"
+```
+
+```toml title="languages/de.toml"
+hello = "Hallo {name}!"
+
+[ticket]
+closed = "{user} hat dieses Ticket geschlossen."
+
+[members]
+one = "{count} Mitglied"
+other = "{count} Mitglieder"
+```
+
+`kido::languages!` makes a method for each text, with an argument for each value:
+
+<include cwd>samples/src/languages.rs#use</include>
+
+A text in a table, such as `closed` in `[ticket]`, becomes `texts.ticket_closed(..)`. For a bracket, write it twice: `{{`.
+
+## Checked while compiling
+
+If a translation has a name or a value that the default language does not have, the bot does not compile, and the error says where it is. Your editor knows every text and its values.
+
+If a translation is missing, the default language is used. This test makes sure that nothing is missing:
+
+<include cwd>samples/src/languages.rs#complete</include>
+
+## Numbers
+
+Languages count in different ways. English has two forms, Polish has three and Arabic has six. A table with the forms `zero`, `one`, `two`, `few`, `many` and `other` is one text, and Kido picks the form for the number. `other` always has to be there.
+
+## Which language
+
+`Texts::of(&ctx)` takes the language of the user, then that of the server, then the default. British English gets `en-US` if there is no `en-GB`.
+
+Discord does not say the user's language with prefix commands. The server's language is used then, if the [cache](/docs/guides/cache) keeps `Guild`.
+
+To let a server choose, read it from its [settings](/docs/guides/settings):
+
+<include cwd>samples/src/languages.rs#choose</include>
+
+## Names of commands
+
+The names and descriptions of commands are translated where they are defined, with [`names(..)` and `descriptions(..)`](/docs/guides/commands). What Kido itself says, such as "You need these permissions", is worded in [`on_denied`](/docs/guides/middleware#in-your-words).

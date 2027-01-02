@@ -69,6 +69,8 @@ fn sub(name: &str, user: &str, roles: Value, mut options: Vec<Value>) -> Value {
 #[tokio::test]
 async fn moderators_can_only_act_on_lower_roles() {
     let mut bot = start_with(guild().await, moderation::bot(token())).await;
+    let me = format!("/guilds/50/members/{}", bot.running.client().user_id());
+    bot.discord.rest.always("GET", &me, Reply::json(json!({ "roles": ["1"] })));
     let mut moderator = member(MIA);
     moderator["roles"] = json!(["1"]);
 
@@ -84,13 +86,10 @@ async fn moderators_can_only_act_on_lower_roles() {
     let length = json!({ "name": "length", "type": 3, "value": "OneHour" });
     let id = bot.interaction(2, sub("timeout", "9", json!(["2"]), vec![length]), moderator.clone()).await;
     assert!(bot.answer(&id).await.starts_with("<@9> can write again <t:"));
-    for (user, roles, answer) in [
-        ("9", json!(["1"]), "Their highest role is not below yours."),
-        (MIA, json!(["1"]), "You cannot do that to yourself."),
-        (OWNER, json!([]), "That is the owner of this server."),
-    ] {
+    // Somebody with the same role, themselves, and the owner.
+    for (user, roles) in [("9", json!(["1"])), (MIA, json!(["1"])), (OWNER, json!([]))] {
         let id = bot.interaction(2, sub("kick", user, roles, vec![]), moderator.clone()).await;
-        assert_eq!(bot.answer(&id).await, answer);
+        assert_eq!(bot.answer(&id).await, "Their highest role is not below yours.");
     }
     assert_eq!(bot.discord.rest.received("DELETE", "").len(), 1);
     bot.stop().await;

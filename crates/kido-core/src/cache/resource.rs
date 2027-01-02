@@ -1,6 +1,7 @@
 use std::any::Any;
+use std::sync::Arc;
 
-use super::{Key, Projection};
+use super::{Key, Projection, users};
 use crate::gateway::{Decode, decoder};
 use crate::model::event::*;
 use crate::model::presence::{Presence, Status};
@@ -24,6 +25,8 @@ pub trait Resource: sealed::Feed + Sized + Send + Sync + 'static {
 #[derive(Debug)]
 pub enum Change<'a, R> {
     Set(Vec<(Key, &'a R)>),
+    /// The same for what the event only describes.
+    Make(Key, Box<R>),
     Remove(Vec<Key>),
     /// Everything in a scope is gone.
     Clear(u64),
@@ -66,6 +69,32 @@ impl sealed::ToScope for ChannelId {
     }
 }
 
+/// How an [`Invite`] is found in the cache: made from its code, `(guild_id, "abc".into())`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct InviteKey(u64);
+
+impl InviteKey {
+    fn get(self) -> u64 {
+        self.0
+    }
+}
+
+impl From<u64> for InviteKey {
+    fn from(key: u64) -> Self {
+        Self(key)
+    }
+}
+
+impl From<&str> for InviteKey {
+    fn from(code: &str) -> Self {
+        // FNV-1a, because other processes and later versions must find the same number.
+        Self(
+            code.bytes()
+                .fold(0xCBF2_9CE4_8422_2325, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01B3)),
+        )
+    }
+}
+
 macro_rules! keys {
     ($($id:ident),*; $($scope:ident + $inner:ident),*) => {
         $(impl From<$id> for Key {
@@ -82,7 +111,7 @@ macro_rules! keys {
 }
 
 keys!(GuildId, UserId; GuildId + ChannelId, GuildId + UserId, GuildId + RoleId, GuildId + EmojiId, GuildId + StickerId,
-    GuildId + SoundId, GuildId + StageInstanceId, GuildId + ScheduledEventId, ChannelId + MessageId);
+    GuildId + SoundId, GuildId + StageInstanceId, GuildId + ScheduledEventId, GuildId + AutoModerationRuleId, GuildId + InviteKey, ChannelId + MessageId);
 
 macro_rules! resources {
     ($($name:literal $resource:ident[$scope:ty, $id:ty, $key:ty] ($($intent:ident)|+) {
@@ -268,6 +297,28 @@ resources! {
         GuildScheduledEventUpdate(event) => set((event.guild_id, event.id), &event.0),
         GuildScheduledEventDelete(event) => remove((event.guild_id, event.id)),
     }
+    // The gateway only sends changes of these three. `Client::refresh_cache` gets what was there before.
+    "ban" Ban[GuildId, UserId, (GuildId, UserId)] (GUILDS | GUILD_MODERATION) {
+        GuildDelete(guild) => left(guild),
+        GuildBanAdd(event) => {
+            let ban = Ban { user: event.user.clone(), ..Ban::default() };
+            Some(Change::Make((event.guild_id, event.user.id).into(), Box::new(ban)))
+        },
+        GuildBanRemove(event) => remove((event.guild_id, event.user.id)),
+    }
+    "invite" Invite[GuildId, InviteKey, (GuildId, InviteKey)] (GUILDS | GUILD_INVITES) {
+        GuildDelete(guild) => left(guild),
+        InviteCreate(event) => {
+            Some(Change::Make((event.guild_id?, InviteKey::from(&*event.code)).into(), Box::new(event.to_invite())))
+        },
+        InviteDelete(event) => remove((event.guild_id?, InviteKey::from(&*event.code))),
+    }
+    "auto_moderation_rule" AutoModerationRule[GuildId, AutoModerationRuleId, (GuildId, AutoModerationRuleId)] (GUILDS | AUTO_MODERATION_CONFIGURATION) {
+        GuildDelete(guild) => left(guild),
+        AutoModerationRuleCreate(rule) => set((rule.guild_id, rule.id), &rule.0),
+        AutoModerationRuleUpdate(rule) => set((rule.guild_id, rule.id), &rule.0),
+        AutoModerationRuleDelete(rule) => remove((rule.guild_id, rule.id)),
+    }
     "message" Message[ChannelId, MessageId, (ChannelId, MessageId)] (GUILDS | GUILD_MESSAGES | DIRECT_MESSAGES) {
         MessageCreate(message) => set((message.channel_id, message.id), &message.0),
         MessageUpdate(message) => set((message.channel_id, message.id), &message.0),
@@ -281,7 +332,7 @@ resources! {
 }
 
 fn users(members: &[Member]) -> Option<Change<'_, User>> {
-    let users = members.iter().filter_map(|member| member.user.as_ref());
+    let users = members.iter().filter_map(|member| member.user.as_deref());
     Some(Change::Set(users.map(|user| (user.id.into(), user)).collect()))
 }
 
@@ -312,6 +363,20 @@ impl Projection for Guild {
     }
 }
 
+impl Projection for Member {
+    type Of = Self;
+
+    fn project(member: &Self) -> Self {
+        member.clone()
+    }
+
+    fn keep(member: &Self, key: Key) -> Arc<Self> {
+        let user = member.user.as_ref().map(|user| users::share(user, || user.clone()));
+        // Discord leaves out the guild when it sends many members at once.
+        Arc::new(Self { guild_id: Some(GuildId::new(key.scope)), user, ..member.clone() })
+    }
+}
+
 macro_rules! whole_projections {
     ($($resource:ident)*) => {$(
         /// Keeps every field.
@@ -326,5 +391,19 @@ macro_rules! whole_projections {
 }
 
 whole_projections! {
-    Channel Role Emoji Sticker SoundboardSound Member User Presence VoiceState StageInstance ScheduledEvent Message
+    Channel Role Emoji Sticker SoundboardSound Presence VoiceState StageInstance ScheduledEvent Message Ban Invite
+        AutoModerationRule
+}
+
+/// Keeps every field.
+impl Projection for User {
+    type Of = Self;
+
+    fn project(user: &Self) -> Self {
+        user.clone()
+    }
+
+    fn keep(user: &Self, _: Key) -> Arc<Self> {
+        users::share(user, || Arc::new(user.clone()))
+    }
 }

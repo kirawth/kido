@@ -13,6 +13,29 @@ cargo build --release
 
 The result is one file, `target/release/my-bot`. The server needs no Rust and no certificates, because Kido brings the ones it trusts.
 
+[`cargo kido deploy`](/docs/start/cargo-kido#deploy) writes the files below with the name of your bot.
+
+### Smaller or faster
+
+The default settings are fine. If you want to go further, this is what each change did in [Kido's own benchmarks](https://github.com/kirawth/kido/tree/main/benches):
+
+- **A smaller file.** `lto = "fat"` and `codegen-units = 1` make it 20% smaller. The build takes twice as long, and the bot does not get faster.
+- **Less processor time.** The memory allocator [mimalloc](https://crates.io/crates/mimalloc) saved 3 to 11% of the time per event on Windows. It needs a C compiler. Measure it with your own bot, because that depends on the system.
+
+```toml title="Cargo.toml"
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = true
+```
+
+```rust title="src/main.rs"
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+```
+
+Do not set `panic = "abort"`. Kido catches a panic in a handler and keeps running. With that setting, one panic stops the whole bot.
+
 ## In a container
 
 ```dockerfile title="Dockerfile"
@@ -48,16 +71,42 @@ RestartSec=10
 WantedBy=multi-user.target
 ```
 
+## Health checks
+
+With [the plugin `Monitor`](/docs/guides/monitoring), the bot says over HTTP whether it is connected to Discord. Use the address `0.0.0.0:9000` in a container.
+
+Docker asks from inside the container, and no other program is needed for that:
+
+```yaml title="compose.yaml"
+healthcheck:
+  test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /ready HTTP/1.0\\r\\n\\r\\n' >&3 && head -n 1 <&3 | grep -q 200"]
+  interval: 30s
+  start_period: 60s
+```
+
+Kubernetes asks by itself. `cargo kido deploy kubernetes` writes the whole file:
+
+```yaml title="kubernetes.yaml"
+livenessProbe:
+  httpGet: { path: /live, port: 9000 }
+  periodSeconds: 20
+readinessProbe:
+  httpGet: { path: /ready, port: 9000 }
+  periodSeconds: 10
+```
+
+Do not use `/ready` to restart the bot. While Discord has an outage, a restart makes it worse, because every start uses up one of the 1,000 sessions a day.
+
 ## Stopping
 
 `run` stops the bot on <kbd>Ctrl</kbd> + <kbd>C</kbd> and on SIGTERM, which is what Docker and systemd send. The bot closes its connections and runs the functions given to `on_stop`.
 
 ## The log
 
-Kido writes to [`tracing`](https://docs.rs/tracing). With `tracing_subscriber::fmt().init()`, it goes to the terminal. Tokens and the content of messages are never in it.
+Kido writes to [`tracing`](https://docs.rs/tracing). With `tracing_subscriber::fmt().init()`, it goes to the terminal. Tokens and the content of messages are never in it. Each line says which command, user, server and shard it is about, and [Monitoring](/docs/guides/monitoring#the-log) shows more.
 
 ## Large bots
 
-Discord splits large bots into shards. Kido asks Discord how many it recommends and starts them all in one process, in the order that Discord allows. `Client::builder(token).shards(4)` sets the number yourself.
+Discord splits large bots into shards. Kido asks Discord how many it recommends and starts them all in one process, in the order that Discord allows. `Client::builder(token).shards(4)` sets the number yourself. It can also [change while the bot runs](/docs/guides/scaling#with-one-process), and a restart can go on without losing events.
 
 If one machine is not enough, or the bot should stay online while you update it, [run several processes](/docs/guides/scaling).

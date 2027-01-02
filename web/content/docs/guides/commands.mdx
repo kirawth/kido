@@ -1,6 +1,6 @@
 ---
 title: Commands
-description: Slash commands, context menus and prefix commands, and how to answer them.
+description: Slash commands and context menus, and how to answer them.
 ---
 
 A command is a struct with `#[derive(Command)]` and an implementation of `Run`.
@@ -19,6 +19,10 @@ Register the commands in one server, so that they are not visible everywhere bef
 
 <include cwd>samples/src/commands.rs#dev-guild</include>
 
+`.dev_guild_if(cfg!(debug_assertions), 123456789012345678)` does this only in debug builds. A release build then registers the commands everywhere and deletes the copies in your server, which would otherwise show every command twice.
+
+`client.command_changes(None)` tells what registering would add, change and delete, without doing it. Print it after a start with `.register_commands(false)` to look before you leap.
+
 A command that should always exist in one server only is added with `guild_command::<Hello>(guild_id)`.
 
 ## Answering
@@ -31,21 +35,80 @@ Embeds and components are built the same way:
 
 <include cwd>samples/src/landing.rs#command</include>
 
+## Text
+
+`kido::text` writes the markup of Discord. Use `escape` for what users typed, so that a `*` in a name does not change how your message looks:
+
+<include cwd>samples/src/commands.rs#text</include>
+
+## Who is notified
+
+Discord takes 2000 characters per message. `ctx.reply_long(text)` cuts a longer text into several messages, or sends it as a file if it is very long. Words, emoji and blocks of code stay whole. `text::split` does the same for other places.
+
+Kido checks the limits of Discord before it sends a message, and the error says which part is too long. `CreateMessage::check` only checks.
+
+A mention of a user or role in a message notifies them. `@everyone` and `@here` do not, because they often come from text that a user typed. A message can decide for itself, and the client for all messages:
+
+<include cwd>samples/src/commands.rs#mentions</include>
+
+<include cwd>samples/src/commands.rs#mentions-default</include>
+
 ## Slow commands
 
-Discord waits three seconds for an answer. If a command may take longer, let Kido tell Discord that it is working:
+Discord waits three seconds for an answer. If a command has not answered after two, Kido tells Discord that it is working, and the answer may take up to 15 minutes. If you know that a command is slow, show that from the start:
 
 <include cwd>samples/src/commands.rs#defer</include>
 
 Use `defer = "ephemeral"` if only the user should see the answer. To decide inside the command, call `ctx.defer()`.
 
+A form can only be opened as the first answer. If a command may need more than two seconds before it opens one, use `defer = "never"` and be quick, because Discord still gives up after three. `.auto_defer(false)` on the builder turns this off for everything.
+
+`#[command(timeout = 30)]` stops a command after 30 seconds and tells the user that it took too long. It works on buttons and forms too.
+
+## After a command
+
+`after`, next to `run`, is called when the command has ended, also if it failed. To do that for all commands, buttons and forms, such as for statistics, use `on_finish`:
+
+<include cwd>samples/src/commands.rs#finish</include>
+
+While you develop, Kido also writes a warning to the log if a handler ends without an answer.
+
 ## Settings
 
 <include cwd>samples/src/commands.rs#settings</include>
 
-`permissions` decides who sees the command by default. Moderators of a server can change that, so do not rely on it for anything dangerous. [Middleware](/docs/guides/middleware) checks for certain.
+`permissions` decides who sees the command by default. Moderators of a server can change that, so do not rely on it for anything dangerous. `require = Permissions::BAN_MEMBERS` also hides the command, and Kido then checks the permission each time. It works on buttons and forms too.
 
 All settings are listed at the [derive macro](https://docs.rs/kido/latest/kido/derive.Command.html).
+
+## Your own data
+
+Put anything on a command that your bot wants to know about it, for example in a middleware that runs before all of them:
+
+<include cwd>samples/src/commands.rs#data</include>
+
+`data` can be used several times with different types. A subcommand also has the data of the command it belongs to.
+
+`client.commands()` lists all commands with their names, options, data and these settings, which are for lists. The ready [help command](/docs/guides/help) uses them too:
+
+| Setting | Meaning |
+|---|---|
+| `category = "Moderation"` | Where it belongs |
+| `examples("ban @mia spam")` | How to use it, without a prefix |
+| `long_description = "…"` | More words. Without it, what follows the first paragraph of the doc comment |
+| `hidden` | Lists should leave it out |
+
+## Commands as functions
+
+A small command can also be written as a function. Its parameters are the options, and the settings go into the attribute:
+
+<include cwd>samples/src/commands.rs#function</include>
+
+The name then stands for a type, so you add it like any other command:
+
+<include cwd>samples/src/commands.rs#function-register</include>
+
+Subcommands, context menus and commands that need `check` are structs or enums.
 
 ## Context menus
 
@@ -55,10 +118,16 @@ A tuple struct with a `User`, `Member` or `Message` is a command that users find
 
 ## Prefix commands
 
-The same command can be used by writing a message, such as `!roll 20`.
+With `#[command(prefix)]`, the same command can be used by writing a message, such as `!roll 20`. [Prefix commands](/docs/guides/prefix-commands) have a page of their own.
 
-<include cwd>samples/src/commands.rs#prefix</include>
+## Mention a command
 
-<include cwd>samples/src/commands.rs#prefix-register</include>
+`client.command_mention("ticket close").await?` gives you a text such as `</ticket close:123>`, which Discord shows as a link that opens the command.
 
-To read messages, the bot needs the **Message Content Intent** from the Developer Portal. Discord wants large bots to give a reason for it, so prefer slash commands.
+## Commands that servers make
+
+Some bots let each server add commands of its own. Those have no type, so one function handles all of them:
+
+<include cwd>samples/src/commands.rs#other</include>
+
+Middleware for everything runs first. Discord allows 100 such commands in a server.

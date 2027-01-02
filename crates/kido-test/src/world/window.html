@@ -1,0 +1,470 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Test window</title>
+<style>
+:root { color-scheme: dark; --back: #313338; --side: #2b2d31; --deep: #1e1f22; --line: #4e5058; --text: #dbdee1;
+  --dim: #a3a6ab; --link: #4ba6ff; --blue: #5865f2 }
+* { box-sizing: border-box }
+body { margin: 0; height: 100vh; display: grid; grid-template-columns: 240px 1fr; background: var(--back);
+  color: var(--text); font: 16px/1.4 system-ui, sans-serif }
+button, select, input, textarea { font: inherit; color: inherit }
+aside { background: var(--side); padding: 12px; overflow: auto; display: flex; flex-direction: column; gap: 6px }
+aside h2 { font-size: 12px; text-transform: uppercase; color: var(--dim); margin: 14px 0 2px }
+aside button { display: block; width: 100%; background: none; border: 0; text-align: left; padding: 6px 8px; border-radius: 6px; cursor: pointer }
+aside button:hover, aside button.on { background: #404249 }
+aside input, aside select { background: var(--deep); border: 0; border-radius: 6px; padding: 8px; width: 100% }
+#status { font-size: 13px; color: var(--dim) }
+#status::before { content: "●"; margin-right: 6px; color: #f23f43 }
+#status.on::before { color: #23a55a }
+main { display: flex; flex-direction: column; min-width: 0; height: 100vh }
+header { padding: 12px 16px; border-bottom: 1px solid var(--deep); font-weight: 600 }
+#messages { flex: 1; overflow: auto; padding: 8px 16px }
+.message { display: flex; gap: 16px; padding: 8px 0; overflow-wrap: anywhere; position: relative }
+.message:hover { background: #2e3035 }
+.message.private { background: #5865f21a }
+.body { min-width: 0; flex: 1 }
+.avatar { width: 40px; height: 40px; border-radius: 50%; flex: none; display: grid; place-items: center; color: #fff; font-weight: 600 }
+.name { font-weight: 600; margin-right: 6px }
+.bot { background: var(--blue); color: #fff; border-radius: 4px; font-size: 10px; padding: 1px 4px; margin-right: 6px }
+small, .note, .sub { color: var(--dim); font-size: 13px }
+.more { position: absolute; right: 0; top: 4px; background: var(--side); border: 1px solid var(--deep); border-radius: 6px; cursor: pointer; visibility: hidden }
+.message:hover .more, .more:focus { visibility: visible }
+a { color: var(--link) }
+code, pre { background: var(--side); border-radius: 4px; font: 14px ui-monospace, monospace; padding: 2px 4px }
+pre { border: 1px solid var(--deep); padding: 8px; white-space: pre-wrap; margin: 4px 0 }
+blockquote { border-left: 4px solid var(--line); margin: 0; padding-left: 12px }
+.mention { background: #5865f24d; border-radius: 3px; padding: 0 2px }
+.spoiler { background: var(--deep); color: transparent; border-radius: 3px; cursor: pointer }
+.spoiler.open { color: inherit }
+.emoji { height: 1.375em; vertical-align: middle }
+.picture { max-width: min(100%, 420px); max-height: 320px; border-radius: 8px; display: block; margin: 4px 0 }
+.small { width: 80px; height: 80px; object-fit: cover; border-radius: 8px; flex: none }
+.card { background: var(--side); border: 1px solid var(--deep); border-left: 4px solid var(--deep); border-radius: 4px; max-width: 520px; padding: 8px 16px 12px; margin: 4px 0 }
+.fields { display: flex; flex-wrap: wrap; gap: 8px 16px } .field { flex: 1 1 100% } .field.inline { flex: 1 1 28% }
+.row { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 }
+.section { display: flex; justify-content: space-between; gap: 16px }
+.button { border: 0; border-radius: 8px; padding: 6px 16px; font-size: 14px; color: #fff; background: #4e5058; cursor: pointer; text-decoration: none }
+.s1 { background: var(--blue) } .s3 { background: #248046 } .s4 { background: #da373c }
+.button:disabled { opacity: .5; cursor: default }
+.menu { background: var(--deep); border: 1px solid var(--line); border-radius: 6px; padding: 6px; min-width: 200px; max-width: 100% }
+.reaction { background: var(--side); border-radius: 8px; padding: 2px 8px; font-size: 14px }
+h1, h2.text, h3 { margin: 8px 0 4px } h1 { font-size: 24px } h2.text { font-size: 20px } h3 { font-size: 16px }
+ul { margin: 4px 0; padding-left: 24px } hr { border: 0; border-top: 1px solid var(--line) }
+footer { padding: 0 16px 16px; position: relative }
+#line { width: 100%; background: #383a40; border: 0; border-radius: 8px; padding: 12px; outline: none }
+#hints { position: absolute; bottom: 64px; left: 16px; right: 16px; background: var(--side); border: 1px solid var(--deep); border-radius: 8px; max-height: 300px; overflow: auto }
+#hints button { display: block; width: 100%; text-align: left; background: none; border: 0; padding: 8px 12px; cursor: pointer }
+#hints button.on, #hints button:hover { background: #404249 }
+#problem { color: #fa777c; white-space: pre-wrap; margin: 0 0 8px }
+dialog { background: var(--back); color: var(--text); border: 1px solid var(--deep); border-radius: 12px; width: min(480px, 95vw); padding: 20px }
+dialog::backdrop { background: #000a }
+dialog label { display: block; margin: 12px 0; font-weight: 600 } dialog label small { display: block; font-weight: 400 }
+dialog input:not([type=checkbox]):not([type=radio]):not([type=color]), dialog textarea { width: 100%; background: var(--deep); border: 0; border-radius: 6px; padding: 10px; font-weight: 400 }
+.choice { font-weight: 400; display: block }
+[hidden] { display: none !important }
+</style>
+</head>
+<body>
+<aside>
+  <div id="status">Waiting for the bot</div>
+  <h2>You are</h2>
+  <select id="me" aria-label="You are"></select>
+  <input id="join" placeholder="Somebody new…" aria-label="Name of a new user">
+  <h2>Channels</h2>
+  <div id="channels"></div>
+  <h2>Commands</h2>
+  <div id="commands"></div>
+</aside>
+<main>
+  <header id="title"></header>
+  <div id="messages"></div>
+  <footer>
+    <div id="hints" hidden></div>
+    <p id="problem" role="alert" hidden></p>
+    <input id="line" autocomplete="off" autofocus aria-label="Message">
+  </footer>
+</main>
+<dialog id="form"></dialog>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+let state = { version: 0, channels: [], users: [], roles: [], members: {} };
+let me = "", here = "", drawn = "";
+
+/** Makes an element. Texts are only ever texts, so nothing in a message can become HTML. */
+function el(tag, attributes = {}, ...children) {
+  const element = document.createElement(tag);
+  for (const [name, value] of Object.entries(attributes)) {
+    if (name.startsWith("on")) element.addEventListener(name.slice(2), value);
+    else if (value !== undefined && value !== null && value !== false) element.setAttribute(name, value === true ? "" : value);
+  }
+  element.append(...children.flat(9).filter((child) => child !== null && child !== undefined && child !== false && child !== ""));
+  return element;
+}
+const web = (url) => (/^https?:\/\//.test(url ?? "") ? url : undefined);
+const image = (url, kind) => (web(url) ? el("img", { class: kind, src: url, alt: "" }) : null);
+const userOf = (id) => state.users.find((user) => user.id === id);
+const nameOf = (user) => state.members[user?.id]?.nick ?? user?.global_name ?? user?.username ?? "unknown";
+const channel = () => state.channels.find((one) => one.id === here);
+
+// Talking to the server of the test.
+
+async function act(what) {
+  $("problem").hidden = true;
+  const answer = await fetch("/act", {
+    method: "POST",
+    headers: { "x-kido-window": "1" },
+    body: JSON.stringify({ as: me, channel: here, ...what }),
+  }).then((answer) => answer.json()).catch(() => ({ error: "The test server is gone." }));
+  if (answer.error) problem(answer.error);
+  if (answer.form) openForm(answer.form, answer.message);
+  return answer;
+}
+
+function problem(text) {
+  $("problem").textContent = text.startsWith("waited") ? "The application did not respond. " + text : text;
+  $("problem").hidden = false;
+}
+
+async function watch() {
+  for (;;) {
+    const asked = me;
+    try {
+      const url = `/state?as=${me}&seen=${state.version}&connected=${state.connected ?? false}`;
+      const next = await fetch(url).then((answer) => answer.json());
+      if (asked !== me) { state.version = 0; continue; }
+      state = next;
+      me = state.me;
+      if (!channel()) here = state.channels.find((one) => one.type === 0)?.id ?? "";
+      draw();
+    } catch {
+      $("status").textContent = "The test server is gone";
+      $("status").className = "";
+      await new Promise((wait) => setTimeout(wait, 1000));
+      state.version = 0;
+    }
+  }
+}
+
+// Text with markup.
+
+const INLINE = new RegExp([
+  /\\([^A-Za-z0-9\s])/, /`+([^`]+)`+/, /\*\*(.+?)\*\*(?!\*)/, /__(.+?)__/, /~~(.+?)~~/, /\|\|(.+?)\|\|/, /\*(.+?)\*/, /_(.+?)_/,
+  /\[([^\]]+)\]\(<?(https?:[^)\s>]+)>?\)/, /<?(https?:\/\/[^\s<>]+)>?/, /<(a?):(\w+):(\d+)>/, /<@!?(\d+)>/, /<@&(\d+)>/, /<#(\d+)>/,
+  /<t:(-?\d+)(?::(\w))?>/, /<\/([^:>]+):\d+>/, /(@everyone|@here)/,
+].map((part) => part.source).join("|"), "s");
+
+function inline(text, depth = 0) {
+  const parts = [];
+  while (text) {
+    const found = depth < 8 && INLINE.exec(text);
+    if (!found) { parts.push(text); break; }
+    parts.push(text.slice(0, found.index));
+    text = text.slice(found.index + found[0].length);
+    const [, plain, code, bold, under, strike, spoiler, star, line, label, link, url, animated, emoji, emojiId, user,
+      role, room, time, style, command, all] = found;
+    const inner = (tag, text) => parts.push(el(tag, {}, inline(text, depth + 1)));
+    const mention = (text) => parts.push(el("span", { class: "mention" }, text));
+    if (plain) parts.push(plain);
+    else if (code) parts.push(el("code", {}, code));
+    else if (bold) inner("b", bold);
+    else if (under) inner("u", under);
+    else if (strike) inner("s", strike);
+    else if (spoiler) parts.push(el("span", { class: "spoiler", onclick: (event) => event.target.classList.toggle("open") }, inline(spoiler, depth + 1)));
+    else if (star || line) inner("i", star ?? line);
+    else if (link) parts.push(el("a", { href: link, target: "_blank", rel: "noreferrer" }, inline(label, depth + 1)));
+    else if (url) parts.push(el("a", { href: url, target: "_blank", rel: "noreferrer" }, url));
+    else if (emojiId) parts.push(el("img", { class: "emoji", alt: `:${emoji}:`, title: `:${emoji}:`, src: `https://cdn.discordapp.com/emojis/${emojiId}.${animated ? "gif" : "webp"}` }));
+    else if (user) mention("@" + nameOf(userOf(user)));
+    else if (role) mention("@" + (state.roles.find((one) => one.id === role)?.name ?? "unknown"));
+    else if (room) mention("#" + (state.channels.find((one) => one.id === room)?.name ?? "unknown"));
+    else if (time) mention(when(Number(time) * 1000, style));
+    else if (command) mention("/" + command);
+    else if (all) mention(all);
+  }
+  return parts;
+}
+
+function when(time, style) {
+  const date = new Date(time);
+  if (style === "R") {
+    const seconds = Math.round((time - Date.now()) / 1000);
+    const [unit, size] = [["year", 31536000], ["month", 2592000], ["day", 86400], ["hour", 3600], ["minute", 60], ["second", 1]]
+      .find(([, size]) => Math.abs(seconds) >= size) ?? ["second", 1];
+    return new Intl.RelativeTimeFormat("en", { numeric: "auto" }).format(Math.round(seconds / size), unit);
+  }
+  const [dateStyle, timeStyle] = { t: [undefined, "short"], T: [undefined, "medium"], d: ["short"], D: ["long"], F: ["full", "short"] }[style] ?? ["long", "short"];
+  return new Intl.DateTimeFormat("en", { dateStyle, timeStyle }).format(date);
+}
+
+function markdown(text) {
+  const blocks = [];
+  text.split(/```(?:\w*\n)?([\s\S]*?)```/).forEach((part, index) => {
+    if (index % 2) { blocks.push(el("pre", {}, part.trimEnd())); return; }
+    const lines = part.replace(/^\n|\n$/g, "").split("\n");
+    for (let at = 0; at < lines.length; at++) {
+      const line = lines[at];
+      if (line.startsWith(">>> ")) { blocks.push(el("blockquote", {}, markdown([line.slice(4), ...lines.slice(at + 1)].join("\n")))); break; }
+      const head = /^(#{1,3}|-#) (.+)/.exec(line);
+      const item = /^(\s*)(?:[-*]|\d+\.) (.+)/.exec(line);
+      if (head) blocks.push(head[1] === "-#" ? el("div", { class: "sub" }, inline(head[2])) : el("h" + head[1].length, { class: "text" }, inline(head[2])));
+      else if (line.startsWith("> ")) blocks.push(el("blockquote", {}, inline(line.slice(2))));
+      else if (item) blocks.push(el("ul", { style: `margin-left:${item[1].length * 8}px` }, el("li", {}, inline(item[2]))));
+      else blocks.push(el("div", {}, line ? inline(line) : el("br")));
+    }
+  });
+  return blocks;
+}
+
+// Messages.
+
+const emojiOf = (emoji) => !emoji ? null : emoji.id
+  ? el("img", { class: "emoji", alt: emoji.name, src: `https://cdn.discordapp.com/emojis/${emoji.id}.webp` }) : emoji.name;
+const border = (color) => color === undefined || color === null ? undefined : `border-left-color:#${Number(color).toString(16).padStart(6, "0")}`;
+
+function embed(one) {
+  const title = one.title && el("h3", {}, web(one.url) ? el("a", { href: one.url, target: "_blank", rel: "noreferrer" }, inline(one.title)) : inline(one.title));
+  return el("div", { class: "card", style: border(one.color) },
+    el("div", { class: "section" }, el("div", {},
+      one.author && el("small", {}, one.author.name), title, one.description && markdown(one.description)),
+    image(one.thumbnail?.url, "small")),
+    el("div", { class: "fields" }, (one.fields ?? []).map((field) =>
+      el("div", { class: "field" + (field.inline ? " inline" : "") }, el("b", {}, inline(field.name)), markdown(field.value)))),
+    image(one.image?.url, "picture"),
+    (one.footer || one.timestamp) && el("small", {}, [one.footer?.text, one.timestamp && when(Date.parse(one.timestamp))].filter(Boolean).join(" • ")));
+}
+
+/** What can be picked in a menu, as pairs of value and text. */
+function choices(menu) {
+  const users = () => state.users.map((user) => [user.username, nameOf(user)]);
+  const roles = () => state.roles.map((role) => [role.name, "@" + role.name]);
+  switch (menu.type) {
+    case 5: return users();
+    case 6: return roles();
+    case 7: return [...users(), ...roles()];
+    case 8: return state.channels.filter((one) => one.type !== 1).map((one) => [one.name, "#" + one.name]);
+    default: return (menu.options ?? []).map((option) => [option.value, option.label]);
+  }
+}
+
+function menu(one, message) {
+  const many = (one.max_values ?? 1) > 1;
+  const list = el("select", { class: "menu", multiple: many, disabled: one.disabled, "aria-label": one.placeholder ?? "Menu" },
+    many ? null : el("option", { value: "", hidden: true }, one.placeholder ?? "Make a selection"),
+    choices(one).map(([value, text]) => el("option", { value }, text)));
+  for (const option of list.options) option.selected = (one.options ?? []).some((known) => known.default && known.value === option.value);
+  const send = () => act({ do: "select", message, id: one.custom_id, picks: [...list.selectedOptions].map((option) => option.value) });
+  if (!many) { list.addEventListener("change", send); return list; }
+  return el("span", {}, list, el("button", { class: "button", disabled: one.disabled, onclick: send }, "Pick"));
+}
+
+function component(one, message) {
+  const inner = () => (one.components ?? []).map((child) => component(child, message));
+  switch (one.type) {
+    case 1: return el("div", { class: "row" }, inner());
+    case 2: {
+      const text = [emojiOf(one.emoji), one.emoji && one.label ? " " : null, one.label ?? (one.sku_id ? "Buy" : null)];
+      if (web(one.url)) return el("a", { class: "button", href: one.url, target: "_blank", rel: "noreferrer" }, text, " ↗");
+      return el("button", { class: "button s" + one.style, disabled: one.disabled, onclick: () => act({ do: "click", message, id: one.custom_id }) }, text);
+    }
+    case 3: case 5: case 6: case 7: case 8: return menu(one, message);
+    case 9: return el("div", { class: "section" }, el("div", {}, inner()), one.accessory && component(one.accessory, message));
+    case 10: return el("div", {}, markdown(one.content));
+    case 11: return image(one.media?.url, "small") ?? el("span", { class: "note" }, "picture");
+    case 12: return el("div", { class: "row" }, (one.items ?? []).map((item) => image(item.media?.url, "picture") ?? el("span", { class: "note" }, item.media?.url)));
+    case 13: return el("div", { class: "card" }, one.file?.url ?? "file");
+    case 14: return one.divider === false ? el("br") : el("hr");
+    case 17: return el("div", { class: "card", style: border(one.accent_color) }, inner());
+    default: return el("div", { class: "note" }, `A component of the type ${one.type}, which this window does not know`);
+  }
+}
+
+function message(one) {
+  const author = one.author ?? {};
+  const color = `hsl(${[...String(author.username)].reduce((sum, char) => sum * 31 + char.charCodeAt(0), 7) % 360} 45% 45%)`;
+  const isPrivate = (one.flags & 64) !== 0;
+  const commands = channel().commands;
+  const apps = [
+    ...commands.filter((command) => command.type === 3).map((command) => [command.name, { do: "message", command: command.name, message: one.id }]),
+    ...commands.filter((command) => command.type === 2).map((command) => [`${command.name} (${nameOf(author)})`, { do: "user", command: command.name, name: author.username }]),
+  ];
+  const more = apps.length > 0 && !isPrivate && el("select", { class: "more", "aria-label": "Apps", onchange: (event) => { act(apps[event.target.value][1]); event.target.value = ""; } },
+    el("option", { value: "", hidden: true }, "Apps"), apps.map(([name], index) => el("option", { value: index }, name)));
+  return el("div", { class: "message" + (isPrivate ? " private" : ""), "data-id": one.id },
+    el("div", { class: "avatar", style: `background:${color}` }, (nameOf(author)[0] ?? "?").toUpperCase()),
+    el("div", { class: "body" },
+      one.referenced_message?.author && el("small", {}, `↱ ${nameOf(one.referenced_message.author)}: ${one.referenced_message.content.slice(0, 80)}`),
+      el("div", {}, el("span", { class: "name" }, nameOf(author)), author.bot && el("span", { class: "bot" }, "APP"),
+        el("small", {}, new Date(one.timestamp).toLocaleTimeString([], { timeStyle: "short" })), one.edited_timestamp && el("small", {}, " (edited)")),
+      one.content && markdown(one.content),
+      (one.attachments ?? []).map((file) => el("div", { class: "card" }, "📄 " + file.filename)),
+      (one.embeds ?? []).map(embed),
+      one.poll && el("div", { class: "card" }, el("b", {}, one.poll.question?.text), (one.poll.answers ?? []).map((answer) => el("div", {}, "○ ", emojiOf(answer.poll_media?.emoji), " " + (answer.poll_media?.text ?? "")))),
+      (one.components ?? []).map((child) => component(child, one.id)),
+      el("div", { class: "row" }, (one.reactions ?? []).map((reaction) => el("span", { class: "reaction" }, emojiOf(reaction.emoji), " " + reaction.count))),
+      isPrivate && el("small", {}, "👁 Only you can see this")),
+    more || null);
+}
+
+function draw() {
+  const room = channel();
+  $("status").textContent = state.connected ? "The bot is connected" : "Waiting for the bot";
+  $("status").className = state.connected ? "on" : "";
+  $("me").replaceChildren(...state.users.filter((user) => !user.bot).map((user) => el("option", { value: user.id, selected: user.id === me }, nameOf(user))));
+  const open = (id) => () => { here = id; draw(); $("line").focus(); };
+  $("channels").replaceChildren(...state.channels.map((one) => el("button", { class: one.id === here ? "on" : "", onclick: open(one.id) }, one.type === 1 ? "✉ Direct messages" : "# " + one.name)));
+  $("commands").replaceChildren(...(room?.commands ?? []).filter((command) => (command.type ?? 1) === 1).map((command) =>
+    el("button", { title: command.description, onclick: () => { $("line").value = `/${command.name} `; $("line").focus(); hint(); } }, "/" + command.name)));
+  $("title").textContent = room?.type === 1 ? "✉ Direct messages" : "# " + (room?.name ?? "");
+  $("line").placeholder = "Write a message, or / for a command";
+  const now = JSON.stringify([here, room, state.users, state.roles, state.members]);
+  if (now === drawn) return;
+  drawn = now;
+  const list = $("messages");
+  const wasAtEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 80;
+  list.replaceChildren(...(room?.messages ?? []).map(message));
+  if (wasAtEnd) list.scrollTop = list.scrollHeight;
+}
+
+// The line to write in, with help for commands.
+
+let hints = [], chosen = 0, asking = 0;
+
+/** What could come next in `/command sub option:value`, as pairs of the whole line and a text. */
+async function suggestions(line) {
+  const commands = (channel()?.commands ?? []).filter((command) => (command.type ?? 1) === 1);
+  const first = /^\/(\S*)$/.exec(line);
+  if (first) return commands.filter((command) => command.name.startsWith(first[1])).map((command) => [`/${command.name} `, `/${command.name}  ${command.description}`]);
+  let [, name, rest] = /^\/(\S+) (.*)$/s.exec(line) ?? [];
+  let options = commands.find((command) => command.name === name)?.options ?? [];
+  let start = `/${name} `;
+  while (options.some((option) => option.type <= 2)) {
+    const word = /^(\S*)( ?)/.exec(rest);
+    const sub = word[2] && options.find((option) => option.name === word[1]);
+    if (!sub) return options.filter((option) => option.name.startsWith(word[1])).map((option) => [`${start}${option.name} `, `${option.name}  ${option.description}`]);
+    start += word[0];
+    rest = rest.slice(word[0].length);
+    options = sub.options ?? [];
+  }
+  const names = options.map((option) => option.name.replace(/[^\p{L}\p{N}_-]/gu, "")).filter(Boolean);
+  const uses = names.length ? [...rest.matchAll(new RegExp(`(?<=^| )(${names.join("|")}):`, "gu"))] : [];
+  const last = uses.at(-1);
+  const option = last && options.find((one) => one.name === last[1]);
+  const typed = last ? rest.slice(last.index + last[0].length) : "";
+  const before = line.slice(0, line.length - typed.length);
+  const fits = (text) => text.toLowerCase().includes(typed.trim().toLowerCase());
+  const values = (list) => list.filter(([value, text]) => value !== typed && (fits(text) || fits(value))).map(([value, text]) => [`${before}${value} `, text]);
+  if (option && !typed.endsWith(" ")) {
+    if (option.choices?.length) return values(option.choices.map((choice) => [choice.name, choice.name]));
+    if (option.autocomplete) return values(((await act({ do: "suggest", text: line })).choices ?? []).map((name) => [name, name]));
+    if (option.type === 5) return values([["true", "true"], ["false", "false"]]);
+    if ([6, 7, 8, 9].includes(option.type)) return values(choices({ type: { 6: 5, 7: 8, 8: 6, 9: 7 }[option.type] }));
+    return [];
+  }
+  const open = line.endsWith(" ") || !rest ? line : line + " ";
+  return options.filter((one) => !uses.some((use) => use[1] === one.name)).map((one) => [`${open}${one.name}:`, `${one.name}${one.required ? " (needed)" : ""}  ${one.description}`]);
+}
+
+async function hint() {
+  const line = $("line").value, mine = ++asking;
+  const found = line.startsWith("/") ? await suggestions(line).catch(() => []) : [];
+  if (mine !== asking) return;
+  [hints, chosen] = [found.slice(0, 25), 0];
+  showHints();
+}
+function showHints() {
+  $("hints").hidden = hints.length === 0;
+  $("hints").replaceChildren(...hints.map(([line, text], index) => el("button", { class: index === chosen ? "on" : "", onclick: () => take(line) }, text)));
+}
+function take(line) { $("line").value = line; $("line").focus(); hint(); }
+
+$("line").addEventListener("input", hint);
+$("line").addEventListener("keydown", (event) => {
+  if (hints.length && ["ArrowDown", "ArrowUp"].includes(event.key)) {
+    event.preventDefault();
+    chosen = (chosen + (event.key === "ArrowDown" ? 1 : hints.length - 1)) % hints.length;
+    showHints();
+  } else if (hints.length && event.key === "Tab") {
+    event.preventDefault();
+    take(hints[chosen][0]);
+  } else if (event.key === "Escape") {
+    hints = [];
+    showHints();
+  } else if (event.key === "Enter" && !event.isComposing && $("line").value.trim()) {
+    const text = $("line").value.trim();
+    $("line").value = "";
+    hint();
+    act(text.startsWith("/") ? { do: "slash", text } : { do: "write", text });
+  }
+});
+
+// Forms.
+
+function input(one) {
+  const id = one.custom_id, required = one.required ?? one.type !== 23;
+  const group = (type) => {
+    const all = (one.options ?? []).map((option) => el("input", { type, name: id, value: option.value, checked: option.default }));
+    return [el("span", {}, all.map((box, index) => el("span", { class: "choice" }, box, " " + one.options[index].label))), () => all.filter((box) => box.checked).map((box) => box.value).join(",")];
+  };
+  switch (one.type) {
+    case 3: case 5: case 6: case 7: case 8: {
+      const many = (one.max_values ?? 1) > 1;
+      const list = el("select", { class: "menu", multiple: many }, many ? null : el("option", { value: "" }, one.placeholder ?? ""), choices(one).map(([value, text]) => el("option", { value }, text)));
+      const before = [...(one.options ?? []).filter((option) => option.default).map((option) => option.value),
+        ...(one.default_values ?? []).map((value) => value.type === "user" ? userOf(value.id)?.username : [...state.roles, ...state.channels].find((other) => other.id === value.id)?.name)];
+      for (const option of list.options) if (before.includes(option.value)) option.selected = true;
+      return [list, () => [...list.selectedOptions].map((option) => option.value).filter(Boolean).join(",")];
+    }
+    case 19: { const name = el("input", { placeholder: "Name of a file, such as picture.png" }); return [name, () => name.value]; }
+    case 21: return group("radio");
+    case 22: return group("checkbox");
+    case 23: { const box = el("input", { type: "checkbox", checked: one.default }); return [box, () => String(box.checked)]; }
+    case 28: { const color = el("input", { type: "color", value: "#" + (one.default ?? 0).toString(16).padStart(6, "0") }); return [color, () => color.value]; }
+    default: {
+      const settings = { minlength: one.min_length, maxlength: one.max_length ?? 4000, placeholder: one.placeholder, required };
+      const text = el(one.style === 2 ? "textarea" : "input", { ...settings, rows: 4 });
+      text.value = one.value ?? "";
+      return [text, () => text.value];
+    }
+  }
+}
+
+function openForm(form, source) {
+  const read = [];
+  const fields = form.components.map((field) => {
+    if (!field.component) return el("div", {}, markdown(field.content ?? ""));
+    const [element, value] = input(field.component);
+    read.push([field.component, value]);
+    return el("label", {}, field.label, field.description && el("small", {}, field.description), element);
+  });
+  const send = (event) => {
+    event.preventDefault();
+    // What was left empty is not sent, so the server can say what is missing.
+    const inputs = Object.fromEntries(read.map(([one, value]) => [one.custom_id, value()]).filter(([, value]) => value !== ""));
+    $("form").close();
+    act({ do: "submit", form, message: source, inputs });
+  };
+  $("form").replaceChildren(el("form", { onsubmit: send }, el("h2", { class: "text" }, form.title), fields,
+    el("div", { class: "row" }, el("button", { class: "button s1" }, "Submit"), el("button", { class: "button", type: "button", onclick: () => $("form").close() }, "Cancel"))));
+  $("form").showModal();
+}
+
+$("me").addEventListener("change", (event) => { me = event.target.value; drawn = ""; refresh(); });
+$("join").addEventListener("keydown", async (event) => {
+  if (event.key !== "Enter" || !event.target.value.trim()) return;
+  const answer = await act({ do: "join", name: event.target.value.trim() });
+  event.target.value = "";
+  if (answer.user) { me = answer.user; refresh(); }
+});
+async function refresh() {
+  state = await fetch(`/state?as=${me}&seen=0`).then((answer) => answer.json());
+  if (!channel()) here = state.channels.find((one) => one.type === 0)?.id ?? "";
+  draw();
+}
+watch();
+</script>
+</body>
+</html>

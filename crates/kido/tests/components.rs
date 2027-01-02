@@ -4,6 +4,8 @@ mod support;
 
 use std::time::Duration;
 
+use std::sync::Arc;
+
 use kido::component::Component;
 use kido::prelude::*;
 use serde_json::{Value, json};
@@ -49,7 +51,8 @@ async fn a_button_carries_its_values_back() {
     let button = serde_json::to_value(CloseTicket { id: 12 }.button("Close")).unwrap();
     assert_eq!(button["custom_id"], "ticket:12:close");
     let id = bot.click("ticket:12:close").await;
-    assert_eq!(bot.response(&id).await, json!({ "type": 7, "data": { "content": "ticket 12 closed" } }));
+    let response = bot.response(&id).await;
+    assert_eq!((&response["type"], &response["data"]["content"]), (&json!(7), &json!("ticket 12 closed")));
 
     // Deferred, so the update edits the message.
     let menu = PickColor { note: "a:b%".into() }.choice_select::<Color>();
@@ -64,15 +67,25 @@ async fn a_button_carries_its_values_back() {
 }
 
 #[tokio::test]
-async fn forged_custom_ids_are_refused() {
+async fn what_nothing_handles_has_expired() {
     let mut bot = start(Client::builder(token()).component::<CloseTicket>()).await;
-    let id = bot.click("ticket:abc:close").await;
-    let response = bot.response(&id).await;
-    assert_eq!(response["data"], json!({ "content": "Something went wrong.", "flags": 64 }));
-    bot.click("ticket:12:open").await;
-    bot.click("").await;
-    bot.quiet("POST", "/callback").await;
+    for custom_id in ["ticket:abc:close", "ticket:12:open", "old", ""] {
+        let id = bot.click(custom_id).await;
+        assert_eq!(bot.answer(&id).await, "This menu has expired.", "{custom_id}");
+    }
+    let form = json!({ "custom_id": "old", "components": [] });
+    let id = bot.interaction(5, form, member(MIA)).await;
+    assert_eq!(bot.answer(&id).await, "This menu has expired.");
     bot.stop().await;
+
+    // Nothing is said where something else may answer.
+    let itself = Client::builder(token()).event(|_, _: Arc<InteractionCreate>| async { Ok(()) });
+    for builder in [Client::builder(token()).component::<CloseTicket>().answer_expired(false), itself] {
+        let mut bot = start(builder).await;
+        bot.click("old").await;
+        bot.quiet("POST", "/callback").await;
+        bot.stop().await;
+    }
 }
 
 /// What a user did.

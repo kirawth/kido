@@ -37,7 +37,8 @@ voice = [
     "tokio/io-util",
     "tokio/process",
 ]
-## Tests for your own cache backends and cluster hubs, in `cache::conformance` and `cluster::conformance`.
+## Tests for your own cache backends, cluster hubs and cooldown stores, in `cache::conformance`,
+## `cluster::conformance` and `cooldown::conformance`.
 conformance = []
 
 [dependencies]

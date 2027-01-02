@@ -1,14 +1,15 @@
 //! Reading attributes, and what all derives share.
 
 use proc_macro2::{Span, TokenStream};
-use quote::{ToTokens, quote};
+use quote::{ToTokens, quote, quote_spanned};
 use syn::ext::IdentExt;
 use syn::meta::ParseNestedMeta;
 use syn::parse::Parse;
 use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
 use syn::{
-    Attribute, Data, DeriveInput, Expr, ExprLit, Field, Fields, Ident, Lit, LitStr, Meta, Token, Type, parenthesized,
+    Attribute, Data, DeriveInput, Expr, ExprLit, Field, Fields, Ident, Lit, LitInt, LitStr, Meta, Token, Type,
+    parenthesized,
 };
 
 /// Mistakes found so far. The derives go on after one, so that all are shown at once and the code they
@@ -164,19 +165,36 @@ impl ToTokens for Localized {
 pub struct Shared {
     middleware: Option<Type>,
     defer: Option<TokenStream>,
+    bot_permissions: Option<Expr>,
+    timeout: Option<LitInt>,
+    pub require: Option<Expr>,
 }
 
 impl Shared {
     pub fn read(&mut self, meta: &ParseNestedMeta<'_>) -> syn::Result<bool> {
         if meta.path.is_ident("middleware") {
             self.middleware = Some(value(meta)?);
+        } else if meta.path.is_ident("bot_permissions") {
+            self.bot_permissions = Some(value(meta)?);
+        } else if meta.path.is_ident("require") {
+            self.require = Some(value(meta)?);
+        } else if meta.path.is_ident("timeout") {
+            let seconds: LitInt = value(meta)?;
+            if seconds.base10_parse::<u64>()? == 0 {
+                return Err(syn::Error::new(seconds.span(), "give it at least a second"));
+            }
+            self.timeout = Some(seconds);
         } else if meta.path.is_ident("defer") {
             self.defer = Some(if meta.input.peek(Token![=]) {
                 let how: LitStr = value(meta)?;
-                if how.value() != "ephemeral" {
-                    return Err(syn::Error::new(how.span(), "expected `defer` or `defer = \"ephemeral\"`"));
+                match how.value().as_str() {
+                    "ephemeral" => quote!(Ephemeral),
+                    "never" => quote!(Never),
+                    _ => {
+                        let message = "expected `defer`, `defer = \"ephemeral\"` or `defer = \"never\"`";
+                        return Err(syn::Error::new(how.span(), message));
+                    }
                 }
-                quote!(Ephemeral)
             } else {
                 quote!(Yes)
             });
@@ -194,35 +212,62 @@ impl Shared {
     pub fn handler(&self, name: &Ident, kind: &TokenStream) -> TokenStream {
         let middleware = self.middleware();
         let defer = self.defer.clone().unwrap_or_else(|| quote!(No));
+        let permissions = |who: TokenStream, permissions: &Option<Expr>| {
+            permissions.as_ref().map(|permissions| {
+                quote_spanned! {permissions.span()=>
+                    fn #who() -> ::kido::model::Permissions {
+                        #permissions
+                    }
+                }
+            })
+        };
+        let user_permissions = permissions(quote!(user_permissions), &self.require);
+        let bot_permissions = permissions(quote!(bot_permissions), &self.bot_permissions);
+        let timeout = self.timeout.as_ref().map(|seconds| {
+            quote! {
+                const TIMEOUT: ::core::option::Option<::std::time::Duration> =
+                    ::core::option::Option::Some(::std::time::Duration::from_secs(#seconds));
+            }
+        });
         quote! {
             #[automatically_derived]
             impl ::kido::handler::Handler for #name {
                 type Middleware = #middleware;
                 type Kind = ::kido::handler::kind::#kind;
                 const DEFER: ::kido::handler::Defer = ::kido::handler::Defer::#defer;
+                #timeout
+                #user_permissions
+                #bot_permissions
             }
         }
     }
 }
 
+/// The lines of the doc comment.
+fn doc_lines(attrs: &[Attribute]) -> impl Iterator<Item = Text> + '_ {
+    attrs.iter().filter_map(|attr| {
+        let Meta::NameValue(meta) = &attr.meta else { return None };
+        let Expr::Lit(ExprLit { lit: Lit::Str(line), .. }) = &meta.value else { return None };
+        let text = Text { value: line.value().trim().to_owned(), span: line.span() };
+        meta.path.is_ident("doc").then_some(text)
+    })
+}
+
 /// The first paragraph of the doc comment as one line.
 pub fn docs(attrs: &[Attribute]) -> Option<Text> {
-    let mut lines = Vec::new();
-    let mut span = None;
-    for attr in attrs {
-        let Meta::NameValue(meta) = &attr.meta else { continue };
-        let Expr::Lit(ExprLit { lit: Lit::Str(line), .. }) = &meta.value else { continue };
-        if !meta.path.is_ident("doc") {
-            continue;
-        }
-        let line_text = line.value().trim().to_owned();
-        if line_text.is_empty() {
-            if lines.is_empty() { continue } else { break }
-        }
-        span.get_or_insert(line.span());
-        lines.push(line_text);
-    }
-    Some(Text { value: lines.join(" "), span: span? })
+    let blank = |line: &Text| line.value.is_empty();
+    let lines: Vec<_> = doc_lines(attrs).skip_while(blank).take_while(|line| !blank(line)).collect();
+    let values: Vec<_> = lines.iter().map(|line| line.value.as_str()).collect();
+    Some(Text { value: values.join(" "), span: lines.first()?.span })
+}
+
+/// The other paragraphs of the doc comment.
+pub fn more_docs(attrs: &[Attribute]) -> Option<Text> {
+    let blank = |line: &Text| line.value.is_empty();
+    let mut lines = doc_lines(attrs).skip_while(blank).skip_while(|line| !blank(line)).skip_while(blank).peekable();
+    let span = lines.peek()?.span;
+    let values: Vec<_> = lines.map(|line| line.value).collect();
+    Some(Text { value: values.join("\n").trim_end().to_owned(), span })
 }
 
 /// The name of a field or type without `r#`.

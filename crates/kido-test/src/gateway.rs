@@ -94,6 +94,14 @@ pub struct Connection {
     pub sequence: u64,
 }
 
+/// The events of a recording.
+pub(crate) fn recorded(recording: &str) -> impl Iterator<Item = (String, Value)> + '_ {
+    recording.lines().filter(|line| !line.trim().is_empty()).map(|line| {
+        let mut event: Value = serde_json::from_str(line).expect("each line of a recording is JSON");
+        (event["t"].as_str().expect("each event has a name").to_owned(), event["d"].take())
+    })
+}
+
 impl Connection {
     /// Sends raw text as Discord would.
     pub async fn send_text(&mut self, text: &str) {
@@ -128,12 +136,25 @@ impl Connection {
         self.send(json!({ "op": 0, "t": name, "s": self.sequence, "d": data })).await;
     }
 
+    /// Sends every event of a recording from `kido::record`.
+    pub async fn play(&mut self, recording: &str) {
+        for (name, data) in recorded(recording) {
+            self.dispatch(&name, data).await;
+        }
+    }
+
     /// Starts a session.
     pub async fn ready(&mut self, session: &str, resume_url: &str, shard: &Value) {
+        self.ready_with(session, resume_url, shard, &[]).await;
+    }
+
+    /// The same for a bot that is in some guilds, which have to follow.
+    pub(crate) async fn ready_with(&mut self, session: &str, resume_url: &str, shard: &Value, guilds: &[Value]) {
+        let guilds: Vec<_> = guilds.iter().map(|id| json!({ "id": id, "unavailable": true })).collect();
         let data = json!({
             "v": 10,
             "user": { "id": APPLICATION_ID.to_string(), "username": "kido", "discriminator": "0", "bot": true },
-            "guilds": [],
+            "guilds": guilds,
             "session_id": session,
             "resume_gateway_url": resume_url,
             "shard": shard,

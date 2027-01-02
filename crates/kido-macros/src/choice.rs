@@ -23,6 +23,7 @@ pub fn derive(input: DeriveInput) -> TokenStream {
 
     let (mut choices, mut to_values, mut from_values) = (Vec::new(), Vec::new(), Vec::new());
     let mut seen: Vec<(String, String)> = Vec::new();
+    let mut size = 0;
     for variant in &data.variants {
         if !matches!(variant.fields, Fields::Unit) {
             errors.add(&variant.fields, "choices cannot have fields");
@@ -56,6 +57,7 @@ pub fn derive(input: DeriveInput) -> TokenStream {
         if seen.iter().any(|(_, sent_seen)| *sent_seen == sent.value) {
             errors.add(sent.span, format!("two choices have the value `{}`", sent.value));
         }
+        size += label.len() + sent.len();
         seen.push((label.value.clone(), sent.value.clone()));
         choices.push(quote!(::kido::__private::choice(#label, #sent, #names)));
         to_values.push(quote!(Self::#ident { .. } => #sent));
@@ -85,6 +87,7 @@ pub fn derive(input: DeriveInput) -> TokenStream {
         #[automatically_derived]
         impl ::kido::command::OptionValue for #name {
             const KIND: ::kido::model::CommandOptionType = ::kido::model::CommandOptionType::String;
+            const SIZE: usize = #size;
 
             fn describe(option: &mut ::kido::model::CommandOption) {
                 option.choices = <Self as ::kido::command::Choice>::choices();

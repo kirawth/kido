@@ -1,59 +1,70 @@
 //! Plays one track after the other, one frame every 20 ms.
 
-use std::collections::VecDeque;
 use std::fmt;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use kodecs_opus::{Application, Decoder as OpusDecoder, Encoder};
+use kodecs_opus::{Application, Encoder};
+use serde::{Deserialize, Serialize};
 use thread_priority::ThreadPriority;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
+use tokio::time::timeout;
 
-use super::call::{Call, CallEvent, Shared};
+use super::call::{Call, Shared};
 use super::dave::SILENCE;
+use super::filters::Filters;
 use super::lock;
-use super::source::{FRAME_TIME, Frame, LONGEST_PACKET, RATE, SAMPLES, Source, SourceError, opus_decoder};
+use super::queue::{Entry, Queue, Repeat, Turn};
+use super::source::{Decoder, FRAME_TIME, Frame, Origin, RATE, Source, SourceError};
 
 /// Frames that are read ahead, one second.
 const AHEAD: usize = 50;
+/// Fading takes at most this long, because all of it is read ahead.
+const LONGEST_FADE: Duration = Duration::from_secs(15);
 /// Discord asks for silence at the end, or the last sound is stretched.
 const TAIL: u8 = 5;
 /// After a connection, others in the call may not be known at once.
 const ARRIVAL: Duration = Duration::from_secs(1);
 /// If the computer was busy or asleep for longer than this, there is no point in catching up.
 const HOPELESS: Duration = Duration::from_millis(200);
+/// How long a track that goes on after a restart looks for its place.
+const LOOKING: Duration = Duration::from_secs(10);
 const BITRATE: u32 = 96_000;
 const LARGEST_PACKET: usize = 1_275;
 
 /// Something that plays, or waits for its turn. From [`Call::play`]. Clones are the same track.
 #[derive(Clone)]
-pub struct Track(Arc<Shape>);
+pub struct Track(pub(super) Arc<Shape>);
 
-struct Shape {
+pub(super) struct Shape {
     player: Arc<Player>,
     /// How it ended.
-    end: watch::Sender<Option<Result<(), SourceError>>>,
+    pub end: watch::Sender<Option<Result<(), SourceError>>>,
     /// Whether to read ahead.
-    wanted: watch::Sender<bool>,
-    seek: watch::Sender<Seek>,
-    can_seek: bool,
-    started: AtomicBool,
-    paused: AtomicBool,
-    stopped: AtomicBool,
+    pub wanted: watch::Sender<bool>,
+    pub seek: watch::Sender<Seek>,
+    pub can_seek: bool,
+    name: Option<Arc<str>>,
+    /// Where it comes from, if it can be played again.
+    origin: Option<Origin>,
+    pub started: AtomicBool,
+    pub paused: AtomicBool,
     /// Bits of an `f32`.
     volume: AtomicU32,
     /// In milliseconds.
-    position: AtomicU64,
+    pub position: AtomicU64,
 }
 
 #[derive(Clone, Copy, Default)]
-struct Seek {
+pub(super) struct Seek {
     /// Frames from before a seek have a lower number.
-    number: u32,
-    to: Duration,
+    pub number: u32,
+    pub to: Duration,
+    /// Goes to the start if nothing comes from there. A radio station has no such place.
+    pub or_start: bool,
 }
 
 /// Where a track is in its life.
@@ -98,6 +109,11 @@ impl Track {
         }
     }
 
+    /// The name from [`Source::named`].
+    pub fn name(&self) -> Option<&str> {
+        self.0.name.as_deref()
+    }
+
     /// How far it has played.
     pub fn position(&self) -> Duration {
         Duration::from_millis(self.0.position.load(Ordering::Relaxed))
@@ -115,10 +131,20 @@ impl Track {
         self.0.player.wake();
     }
 
-    /// Ends it. The next one in the queue begins.
+    /// Ends it, or takes it out of the queue if it has not begun. It is not repeated.
     pub fn stop(&self) {
-        self.0.stopped.store(true, Ordering::Relaxed);
-        self.0.player.wake();
+        self.0.player.change(|queue| queue.stop(self));
+    }
+
+    /// Gives it another place in the queue. At 0 it is the next one. What is playing stays.
+    pub fn move_to(&self, place: usize) {
+        self.0.player.change(|queue| {
+            if let Some(from) = queue.entries.iter().position(|entry| entry.track == *self).filter(|&from| from > 0)
+                && let Some(entry) = queue.entries.remove(from)
+            {
+                queue.entries.insert(place.saturating_add(1).min(queue.entries.len()), entry);
+            }
+        });
     }
 
     /// Jumps to a point in time. After the end of the sound, the track is over. Readers cannot do this.
@@ -126,7 +152,7 @@ impl Track {
         if !self.0.can_seek {
             return Err(SourceError::CannotSeek);
         }
-        self.0.seek.send_modify(|seek| *seek = Seek { number: seek.number.wrapping_add(1), to });
+        self.0.seek.send_modify(|seek| *seek = Seek { number: seek.number.wrapping_add(1), to, or_start: false });
         self.0.position.store(to.as_millis() as u64, Ordering::Relaxed);
         Ok(())
     }
@@ -181,43 +207,13 @@ pub(super) struct Player {
     refused: AtomicU64,
 }
 
-#[derive(Default)]
-struct Queue {
-    entries: VecDeque<Entry>,
-    /// The thread runs from the first track until the end of the call.
-    has_thread: bool,
-    is_closed: bool,
-}
-
-struct Entry {
-    track: Track,
-    chunks: mpsc::Receiver<Chunk>,
-    /// Reads the source. Ends with the entry.
-    _reader: JoinSet<()>,
-}
-
-struct Chunk {
+pub(super) struct Chunk {
     /// Of the seek that it belongs to.
-    seek: u32,
+    pub seek: u32,
     /// `None` at the end.
-    frame: Option<Frame>,
+    pub frame: Option<Frame>,
     /// Where the track is after it.
-    position: Duration,
-}
-
-/// What to do for the next 20 ms.
-enum Turn {
-    /// The call is over.
-    Leave,
-    /// Nothing plays.
-    Rest,
-    /// The connection is not ready.
-    Hold,
-    /// The source is too slow, or has only just begun to read.
-    Starve {
-        has_begun: bool,
-    },
-    Play(Frame, f32),
+    pub position: Duration,
 }
 
 impl Player {
@@ -240,14 +236,18 @@ impl Player {
         self.changed.notify_all();
     }
 
+    /// Changes something about the queue, and lets the thread see it.
+    pub fn change<T>(&self, change: impl FnOnce(&mut Queue) -> T) -> T {
+        let mut queue = lock(&self.queue);
+        let result = change(&mut queue);
+        queue.prepare();
+        self.changed.notify_all();
+        result
+    }
+
     /// Ends every track and the thread.
     pub fn close(&self) {
-        let entries = {
-            let mut queue = lock(&self.queue);
-            queue.is_closed = true;
-            self.changed.notify_all();
-            std::mem::take(&mut queue.entries)
-        };
+        let entries = self.change(Queue::close);
         for entry in entries {
             entry.track.0.end.send_replace(Some(Err(SourceError::CallEnded)));
         }
@@ -267,16 +267,18 @@ impl Player {
         }
     }
 
-    pub fn play(self: &Arc<Self>, call: &Arc<Shared>, source: Source) -> Track {
+    /// Adds a track, where `place` puts it.
+    fn add(self: &Arc<Self>, call: &Arc<Shared>, source: Source, place: impl FnOnce(&mut Queue, Entry)) -> Track {
         let track = Track(Arc::new(Shape {
             player: self.clone(),
             end: watch::Sender::new(None),
             wanted: watch::Sender::new(false),
             seek: watch::Sender::default(),
             can_seek: source.can_seek(),
+            name: source.name(),
+            origin: source.origin(),
             started: AtomicBool::new(false),
             paused: AtomicBool::new(false),
-            stopped: AtomicBool::new(false),
             volume: AtomicU32::new(1f32.to_bits()),
             position: AtomicU64::new(0),
         }));
@@ -298,82 +300,78 @@ impl Player {
             track.0.end.send_replace(Some(Err(SourceError::CallEnded)));
             return track;
         }
-        queue.entries.push_back(Entry { track: track.clone(), chunks, _reader: reader });
+        place(&mut queue, Entry::new(track.clone(), chunks, reader));
         queue.prepare();
         self.changed.notify_all();
         track
     }
-
-    pub fn stop(&self) {
-        let queue = lock(&self.queue);
-        queue.entries.iter().for_each(|entry| entry.track.0.stopped.store(true, Ordering::Relaxed));
-        self.changed.notify_all();
-    }
 }
 
-impl Queue {
-    /// Reads ahead in the current track and the next, so that there is no gap between them.
-    fn prepare(&self) {
-        self.entries.iter().take(2).for_each(|entry| _ = entry.track.0.wanted.send_replace(true));
-    }
+/// Opens a source, and reads until there is sound.
+async fn begin(source: &mut Source, at: Duration) -> Result<(Decoder, Option<Frame>), SourceError> {
+    let mut decoder = source.open(at).await?;
+    let first = decoder.next().await?;
+    Ok((decoder, first))
+}
 
-    /// Decides about the next 20 ms. Collects what happened in `events`.
-    fn turn(&mut self, ready: bool, events: &mut Vec<CallEvent>) -> Turn {
-        loop {
-            if self.is_closed {
-                return Turn::Leave;
-            }
-            let Some(entry) = self.entries.front_mut() else { return Turn::Rest };
-            let track = &entry.track.0;
-            let mut is_over = track.stopped.load(Ordering::Relaxed);
-            if !is_over {
-                if !track.started.swap(true, Ordering::Relaxed) {
-                    events.push(CallEvent::TrackStarted(entry.track.clone()));
-                }
-                if track.paused.load(Ordering::Relaxed) {
-                    return Turn::Rest;
-                }
-                if !ready {
-                    return Turn::Hold;
-                }
-                match entry.chunks.try_recv() {
-                    Ok(chunk) if chunk.seek != track.seek.borrow().number => continue,
-                    Ok(Chunk { frame: Some(frame), position, .. }) => {
-                        track.position.store(position.as_millis() as u64, Ordering::Relaxed);
-                        return Turn::Play(frame, entry.track.volume());
-                    }
-                    Err(mpsc::error::TryRecvError::Empty) => {
-                        return Turn::Starve { has_begun: track.position.load(Ordering::Relaxed) > 0 };
-                    }
-                    Ok(Chunk { frame: None, .. }) | Err(mpsc::error::TryRecvError::Disconnected) => is_over = true,
-                }
-            }
-            if is_over && let Some(entry) = self.entries.pop_front() {
-                // An error is there already.
-                entry.track.0.end.send_if_modified(|end| {
-                    let is_new = end.is_none();
-                    end.get_or_insert(Ok(()));
-                    is_new
-                });
-                events.push(CallEvent::TrackEnded(entry.track));
-                self.prepare();
-            }
-        }
+/// What a call plays and how, so that another process can go on with it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(super) struct Playing {
+    tracks: Vec<Saved>,
+    repeat: Repeat,
+    filters: Filters,
+    fade: usize,
+    background: f32,
+    pauses_alone: bool,
+    leave_after: Option<Duration>,
+    bitrate: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Saved {
+    origin: Origin,
+    name: Option<Arc<str>>,
+    is_paused: bool,
+    volume: f32,
+    position: Duration,
+}
+
+impl Playing {
+    /// Whether only the positions are others.
+    pub fn has_same_queue(&self, other: &Self) -> bool {
+        let without = |playing: &Self| {
+            let mut playing = playing.clone();
+            playing.tracks.iter_mut().for_each(|track| track.position = Duration::ZERO);
+            playing
+        };
+        without(self) == without(other)
     }
 }
 
 /// Reads a source and keeps some frames ready. Starts again after each seek, until the entry is dropped.
 async fn read_ahead(mut source: Source, track: Track, chunks: mpsc::Sender<Chunk>) {
-    let mut seeks = track.0.seek.subscribe();
-    if track.0.wanted.subscribe().wait_for(|&wanted| wanted).await.is_err() {
-        return;
-    }
+    let (mut seeks, mut wanted) = (track.0.seek.subscribe(), track.0.wanted.subscribe());
     loop {
-        let Seek { number: seek, to } = *seeks.borrow_and_update();
+        if wanted.wait_for(|&wanted| wanted).await.is_err() {
+            return;
+        }
+        let Seek { number: seek, mut to, or_start } = *seeks.borrow_and_update();
         let reading = async {
-            let mut decoder = source.open(to).await?;
+            let mut opening = Box::pin(async { begin(&mut source, to).await });
+            let begun = if or_start { timeout(LOOKING, &mut opening).await } else { Ok(opening.as_mut().await) };
+            drop(opening);
+            let (mut decoder, mut first) = match begun {
+                Ok(begun) => begun?,
+                Err(_) => {
+                    to = Duration::ZERO;
+                    begin(&mut source, to).await?
+                }
+            };
             let mut position = to;
-            while let Some(frame) = decoder.next().await? {
+            while let Some(frame) = match first.take() {
+                Some(frame) => Some(frame),
+                None => decoder.next().await?,
+            } {
                 position += FRAME_TIME;
                 if chunks.send(Chunk { seek, frame: Some(frame), position }).await.is_err() {
                     break;
@@ -384,6 +382,7 @@ async fn read_ahead(mut source: Source, track: Track, chunks: mpsc::Sender<Chunk
         let result = tokio::select! {
             biased;
             Ok(()) = seeks.changed() => continue,
+            Ok(_) = wanted.wait_for(|wanted| !wanted) => continue,
             result = reading => result,
         };
         let position = result.unwrap_or_else(|error| {
@@ -392,7 +391,7 @@ async fn read_ahead(mut source: Source, track: Track, chunks: mpsc::Sender<Chunk
             track.position()
         });
         let _ = chunks.send(Chunk { seek, frame: None, position }).await;
-        // What is still waiting may be heard after a jump back.
+        // What is still waiting may be heard after a jump back, or when it is played again.
         if seeks.changed().await.is_err() {
             return;
         }
@@ -409,13 +408,12 @@ struct Sender {
     /// How much silence is still to be sent before a rest.
     tail: u8,
     encoder: Option<(Encoder, u32)>,
-    decoder: Option<OpusDecoder>,
     packet: Vec<u8>,
 }
 
 impl Sender {
     fn new(call: Arc<Shared>) -> Self {
-        Self { call, due: None, last: None, tail: 0, encoder: None, decoder: None, packet: Vec::new() }
+        Self { call, due: None, last: None, tail: 0, encoder: None, packet: Vec::new() }
     }
 
     fn run(mut self) {
@@ -424,18 +422,20 @@ impl Sender {
             tracing::debug!("the thread that sends sound has no higher priority: {error}");
         }
         let player = self.call.player.clone();
-        let mut events = Vec::new();
         loop {
             let ready = self.is_ready();
-            let turn = lock(&player.queue).turn(ready, &mut events);
-            for event in events.drain(..) {
+            let (turn, events) = {
+                let mut queue = lock(&player.queue);
+                (queue.turn(ready), std::mem::take(&mut queue.events))
+            };
+            for event in events {
                 let _ = self.call.events.send(event);
             }
             let payload = match turn {
                 Turn::Leave => return,
-                Turn::Play(frame, volume) => {
+                Turn::Play(frame) => {
                     self.tail = TAIL;
-                    self.encode(frame, volume)
+                    self.encode(frame)
                 }
                 Turn::Rest if self.tail == 0 => {
                     self.speak(false);
@@ -511,23 +511,13 @@ impl Sender {
         number.fetch_add(1, Ordering::Relaxed);
     }
 
-    fn encode(&mut self, frame: Frame, volume: f32) -> Option<Vec<u8>> {
+    fn encode(&mut self, frame: Frame) -> Option<Vec<u8>> {
         let mut samples = match frame {
-            Frame::Opus(packet) if volume == 1.0 => return Some(packet),
-            Frame::Opus(packet) => {
-                let decoder = match &mut self.decoder {
-                    Some(decoder) => decoder,
-                    none => none.insert(opus_decoder().ok()?),
-                };
-                let mut samples = vec![0.0; LONGEST_PACKET];
-                decoder.decode_float(&packet, &mut samples).ok()?;
-                samples.truncate(SAMPLES);
-                samples
-            }
+            Frame::Opus(packet) => return Some(packet),
             Frame::Pcm(samples) => samples,
         };
         for sample in &mut samples {
-            *sample = (*sample * volume).clamp(-1.0, 1.0);
+            *sample = sample.clamp(-1.0, 1.0);
         }
         let bitrate = self.call.player.bitrate.load(Ordering::Relaxed);
         let (encoder, current) = match &mut self.encoder {
@@ -545,18 +535,56 @@ impl Sender {
     }
 }
 
-impl Queue {
-    /// Whether the thread may sleep until something changes.
-    fn is_resting(&self) -> bool {
-        !self.is_closed
-            && self.entries.front().is_none_or(|Entry { track, .. }| {
-                track.0.paused.load(Ordering::Relaxed) && !track.0.stopped.load(Ordering::Relaxed)
-            })
-    }
-}
-
 /// Playing sound.
 impl Call {
+    pub(super) fn playing(&self) -> Playing {
+        let player = &self.0.player;
+        let queue = lock(&player.queue);
+        let tracks = queue.entries.iter().filter_map(|Entry { track, .. }| {
+            Some(Saved {
+                origin: track.0.origin.clone()?,
+                name: track.0.name.clone(),
+                is_paused: track.0.paused.load(Ordering::Relaxed),
+                volume: track.volume(),
+                position: track.position(),
+            })
+        });
+        Playing {
+            tracks: tracks.collect(),
+            repeat: queue.repeat,
+            filters: queue.filters.clone(),
+            fade: queue.fade,
+            background: queue.background,
+            pauses_alone: queue.pauses_alone,
+            leave_after: self.0.alone.borrow().leave_after,
+            bitrate: player.bitrate.load(Ordering::Relaxed),
+        }
+    }
+
+    /// Goes on with what a call played before.
+    pub(super) fn play_again(&self, playing: Playing) {
+        let Playing { tracks, repeat, filters, fade, background, pauses_alone, leave_after, bitrate } = playing;
+        self.0.player.change(|queue| {
+            (queue.repeat, queue.filters, queue.fade) = (repeat, filters, fade);
+            (queue.background, queue.pauses_alone) = (background, pauses_alone);
+        });
+        self.leave_when_alone(leave_after);
+        self.set_bitrate(bitrate);
+        for Saved { origin, name, is_paused, volume, position } in tracks {
+            let mut source = Source::from(origin);
+            source.name = name;
+            self.0.player.add(&self.0, source, |queue, entry| {
+                let track = &entry.track;
+                track.set_volume(volume);
+                track.0.paused.store(is_paused, Ordering::Relaxed);
+                track.0.position.store(position.as_millis() as u64, Ordering::Relaxed);
+                let or_start = !position.is_zero();
+                track.0.seek.send_modify(|seek| *seek = Seek { number: seek.number, to: position, or_start });
+                queue.entries.push_back(entry);
+            });
+        }
+    }
+
     /// Plays something, after everything that was added before.
     ///
     /// ```no_run
@@ -570,19 +598,112 @@ impl Call {
     /// # }
     /// ```
     ///
-    /// Sound waits while the connection is being made. When the bot is alone in the channel, it plays on for nobody.
+    /// Sound waits while the connection is being made. When the bot is alone in the channel, it plays on for nobody,
+    /// unless [`Call::pause_when_alone`] or [`Call::leave_when_alone`] say otherwise.
     pub fn play(&self, source: Source) -> Track {
-        self.0.player.play(&self.0, source)
+        self.0.player.add(&self.0, source, |queue, entry| queue.entries.push_back(entry))
     }
 
-    /// What plays, and what comes after it.
+    /// Plays something next, before everything else that waits.
+    pub fn play_next(&self, source: Source) -> Track {
+        self.0.player.add(&self.0, source, |queue, entry| queue.entries.insert(1.min(queue.entries.len()), entry))
+    }
+
+    /// Plays something at once and together with the queue, such as speech or a sound effect. The queue is quieter
+    /// until it is over, as [`Call::set_background`] says. Several of them are heard at the same time.
+    pub fn play_over(&self, source: Source) -> Track {
+        self.0.player.add(&self.0, source, |queue, entry| {
+            entry.track.0.wanted.send_replace(true);
+            queue.over.push(entry);
+        })
+    }
+
+    /// What plays, and what comes after it. Without what was added with [`Call::play_over`].
     pub fn tracks(&self) -> Vec<Track> {
         self.0.player.tracks()
     }
 
-    /// Ends every track. To skip only the current one, use [`Track::stop`].
+    /// Goes on with the next track. With [`Repeat::All`], the current one comes again at the end of the queue.
+    pub fn skip(&self) {
+        self.0.player.change(|queue| queue.skip(1));
+    }
+
+    /// Goes on with this track, and leaves out everything before it. Does nothing if it is not in the queue.
+    pub fn skip_to(&self, track: &Track) {
+        self.0.player.change(|queue| {
+            if let Some(place) = queue.entries.iter().position(|entry| entry.track == *track) {
+                queue.skip(place);
+            }
+        });
+    }
+
+    /// Goes back to the track that was heard before this one, which comes after it once more. `None` if there is none
+    /// that can be played again. Readers cannot.
+    pub fn previous(&self) -> Option<Track> {
+        self.0.player.change(Queue::previous)
+    }
+
+    /// The last 50 tracks that were heard, the latest at the end.
+    pub fn history(&self) -> Vec<Track> {
+        self.0.player.change(|queue| queue.history.iter().map(|entry| entry.track.clone()).collect())
+    }
+
+    /// Mixes everything that waits. What is playing stays.
+    pub fn shuffle(&self) {
+        self.0.player.change(|queue| {
+            if let Some((_, waiting)) = queue.entries.make_contiguous().split_first_mut() {
+                fastrand::shuffle(waiting);
+            }
+        });
+    }
+
+    /// Plays the current track or the whole queue again and again.
+    pub fn set_repeat(&self, repeat: Repeat) {
+        self.0.player.change(|queue| queue.repeat = repeat);
+    }
+
+    /// What [`Call::set_repeat`] has set.
+    pub fn repeat(&self) -> Repeat {
+        self.0.player.change(|queue| queue.repeat)
+    }
+
+    /// Changes how the queue sounds, from the next 20 ms on. Opus then no longer goes out as it is, but is encoded
+    /// again. [`Filters::new`] takes everything back.
+    pub fn set_filters(&self, filters: Filters) {
+        self.0.player.change(|queue| queue.filters = filters);
+    }
+
+    /// What [`Call::set_filters`] has set.
+    pub fn filters(&self) -> Filters {
+        self.0.player.change(|queue| queue.filters.clone())
+    }
+
+    /// Lets each track fade into the next one in this time, up to 15 seconds. Zero, the default, does not.
+    pub fn set_fade(&self, time: Duration) {
+        let frames = time.min(LONGEST_FADE).as_millis() / FRAME_TIME.as_millis();
+        self.0.player.change(|queue| queue.fade = frames as usize);
+    }
+
+    /// The volume of the queue while something from [`Call::play_over`] is heard, from 0 to 1. The default is 0.3.
+    pub fn set_background(&self, volume: f32) {
+        let volume = if volume.is_nan() { 1.0 } else { volume.clamp(0.0, 1.0) };
+        self.0.player.change(|queue| queue.background = volume);
+    }
+
+    /// Lets the music wait while the bot is alone in the channel, and go on when somebody comes back. Other bots count as
+    /// somebody.
+    pub fn pause_when_alone(&self, pause: bool) {
+        self.0.player.change(|queue| queue.pauses_alone = pause);
+    }
+
+    /// Leaves the channel when the bot has been alone in it for this long. `None`, the default, stays.
+    pub fn leave_when_alone(&self, after: Option<Duration>) {
+        self.0.alone.send_modify(|alone| alone.leave_after = after);
+    }
+
+    /// Ends every track. To go on with the next one, use [`Call::skip`].
     pub fn stop(&self) {
-        self.0.player.stop();
+        self.0.player.change(Queue::stop_all);
     }
 
     /// Sets how much data sound may take, from 8,000 to 510,000 bits per second. The default is 96,000. More than

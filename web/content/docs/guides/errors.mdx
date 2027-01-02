@@ -3,7 +3,9 @@ title: Errors
 description: What happens when a handler fails, and how to answer it.
 ---
 
-Handlers return `kido::Result`, so `?` works with every error type. If a handler fails or panics, Kido writes it to the log and tells the user "Something went wrong." The bot goes on.
+Handlers return `kido::Result`, so `?` works with every error type. If a handler fails or panics, Kido writes it to the log and tells the user "Something went wrong." with a code such as `ERR-7K2F`. The same code is in the log, so you find the error when somebody asks you about it. The bot goes on.
+
+You can also [get a message for every error](/docs/guides/monitoring#errors), in a channel or in Sentry.
 
 ## Your own answer
 
@@ -16,6 +18,10 @@ Handlers return `kido::Result`, so `?` works with every error type. If a handler
 A command can now return `Err(Told("You have no tickets left.").into())`.
 
 The hook is also called for event handlers and autocomplete. Nobody is waiting for an answer there, and `context` is `None`.
+
+Your own answer can show the code too, which is `error_ctx.code`.
+
+To change only the words "Something went wrong.", use [`on_denied`](/docs/guides/middleware#in-your-words).
 
 ## Errors from Discord
 

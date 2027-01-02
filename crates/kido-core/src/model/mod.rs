@@ -31,8 +31,9 @@ mod types;
 mod user;
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
-pub use body::{CreateMessage, EditMessage, ExecuteWebhook, File, ValidationError};
+pub use body::{AllowedMentions, CreateMessage, EditMessage, ExecuteWebhook, File, ValidationError};
 pub use command::*;
 pub use component::AnyComponent;
 pub use emoji::*;
@@ -42,9 +43,10 @@ pub use id::*;
 pub use image::*;
 pub use interaction::*;
 pub use param::Param;
-pub(crate) use parse::parse;
+pub(crate) use parse::{parse, to_value};
 pub use patch::Patch;
 pub use secret::Secret;
 pub use sku::*;
 pub use time::*;
 pub use types::*;
+pub use user::MentionedUser;

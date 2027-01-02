@@ -78,9 +78,16 @@ pub struct Received {
 }
 
 impl Received {
-    /// The body as JSON.
+    /// The body as JSON, without the random number that Kido gives each message, so that it can be compared.
     pub fn json(&self) -> Value {
-        serde_json::from_slice(&self.body).unwrap()
+        let mut body: Value = serde_json::from_slice(&self.body).unwrap();
+        let kidos = |nonce: &str| nonce.len() == 17 && nonce.starts_with('k');
+        if body.get("nonce").and_then(Value::as_str).is_some_and(kidos) {
+            let body = body.as_object_mut().unwrap();
+            body.remove("nonce");
+            body.remove("enforce_nonce");
+        }
+        body
     }
 
     /// A header as text.
@@ -89,8 +96,15 @@ impl Received {
     }
 }
 
+type Respond = Box<dyn Fn(&Received) -> Option<Reply> + Send + Sync>;
+
 #[derive(Default)]
 struct State {
+    /// Answers for the next requests, whatever they are.
+    next: Mutex<VecDeque<Reply>>,
+    /// Waits this long before every answer.
+    delay: Mutex<Duration>,
+    respond: Mutex<Option<Arc<Respond>>>,
     once: Mutex<HashMap<String, VecDeque<Reply>>>,
     always: Mutex<HashMap<String, Reply>>,
     received: Mutex<Vec<Received>>,
@@ -132,6 +146,21 @@ impl Rest {
     /// Answers every request to a route that has nothing queued.
     pub fn always(&self, method: &str, path: &str, reply: Reply) {
         self.state.always.lock().unwrap().insert(format!("{method} {path}"), reply);
+    }
+
+    /// Answers the next request, whatever it is. Several calls queue up.
+    pub fn next(&self, reply: Reply) {
+        self.state.next.lock().unwrap().push_back(reply);
+    }
+
+    /// Takes this long for every answer from now on.
+    pub fn slow_down(&self, delay: Duration) {
+        *self.state.delay.lock().unwrap() = delay;
+    }
+
+    /// Answers whatever has nothing queued. `None` leaves it to the other answers.
+    pub(crate) fn respond(&self, respond: impl Fn(&Received) -> Option<Reply> + Send + Sync + 'static) {
+        *self.state.respond.lock().unwrap() = Some(Arc::new(Box::new(respond)));
     }
 
     /// Every request so far to a path that ends with `suffix`.
@@ -202,20 +231,26 @@ async fn answer(request: Request<Incoming>, state: Arc<State>) -> Result<Respons
         headers: head.headers,
         body: body.collect().await.unwrap().to_bytes(),
     };
-    state.received.lock().unwrap().push(received);
+    state.received.lock().unwrap().push(received.clone());
     state.arrived.notify_waiters();
 
-    let queued = state.once.lock().unwrap().get_mut(&key).and_then(VecDeque::pop_front);
-    let reply = queued.or_else(|| state.always.lock().unwrap().get(&key).cloned()).unwrap_or_else(|| {
-        if key.ends_with("/callback") {
-            Reply::status(204)
-        } else if key.ends_with("/commands") {
-            Reply::json(serde_json::json!([]))
-        } else {
-            Reply::status(200).body(serde_json::json!({ "id": "1" }))
-        }
-    });
-    tokio::time::sleep(reply.delay).await;
+    let next = state.next.lock().unwrap().pop_front();
+    let queued = next.or_else(|| state.once.lock().unwrap().get_mut(&key).and_then(VecDeque::pop_front));
+    let delay = *state.delay.lock().unwrap();
+    let respond = state.respond.lock().unwrap().clone();
+    let reply = queued
+        .or_else(|| respond.and_then(|respond| respond(&received)))
+        .or_else(|| state.always.lock().unwrap().get(&key).cloned())
+        .unwrap_or_else(|| {
+            if key.ends_with("/callback") {
+                Reply::status(204)
+            } else if key.ends_with("/commands") {
+                Reply::json(serde_json::json!([]))
+            } else {
+                Reply::status(200).body(serde_json::json!({ "id": "1" }))
+            }
+        });
+    tokio::time::sleep(reply.delay + delay).await;
     if reply.hang_up {
         return Err(HungUp);
     }

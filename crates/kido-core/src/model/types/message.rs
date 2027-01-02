@@ -186,7 +186,7 @@ pub struct Message {
     #[serde(rename = "type")]
     pub kind: MessageType,
     pub content: String,
-    pub mentions: Vec<User>,
+    pub mentions: Vec<MentionedUser>,
     pub mention_roles: Vec<RoleId>,
     pub attachments: Vec<Attachment>,
     pub embeds: Vec<Embed>,
@@ -679,7 +679,7 @@ pub struct Sticker {
     pub description: Option<String>,
     pub available: bool,
     pub guild_id: Option<GuildId>,
-    pub user: Option<User>,
+    pub user: Option<Box<User>>,
     pub pack_id: Option<StickerPackId>,
     pub sort_value: Option<u32>,
 }
@@ -710,7 +710,7 @@ object! {
 pub struct Emoji {
     pub id: EmojiId,
     pub name: String,
-    pub user: Option<User>,
+    pub user: Option<Box<User>>,
     pub roles: Vec<RoleId>,
     pub require_colons: bool,
     pub managed: bool,
@@ -736,7 +736,7 @@ pub struct SoundboardSound {
     pub emoji_name: Option<String>,
     pub guild_id: Option<GuildId>,
     pub available: bool,
-    pub user: Option<User>,
+    pub user: Option<Box<User>>,
 }
 }
 
