@@ -1,25 +1,29 @@
 # Benchmarks
 
-Small bots, each written with Kido, Twilight, Serenity and (for commands) Poise, that do the same work against a local stand-in for Discord. The numbers below are from one laptop. Run them on your own machine before you rely on them.
+Small bots that do the same work against a local stand-in for Discord: with Kido, Twilight, Serenity and Poise in Rust, with Seyfert and discord.js in JavaScript, and with discord.py in Python.
+
+The numbers below come from a machine of GitHub, where [a public run](https://github.com/kirawth/kido/actions/workflows/benchmarks.yml) makes them again whenever something here changes. Anyone can look at its log, or measure on their own machine:
 
 ```sh
 cd benches
 cargo build --release
-cargo run --release -p bench-runner -- events   # also: cache, ping, build
+(cd other && npm ci --ignore-scripts && pip install -r requirements.txt)
+cargo run --release -p bench-runner -- events   # also: cached, cache, ping, build
+cargo run --release -p bench-runner -- ping 3 seyfert   # three runs of one library
 ```
 
 ## Setup
 
 | | |
 |---|---|
-| Date | 27 December 2026 |
-| Machine | Intel Core i7-1185G7 (4 cores, 8 threads), 16 GB of memory, Windows 11 Pro |
-| Compiler | rustc 1.100.1, `--release` with default settings |
-| Versions | Kido 2.0.0, Twilight 0.18.0, Serenity 0.12.5, Poise 0.7.1 |
+| Date | 2 January 2027 |
+| Machine | A runner of GitHub Actions: Intel Xeon Platinum 8573C, 4 threads, Ubuntu |
+| Compiler | rustc 1.100.1, `--release` with default settings. Node.js 24, Python 3.13 |
+| Versions | Kido 4.0.0 before its release, Twilight 0.18.0, Serenity 0.12.5, Poise 0.7.1, Seyfert 6.2.1, discord.js 14.29.0, discord.py 2.7.1 |
 
-The events are made up in the shape that Discord sends them, from a fixed seed, so every library gets the same ones. All of them use the default Tokio runtime and the compression they ask for by default: Kido zlib, Twilight zstd, Serenity and Poise zlib for large payloads only. The bots and the runner share the machine, and it was not idle: other programs ran next to them, so compare the rows with each other and not with older numbers. Kido 1.0.0, measured in turns with 2.0.0, was as fast. Kido 3.0.0 was measured on 30 December 2026 while the machine was busier: events and `/ping` were about half as fast with every library, Kido stood in about the same place next to the others, and its cache had the same size. Kido 4.0.0, measured in turns with 3.0.0 on 2 January 2027, handled events as fast (50,170 and 50,346 per second, median of 11 runs), its cache had the same size, and the answer to `/ping` took 857 µs and 821 µs, which is within the differences between runs (3 each).
+The events are made up in the shape that Discord sends them, from a fixed seed, so every library gets the same ones. The Rust bots use the default Tokio runtime. Every library uses the compression that it asks for by default: Kido and discord.py zlib, Twilight zstd, Serenity and Poise zlib for large payloads only, Seyfert and discord.js none, which saves them work here and costs bandwidth in real life. The bots and the runner share the machine.
 
-Serenity and Poise run with their rate limiter off, because it otherwise sends requests to the real Discord instead of the stand-in. That does work in their favour in the `/ping` measurement: Kido and Twilight keep theirs on.
+Serenity and Poise run with their rate limiter off, because it otherwise sends requests to the real Discord instead of the stand-in. That does work in their favour in the `/ping` measurement: the others keep theirs on.
 
 ## Events through one shard
 
@@ -29,21 +33,34 @@ Serenity and Poise run with their rate limiter off, because it otherwise sends r
 
 | | Events/s | CPU per event | Events/s of each run |
 |---|---:|---:|---|
-| Kido | 93,998 | 16.02 µs | 95755 90950 93998 91693 98283 |
-| Twilight, no tasks | **104,737** | **9.45 µs** | 104737 94847 108200 109313 71617 |
-| Twilight | 61,583 | 29.61 µs | 61377 65110 63440 61583 57298 |
-| Serenity | 30,011 | 57.03 µs | 27610 28079 30170 30595 30011 |
+| Kido | **150,386** | **6.89 µs** | 150120 150386 149977 151116 151428 |
+| Twilight, no tasks | 140,521 | 7.12 µs | 141224 140804 140446 139753 140521 |
+| Twilight | 63,667 | 23.12 µs | 63391 69404 63110 67208 63667 |
+| Serenity | 37,177 | 39.25 µs | 37177 37631 35962 36103 39241 |
 
 **Only messages have a handler**
 
 | | Events/s | CPU per event | Events/s of each run |
 |---|---:|---:|---|
-| Kido | 137,497 | 8.75 µs | 140346 137497 136777 141665 134282 |
-| Twilight, no tasks | **159,886** | **6.17 µs** | 152573 159886 158756 161162 165480 |
-| Twilight | 107,936 | 13.67 µs | 107936 107004 108359 107821 109585 |
-| Serenity | 28,295 | 59.30 µs | 27761 28077 29525 28295 29576 |
+| Kido | **210,548** | **4.80 µs** | 209472 210098 211133 212039 210548 |
+| Twilight, no tasks | 186,888 | 5.36 µs | 186959 187093 185702 186888 186786 |
+| Twilight | 117,569 | 10.99 µs | 116704 116440 117767 118560 117569 |
+| Serenity | 36,976 | 39.40 µs | 39549 36976 36951 37249 36866 |
 
-"Twilight" starts a task for each event, as its template does. "Twilight, no tasks" handles events in the loop that receives them, where one slow handler holds up all others. It is faster than Kido, which always runs handlers in tasks and reads the connection in another one.
+"Twilight" starts a task for each event, as its template does. "Twilight, no tasks" handles events in the loop that receives them, where one slow handler holds up all others. In Kido it does not: handlers that finish at once run right there, and the others get a task.
+
+## Events with a full cache
+
+Seyfert, discord.js and discord.py keep everything in memory by default, and drop events about things that are not there. So here every bot does: 1,000 guilds arrive first, as in the next part, and then the same 200,000 events about them. Every event has a handler, and Kido keeps guilds, channels, roles, emojis, users, members, presences, voice states and messages. "Process" is the memory after the guilds. Median of 5 runs.
+
+| | Events/s | CPU per event | Process | Events/s of each run |
+|---|---:|---:|---:|---|
+| Kido | **127,700** | **11.00 µs** | **116.2 MiB** | 128032 127433 127088 127985 127700 |
+| discord.js | 79,796 | 18.51 µs | 363.3 MiB | 79796 77649 79935 80935 77937 |
+| Seyfert | 36,732 | 35.29 µs | 343.6 MiB | 36505 36730 36732 36998 37334 |
+| discord.py | 14,915 | 67.04 µs | 164.5 MiB | 14758 15026 14829 14937 14915 |
+
+discord.py keeps only the last 1,000 messages, the others all of them. Seyfert only connects with TLS, which none of the bots have here, so a line in its bot takes that out.
 
 ## Memory of the cache
 
@@ -51,29 +68,32 @@ Serenity and Poise run with their rate limiter off, because it otherwise sends r
 
 | | Heap | Process |
 |---|---:|---:|
-| Kido, the member fields that Twilight keeps | **117.7 MiB** | **144.7 MiB** |
-| Serenity | 144.6 MiB | 164.5 MiB |
-| Twilight | 152.3 MiB | 171.3 MiB |
-| Kido, whole members | 190.7 MiB | 219.2 MiB |
+| Kido, the member fields that Twilight keeps | **69.0 MiB** | **103.1 MiB** |
+| Kido, whole members | 75.1 MiB | 106.7 MiB |
+| Serenity | 144.6 MiB | 163.3 MiB |
+| Twilight | 151.3 MiB | 161.9 MiB |
 
-Kido is smallest when you choose the fields to keep, as [the cache guide](https://kido.h4sib.pro/docs/guides/cache) shows. **With whole members it uses the most**, because each member then has a copy of its user. The kinds of things kept are the same for all, but Serenity cannot leave out fields and has some of its own.
+The kinds of things kept are the same for all, but Serenity cannot leave out fields and has some of its own. [The cache guide](https://kido.h4sib.pro/docs/guides/cache) shows how to keep less.
 
 ## From an interaction to its answer
 
-The time from sending a `/ping` interaction to the bot until its answer arrives, one at a time. 5 runs of 3,000 each, after 200 that do not count.
+The time from sending a `/ping` interaction to the bot until its answer arrives, one at a time. 3 runs of 3,000 each, after 200 that do not count.
 
 | | Median | 90% | 99% | Median of each run |
 |---|---:|---:|---:|---|
-| Kido | **440 µs** | **650 µs** | **1,018 µs** | 416 539 428 421 436 |
-| Twilight | 535 µs | 818 µs | 2,618 µs | 649 515 528 507 483 |
-| Poise | 586 µs | 821 µs | 1,806 µs | 604 585 666 535 530 |
-| Serenity | 600 µs | 783 µs | 1,348 µs | 616 612 626 602 553 |
+| Kido | **105 µs** | **124 µs** | **175 µs** | 106 106 104 |
+| Serenity | 135 µs | 156 µs | 228 µs | 137 136 133 |
+| Poise | 138 µs | 159 µs | 219 µs | 139 137 138 |
+| Twilight | 154 µs | 184 µs | 232 µs | 152 153 155 |
+| discord.js | 189 µs | 294 µs | 437 µs | 191 192 186 |
+| Seyfert | 419 µs | 530 µs | 883 µs | 418 417 421 |
+| discord.py | 426 µs | 463 µs | 878 µs | 423 427 427 |
 
 The way to Discord and back takes many times longer than any of these.
 
 ## Building a `/ping` bot
 
-A clean release build with the sources already downloaded. Median of 5 runs.
+A clean release build with the sources already downloaded. Median of 5 runs, with Kido 2.0.0 on 27 December 2026, on a laptop with an Intel Core i7-1185G7 and Windows 11.
 
 | | Time | Binary | Crates | Seconds of each run |
 |---|---:|---:|---:|---|
@@ -84,6 +104,21 @@ A clean release build with the sources already downloaded. Median of 5 runs.
 
 The times vary a lot with what else the machine does. Twilight's best run was faster than Kido's median, so do not read much into its place.
 
+### What does not make it faster
+
+- **Features for parts of the API**, such as lobbies or soundboards. Taking out 57 of the rarest requests saved 9 of the 93 seconds that Kido itself takes, and about 5% of a whole bot. That is not worth a switch for each.
+- **Discord's other format for events, ETF.** Reading the same events took 2.0 µs instead of 2.5 µs in a trial, and they were 16% smaller after compression. An event costs 7 µs in all, so this would save half a microsecond, and bring a second reader for data from outside that has to be kept safe and correct.
+- **Link-time optimization** makes the bot 20% smaller and not faster, for twice the time to build.
+
+## History
+
+Kido on the laptop above, each next to the version before it, because the machine is not always as fast.
+
+| | CPU per event, every event handled | Cache, chosen fields | Cache, whole members | Read a guild |
+|---|---:|---:|---:|---:|
+| 3.0.0 | 14.4 µs | 117.8 MiB | 190.7 MiB | 424 ns |
+| 4.0.0 | 8.3 µs | 69.3 MiB | 75.4 MiB | 94 ns |
+
 ## Comparing two versions of Kido
 
 ```sh
@@ -91,4 +126,4 @@ cargo build --release -p events-kido -p cache-kido -p bench-runner
 cargo run --release -p bench-runner -- compare <folder with older builds of these bots>
 ```
 
-This runs both in turns and fails if the newer one needs 10% more time or memory.
+This runs both in turns and fails if the newer one needs 10% more time or memory. Every pull request does it, and shows the numbers in the summary of its run.

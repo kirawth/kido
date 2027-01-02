@@ -78,7 +78,7 @@ cargo add tokio --features macros,rt-multi-thread
 
 Take Serenity or Poise if you want the largest community, the most answers online, and voice that has been in use for years. Take Twilight if you want to put together your own framework. Take Kido if you want one design for commands, buttons, forms, checks and the cache.
 
-[The benchmarks](benches) compare all four, with their code and method.
+[The benchmarks](benches) compare all four, and Seyfert, discord.js and discord.py, with their code and method.
 
 ## Crates
 

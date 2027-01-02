@@ -221,10 +221,10 @@ const MEASURES = [
 function Benchmarks() {
   return (
     <Section
-      title="Measured, including where it loses"
+      title="Measured in public"
       text={
         <>
-          The same small bots, the same work, one laptop. The{' '}
+          The same small bots, the same work, on a public machine of GitHub. The{' '}
           <a href={`${site.repository}/tree/main/benches`} className="underline">code, method and raw numbers</a> are in
           the repository, so you can run them yourself.
         </>
@@ -254,8 +254,8 @@ function Benchmarks() {
         ))}
       </div>
       <p className="mt-10 max-w-3xl border-l-4 border-violet pl-5 leading-relaxed text-fd-muted-foreground">
-        Twilight without tasks is the fastest with events. Kido uses the least memory only if you choose
-        which fields to keep: with whole members, it uses the most.
+        These are bots that do almost nothing else. In a real one, the way to Discord and your own database take most
+        of the time, whichever library you use.
       </p>
     </Section>
   );
