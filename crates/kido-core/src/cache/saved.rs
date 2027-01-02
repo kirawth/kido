@@ -104,7 +104,7 @@ impl<P: Projection> SavedStore<P> {
 }
 
 /// Creates a file that other users of the machine cannot read.
-fn create_private(path: &Path) -> io::Result<File> {
+pub(crate) fn create_private(path: &Path) -> io::Result<File> {
     let mut options = File::options();
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]

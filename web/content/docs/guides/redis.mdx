@@ -29,6 +29,10 @@ All [cooldowns](/docs/guides/middleware#cooldowns) are then counted in Redis. Th
 
 `.stash(redis.clone())` keeps the values that are [too large for a custom ID](/docs/guides/components#larger-values), so that buttons with them work after a restart and in every process.
 
+## Tasks, jobs and settings
+
+`.storage(redis.clone())` remembers [tasks and jobs](/docs/guides/later) and [server settings](/docs/guides/settings). Redis then has to write to disk, with `appendonly yes` in its configuration, and it must not delete keys when its memory is full.
+
 ## If Redis is away
 
 The bot goes on without its cache and without cooldowns: reads find nothing, and a warning is in the log. Kido connects again on its own and removes what may have become outdated in between.

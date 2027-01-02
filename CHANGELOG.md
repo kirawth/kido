@@ -82,6 +82,12 @@ New:
 - `client.refresh_cache::<Ban>(guild)` loads everything of a kind from Discord and repairs what differs
 - `InMemory::saved_in("cache")` keeps the cache over a restart in files
 - `CacheStats` counts how often something was found and how often not. `gyo cache` shows it
+- Tasks for later: `client.tasks::<Unban>().after(..)` runs something in a week, also after a restart and in only one process. `ClientBuilder::every` does something each hour, day or week
+- Jobs go through long lists in the background, such as a role for every member, with progress, retries and cancelling
+- Settings of your own type for each server, with `client.settings::<Config>(guild)`. A change reaches all processes at once
+- `Storage` is where all of this is remembered: in memory, in a file with `FileStorage`, in Redis, or in your own database
+- `client.lock("import")` makes sure that only one process does something
+- `Clock::manual` turns the time forward in tests
 
 Changed:
 

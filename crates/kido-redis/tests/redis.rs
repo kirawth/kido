@@ -102,6 +102,13 @@ async fn stashes_values() {
 }
 
 #[tokio::test]
+async fn is_a_storage() {
+    let Some(address) = address() else { return };
+    let redis = Redis::connect(&address).await.unwrap().prefix(prefix());
+    kido_core::storage::conformance::check(&redis).await;
+}
+
+#[tokio::test]
 async fn is_a_hub() {
     let Some(address) = address() else { return };
     let prefix = prefix();

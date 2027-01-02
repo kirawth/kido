@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::Duration;
 
 use serde::Serialize;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{Notify, mpsc, watch};
 use tokio::task::JoinSet;
 use tokio::time::timeout;
 
@@ -29,6 +29,7 @@ pub use answers::PrivateAnswers;
 pub(crate) use answers::{Earlier, Hidden, apply};
 pub use audit::Audited;
 pub use builder::ClientBuilder;
+pub(crate) use dispatch::catch_panic;
 pub use dispatch::{Ending, Finished};
 pub use members::Members;
 pub use prefixes::{Prefixes, UnknownCommand};
@@ -41,6 +42,7 @@ pub(crate) use routes::{parse_component, parse_modal};
 use crate::access;
 use crate::app_event::{AppEvent, Emitted, GuildsLoaded};
 use crate::cache::Caches;
+use crate::clock::Clock;
 use crate::cluster::{HubError, Peers};
 use crate::collector::Collectors;
 use crate::command::{CommandInfo, Typing};
@@ -51,10 +53,13 @@ use crate::denied::Denied;
 use crate::endpoint::{Endpoint, PublicKey};
 use crate::gateway::{GatewayError, ShardInfo, ShardStatus, Shards};
 use crate::http::{Http, HttpError, Raw};
+use crate::lock::Locks;
 use crate::middleware::MiddlewareInfo;
 use crate::model::{ApplicationId, ChannelId, CommandType, GuildId, Intents, Permissions, UserId};
+use crate::settings::SettingsCache;
 use crate::signature::Signer;
 use crate::stash::AnyStash;
+use crate::storage::AnyStorage;
 use crate::{BoxFuture, Error};
 use prefixes::PrefixRules;
 use register::{CommandIds, Target};
@@ -64,7 +69,7 @@ use webhook::Intake;
 /// Topic of events from other processes, followed by their name.
 const SHARED: &str = "kido.event.";
 /// How long handlers may finish their work when the bot stops.
-const GRACE: Duration = Duration::from_secs(10);
+pub(crate) const GRACE: Duration = Duration::from_secs(10);
 
 /// A handle to the running bot. Clones refer to the same bot.
 ///
@@ -97,6 +102,12 @@ pub(crate) struct Shared<S> {
     pub running: Arc<Mutex<HashSet<String>>>,
     cooldowns: Box<dyn AnyCooldowns>,
     stash: Box<dyn AnyStash>,
+    storage: Box<dyn AnyStorage>,
+    pub settings: SettingsCache,
+    pub locks: Locks,
+    clock: Clock,
+    /// Something was added to the storage that may be due soon.
+    pub planned: Notify,
     pub signer: Signer,
     on_denied: DeniedHook<S>,
     middleware_observers: Vec<MiddlewareObserver>,
@@ -237,6 +248,11 @@ impl<S> Client<S> {
         self.0.prefixes.forget(Some(guild));
     }
 
+    /// The clock that the bot goes by, from [`ClientBuilder::clock`].
+    pub fn clock(&self) -> &Clock {
+        &self.0.clock
+    }
+
     /// The value of this type from [`ClientBuilder::extension`].
     pub fn extension<T: Send + Sync + 'static>(&self) -> Option<&T> {
         self.0.extensions.get(&TypeId::of::<T>())?.downcast_ref()
@@ -353,6 +369,10 @@ impl<S> Client<S> {
 
     pub(crate) fn stashed(&self) -> &dyn AnyStash {
         &*self.0.stash
+    }
+
+    pub(crate) fn storage(&self) -> &dyn AnyStorage {
+        &*self.0.storage
     }
 
     pub(crate) fn cooldowns(&self) -> &dyn AnyCooldowns {

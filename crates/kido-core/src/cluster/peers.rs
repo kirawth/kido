@@ -125,6 +125,10 @@ impl Peers {
         Self(Arc::new(Inner { hub, seal, id, number, waiting, about }))
     }
 
+    pub(crate) fn hub(&self) -> Arc<dyn AnyHub> {
+        self.0.hub.clone()
+    }
+
     /// ID of this process.
     pub fn id(&self) -> &str {
         &self.0.id

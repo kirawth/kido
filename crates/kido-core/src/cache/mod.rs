@@ -62,6 +62,7 @@ pub use repair::{Loadable, Repaired};
 use resource::Change;
 use resource::sealed::{Feed, ToScope};
 pub use resource::{InviteKey, Resource};
+pub(crate) use saved::create_private;
 pub use saved::{SavedInMemory, SavedStore};
 
 /// What is kept of a resource.

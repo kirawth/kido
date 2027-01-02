@@ -31,7 +31,8 @@
 //!
 //! It can also count [cooldowns](kido_core::cooldown), with
 //! [`ClientBuilder::cooldowns`](kido_core::client::ClientBuilder::cooldowns), and remember which commands are
-//! [switched off](kido_core::switches) and [stashed values](kido_core::stash).
+//! [switched off](kido_core::switches), [stashed values](kido_core::stash), and the tasks, jobs and settings of the
+//! [storage](kido_core::storage).
 //!
 //! # When Redis is gone
 //!
@@ -53,6 +54,7 @@ mod cooldown;
 mod hub;
 mod link;
 mod stash;
+mod storage;
 mod store;
 mod switches;
 

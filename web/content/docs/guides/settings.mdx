@@ -1,0 +1,30 @@
+---
+title: Server settings
+description: Let each server choose its own channel, prefix or greeting.
+---
+
+Settings are a type of your own. Kido stores one for each server.
+
+<include cwd>samples/src/later.rs#settings</include>
+
+Reading is fast, because what was read stays in memory:
+
+<include cwd>samples/src/later.rs#read</include>
+
+A server that has not changed anything gets the `Default`. If two people change something in the same moment, both changes count.
+
+## Where they are
+
+In the [storage of the bot](/docs/guides/later#where-it-is-remembered): in memory unless you choose a file, Redis or your own database.
+
+## With a dashboard
+
+A website can share the settings with the bot. Start it as one more process with the same Redis and `.gateway(false)`, so that it does not connect to Discord's gateway:
+
+<include cwd>samples/src/later.rs#dashboard</include>
+
+`client.change_settings(..)` in the website then reaches the bot at once, and the other way round.
+
+## New fields
+
+Put `#[serde(default)]` on the type. Servers that were saved before then get the default for a new field. If stored settings do not fit the type anymore, reading them is an error, so that they are not overwritten by accident.

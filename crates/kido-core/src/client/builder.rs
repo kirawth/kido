@@ -24,6 +24,7 @@ use super::{
 };
 use crate::app_event::AppEvent;
 use crate::cache::{Caches, Caching, Old, Projection};
+use crate::clock::Clock;
 use crate::cluster::{Cluster, Peers, Seal};
 use crate::collector::Collectors;
 use crate::command::{Complete, Typing};
@@ -31,9 +32,10 @@ use crate::component::Component;
 use crate::context::BaseContext;
 use crate::cooldown::{AnyCooldowns, CooldownStore, InMemoryCooldowns};
 use crate::denied::Denied;
-use crate::gateway::{self, EVENT_QUEUE, RawEvent, Settings, Shards, Started, Wanted};
+use crate::gateway::{self, EVENT_QUEUE, RawEvent, Shards, Started, Wanted};
 use crate::handler::{Run, State};
 use crate::http::{Http, RequestInfo};
+use crate::jobs::{Job, JobKind};
 use crate::middleware::{Flow, Middleware, MiddlewareInfo};
 use crate::modal::Modal;
 use crate::model::body::AllowedMentions;
@@ -44,8 +46,11 @@ use crate::model::event::{
 use crate::model::presence::UpdatePresence;
 use crate::model::*;
 use crate::plugin::Plugin;
+use crate::schedule::{self, Every, EveryKind, Kind, Recurring, Task, TaskKind};
+use crate::settings;
 use crate::signature::Signer;
 use crate::stash::{AnyStash, InMemoryStash, StashStore};
+use crate::storage::{AnyStorage, InMemoryStorage, Storage};
 use crate::{BoxFuture, Error, Result};
 
 /// Handlers that may run at the same time by default.
@@ -81,6 +86,10 @@ pub struct ClientBuilder<S> {
     caches: Caches,
     cooldowns: Box<dyn AnyCooldowns>,
     stash: Box<dyn AnyStash>,
+    storage: Box<dyn AnyStorage>,
+    clock: Clock,
+    kinds: Vec<Arc<dyn Kind<S>>>,
+    every: Vec<Recurring<S>>,
     signing_key: Option<Vec<u8>>,
     extensions: Extensions,
     intents: Intents,
@@ -185,6 +194,10 @@ impl<S: State> ClientBuilder<S> {
             caches: Caches::default(),
             cooldowns: Box::new(InMemoryCooldowns::default()),
             stash: Box::new(InMemoryStash::default()),
+            storage: Box::new(InMemoryStorage::default()),
+            clock: Clock::system(),
+            kinds: Vec::new(),
+            every: Vec::new(),
             signing_key: None,
             extensions: Extensions::new(),
             intents: Intents::empty(),
@@ -612,6 +625,56 @@ impl<S: State> ClientBuilder<S> {
         self
     }
 
+    /// Where tasks, jobs and settings are remembered, such as in a file or in Redis. See
+    /// [`storage`](crate::storage).
+    pub fn storage(mut self, storage: impl Storage) -> Self {
+        self.storage = Box::new(storage);
+        self
+    }
+
+    /// Gives the bot another clock, for tests.
+    pub fn clock(mut self, clock: Clock) -> Self {
+        self.clock = clock;
+        self
+    }
+
+    fn add_kind(&mut self, kind: impl Kind<S> + 'static) {
+        if self.kinds.iter().any(|other| other.table() == kind.table()) {
+            self.problems.push(format!("two kinds of work are called `{}`", kind.table()));
+        }
+        self.kinds.push(Arc::new(kind));
+    }
+
+    /// Adds a kind of work for later. See [`schedule`](crate::schedule).
+    pub fn task<T: Task<S>>(mut self) -> Self {
+        self.add_kind(TaskKind::<T>::new());
+        self
+    }
+
+    /// Adds long work that runs in the background. See [`jobs`](crate::jobs).
+    pub fn job<J: Job<S>>(mut self) -> Self {
+        self.add_kind(JobKind::<J>::new());
+        self
+    }
+
+    /// Does something again and again. See [`schedule`](crate::schedule).
+    ///
+    /// The name is under which the [`storage`](Self::storage) remembers the next time. If that has passed while the
+    /// bot was off, it happens once at the start.
+    pub fn every<F, Fut>(mut self, name: impl Into<String>, every: Every, work: F) -> Self
+    where
+        F: Fn(Client<S>) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result> + Send + 'static,
+    {
+        let work = Box::new(move |client| -> BoxFuture<'static, Result> { Box::pin(work(client)) });
+        let name = name.into();
+        if self.every.iter().any(|other| other.name == name) {
+            self.problems.push(format!("two `every` are called `{name}`"));
+        }
+        self.every.push(Recurring { name, every, work });
+        self
+    }
+
     /// Signs custom IDs with this secret instead of the bot's token. Buttons with `signed` or `owner_only` then
     /// go on working after the token was reset. Use at least 32 random bytes, and keep them like the token.
     pub fn signing_key(mut self, secret: impl Into<Vec<u8>>) -> Self {
@@ -929,7 +992,7 @@ impl<S: State> ClientBuilder<S> {
                 }
                 (_, shards) => shards,
             };
-            let settings = Settings { token, intents, presence, shards, cluster };
+            let settings = gateway::Settings { token, intents, presence, shards, cluster };
             gateway::start(&gateway, settings, wanted.clone(), &stopped)
         } else {
             if let Some((cluster, peers, _)) = cluster {
@@ -969,6 +1032,11 @@ impl<S: State> ClientBuilder<S> {
             running: Arc::default(),
             cooldowns: self.cooldowns,
             stash: self.stash,
+            storage: self.storage,
+            settings: Default::default(),
+            locks: Default::default(),
+            clock: self.clock,
+            planned: Default::default(),
             signer: Signer::new(&signing_key),
             on_denied: self.on_denied,
             middleware_observers: self.middleware_observers,
@@ -994,6 +1062,23 @@ impl<S: State> ClientBuilder<S> {
             on_unknown: self.on_unknown,
             slots: Arc::new(Semaphore::new(self.max_handlers)),
         });
+        let changed: Question<S> = Arc::new(|client, data| {
+            Box::pin(async move {
+                client.shared().settings.forget(&serde_json::from_value(data)?);
+                Ok(serde_json::Value::Null)
+            })
+        });
+        self.questions.insert(settings::CHANGED.to_owned(), changed);
+        if !self.every.is_empty() {
+            self.kinds.push(Arc::new(EveryKind(self.every)));
+        }
+        let reporter = dispatch.clone();
+        let report: schedule::Report<S> = Arc::new(move |client, name, error| {
+            let reporter = reporter.clone();
+            Box::pin(async move { reporter.report(client, None, &name, Err(error)).await })
+        });
+        let prepared = schedule::prepare(&client, &self.kinds).await;
+        dispatchers.spawn(schedule::run(client.clone(), self.kinds, prepared, report));
         dispatchers.spawn(super::peers::run(client.clone(), self.questions));
         dispatchers.spawn(dispatch::run_tasks(client.clone(), dispatch.clone(), spawned));
         for (shard, events) in (0..).zip(events) {

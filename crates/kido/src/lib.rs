@@ -33,6 +33,9 @@
 //! - [`ClientBuilder::event`](client::ClientBuilder::event) handles gateway events from
 //!   [`model::event`].
 //! - [`app_event`] has events that Discord does not send by itself, and yours.
+//! - [`schedule`] runs something later or every day, [`jobs`] goes through long lists in the background, and
+//!   [`settings`] belong to each server. The [`storage`] remembers all of it.
+//! - [`lock`] is for what only one process may do.
 //! - [`help`] is a ready command that explains the others.
 //! - [`cache`] keeps what Discord sends, only as much as you choose.
 //! - [`cluster`] spreads a bot over several processes.
@@ -77,8 +80,9 @@ pub use kido_core::config;
 pub use kido_core::voice;
 #[doc(inline)]
 pub use kido_core::{
-    Error, Reply, Result, app_event, cache, client, cluster, collector, command, component, context, cooldown, denied,
-    dialog, endpoint, gateway, handler, http, invites, middleware, modal, model, oauth2, plugin, stash, switches, text,
+    Error, Reply, Result, app_event, cache, client, clock, cluster, collector, command, component, context, cooldown,
+    denied, dialog, endpoint, gateway, handler, http, invites, jobs, lock, middleware, modal, model, oauth2, plugin,
+    schedule, settings, stash, storage, switches, text,
 };
 pub use kido_core::{client::Client, context::Context};
 pub use kido_macros::{Choice, Command, Component, Modal, TextOption, command_fn, event_fn, load};
