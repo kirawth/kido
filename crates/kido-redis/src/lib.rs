@@ -42,7 +42,7 @@
 //!
 //! # What it needs
 //!
-//! Redis 6 or later, or Valkey. Redis Cluster is not supported. Entries are stored as JSON under
+//! Redis 6 or later, or Valkey. Redis Cluster is not supported. Entries are stored in a compact format of their own under
 //! `<prefix>:<type>:`. The type is the full path of the projection, so renaming or moving it leaves the
 //! old entries behind, and so does adding or removing both the limit and the time of its policy.
 //! Entries without a time stay until something deletes them.
@@ -50,18 +50,23 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+mod compact;
 mod cooldown;
 mod hub;
 mod link;
+mod names;
+mod near;
 mod stash;
 mod storage;
 mod store;
 mod switches;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use kido_core::cache::{Cache, Policy, Projection};
 use link::Link;
+use near::Held;
 pub use redis::RedisError;
 pub use store::RedisStore;
 
@@ -71,6 +76,7 @@ pub use store::RedisStore;
 pub struct Redis {
     link: Link,
     prefix: Arc<str>,
+    held: Option<Held>,
 }
 
 impl Redis {
@@ -80,13 +86,28 @@ impl Redis {
     /// Only an address that makes no sense is an error. If Redis cannot be reached, the cache is empty
     /// until it can.
     pub async fn connect(address: &str) -> Result<Self, RedisError> {
-        Ok(Self { link: Link::connect(address).await?, prefix: "kido".into() })
+        Ok(Self { link: Link::connect(address).await?, prefix: "kido".into(), held: None })
     }
 
     /// Starts all keys with this instead of `kido`. Bots that share a Redis need different prefixes.
     #[must_use]
     pub fn prefix(mut self, prefix: impl Into<Arc<str>>) -> Self {
         self.prefix = prefix.into();
+        self.held = self.held.map(|held| held.with_prefix(&self.prefix));
+        self
+    }
+
+    /// Holds what the bot reads from the cache in its memory for some time, so that reading it again takes well under
+    /// a microsecond instead of a way to Redis and back. A few seconds are enough for most of it.
+    ///
+    /// If another process changes an entry, it tells this one. Should that message get lost, what you read is at most
+    /// this much older than what is in Redis. Entries with a limit are not held, nor those with a ttl of less than ten
+    /// times as long.
+    ///
+    /// Call it inside of a Tokio runtime, like [`connect`](Self::connect).
+    #[must_use]
+    pub fn near(mut self, time: Duration) -> Self {
+        self.held = Some(Held::new(time, &self.prefix));
         self
     }
 }
@@ -99,6 +120,6 @@ impl Cache for Redis {
     type Store<P: Projection> = RedisStore<P>;
 
     fn open<P: Projection>(&self, policy: Policy) -> RedisStore<P> {
-        RedisStore::new(self.link.clone(), &self.prefix, policy)
+        RedisStore::new(self.link.clone(), &self.prefix, policy, self.held.as_ref())
     }
 }

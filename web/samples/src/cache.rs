@@ -79,6 +79,18 @@ async fn redis(token: &str) -> kido::Result<ClientBuilder<()>> {
     Ok(bot)
 }
 
+async fn near(token: &str) -> kido::Result<ClientBuilder<()>> {
+    // #region redis-near
+    let redis = kido::redis::Redis::connect("redis://127.0.0.1")
+        .await?
+        .prefix("my-bot")
+        .near(Duration::from_secs(5));
+    let bot = Client::builder(token)
+        .cache(Caching::new(redis).keep::<Guild>(Policy::new()));
+    // #endregion
+    Ok(bot)
+}
+
 async fn cooldowns(token: &str) -> kido::Result<ClientBuilder<()>> {
     // #region redis-cooldowns
     let redis = kido::redis::Redis::connect("redis://127.0.0.1")

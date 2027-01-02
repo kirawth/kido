@@ -55,6 +55,42 @@ async fn passes_the_shared_tests() {
 }
 
 #[tokio::test]
+async fn holds_what_was_read() {
+    let Some(address) = address() else { return };
+    let near = async || Redis::connect(&address).await.unwrap().near(Duration::from_secs(30));
+    conformance::check(&Fresh(near().await)).await;
+
+    let prefix = prefix();
+    let connect = async || near().await.prefix(prefix.as_str()).open::<Note>(Policy::new());
+    let (here, there) = (connect().await, connect().await);
+    here.set(vec![(key(1, 1), note(1)), (key(1, 2), note(2))]).await;
+    // Until both listen, and have the entry.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let read = there.get(key(1, 1)).await.unwrap();
+    assert!(std::sync::Arc::ptr_eq(&read, &there.get(key(1, 1)).await.unwrap()), "it comes from the memory");
+    here.set(vec![(key(1, 1), note(3))]).await;
+    here.flush().await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(there.get(key(1, 1)).await, Some(note(3)), "the other process said that it changed");
+    here.clear(1).await;
+    here.flush().await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!((here.get(key(1, 1)).await, there.get(key(1, 1)).await), (None, None));
+}
+
+#[tokio::test]
+async fn reads_entries_of_older_versions() {
+    let Some(address) = address() else { return };
+    let prefix = prefix();
+    let store = Redis::connect(&address).await.unwrap().prefix(prefix.as_str()).open::<Note>(Policy::new());
+    let mut redis = redis::Client::open(address).unwrap().get_multiplexed_async_connection().await.unwrap();
+    let hash = format!("{prefix}:{}:1", std::any::type_name::<Note>());
+    let json = serde_json::to_string(&*note(5)).unwrap();
+    let _: () = redis.hset(hash, 5, json).await.unwrap();
+    assert_eq!(store.get(key(1, 5)).await, Some(note(5)));
+}
+
+#[tokio::test]
 async fn counts_cooldowns() {
     let Some(address) = address() else { return };
     let prefix = prefix();

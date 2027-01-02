@@ -729,7 +729,12 @@ macro_rules! any_component {
                     #[serde(default, rename = "type")]
                     kind: Option<u64>,
                 }
-                let raw = Box::<RawValue>::deserialize(deserializer)?;
+                let raw = if deserializer.is_human_readable() {
+                    Box::<RawValue>::deserialize(deserializer)?
+                } else {
+                    // A store of the cache with a format of its own, which cannot hand over a part as JSON.
+                    serde_json::value::to_raw_value(&Value::deserialize(deserializer)?).map_err(D::Error::custom)?
+                };
                 let raw = raw.get();
                 let component = match serde_json::from_str::<Tag>(raw).map_err(D::Error::custom)?.kind {
                     $(Some($value) => serde_json::from_str(raw).map(Self::$variant),)*

@@ -13,6 +13,18 @@ cargo add kido --features redis
 
 You can use several caches at once and choose for each type where it goes. Reading works [as before](/docs/guides/cache#read).
 
+Entries are stored in a compact format, not as JSON. A member takes 158 bytes instead of 754. Entries that an older version of Kido wrote can still be read.
+
+## Close at hand
+
+`.near(Duration::from_secs(5))` holds what you read from the cache in the memory of the process for that time. Reading it again then takes no way to Redis. If another process changes an entry, it tells the others. Should that message get lost, what you read is at most those five seconds old.
+
+<include cwd>samples/src/cache.rs#redis-near</include>
+
+Entries with a `limit`, or with a `ttl` of less than ten times this, are always read from Redis.
+
+Prefixes and [settings](/docs/guides/settings) are in memory anyway.
+
 ## While the bot is away
 
 Events that happen while the bot is offline never reach it. What was deleted in that time would stay in Redis for good, so give everything a `ttl`.

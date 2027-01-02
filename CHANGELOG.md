@@ -95,6 +95,7 @@ New:
 - `client.transcript(channel, 5_000)` saves a channel as a web page, and `CreateMessage::preview` shows a message in the browser before you send it
 - `client.take_use("weather", limit)` limits anything, with the same counting as cooldowns
 - `ClientBuilder::event_if_changed` runs a handler only if something in a projection of the cache is different
+- `Redis::near` holds what was read from Redis in memory for a few seconds, and hears from other processes when it changes
 
 Changed:
 
@@ -125,11 +126,13 @@ Faster:
 - Event handlers that finish at once no longer get a task of their own, only those that wait or are busy for long. An event takes 8.4 µs of CPU instead of 14.3 in the benchmark with a handler for everything
 - The cache keeps each user once, however many servers they are in, and needs less for the rest: 1,000 servers with 100 whole members each take 75 MiB instead of 191. Reading a guild takes 93 ns instead of 463, because nothing is copied
 - Everything the cache keeps is updated at the same time. With a store that takes time, they waited for each other
+- Entries in Redis are in a compact format instead of JSON. A member takes 158 bytes instead of 754, a server 188 instead of 1,260. Reading is a little faster than JSON, writing takes 3.4 µs instead of 2.2. Entries in JSON can still be read
 
 Fixed:
 
 - Prefix commands with `nsfw` work in threads of age-restricted channels
 - Prefix commands with `nsfw` work in direct messages
+- `GameDirectMessage` with components can be read. Before, the event was lost
 
 ## 3.0.0
 
