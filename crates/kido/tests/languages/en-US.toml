@@ -1,0 +1,14 @@
+# The default.
+hello = "Hello, {name}! {{}}"
+only_here = "Only in English"
+
+[ticket]
+closed = "{user} closed \"{title}\"."
+help = """
+First line
+  second {title}
+"""
+
+[members]
+one = "{count} member"
+other = "{count} members in {guild}"

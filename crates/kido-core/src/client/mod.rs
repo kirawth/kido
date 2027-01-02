@@ -55,7 +55,7 @@ use crate::gateway::{GatewayError, ShardInfo, ShardStatus, Shards};
 use crate::http::{Http, HttpError, Raw};
 use crate::lock::Locks;
 use crate::middleware::MiddlewareInfo;
-use crate::model::{ApplicationId, ChannelId, CommandType, GuildId, Intents, Permissions, UserId};
+use crate::model::{ApplicationId, ChannelId, CommandType, GuildId, Intents, Locale, Permissions, UserId};
 use crate::settings::SettingsCache;
 use crate::signature::Signer;
 use crate::stash::AnyStash;
@@ -110,6 +110,8 @@ pub(crate) struct Shared<S> {
     pub planned: Notify,
     pub signer: Signer,
     on_denied: DeniedHook<S>,
+    pub language: Option<LanguageHook<S>>,
+    pub premium_unlocked: bool,
     middleware_observers: Vec<MiddlewareObserver>,
     stop: watch::Sender<bool>,
 }
@@ -124,6 +126,7 @@ enum Task {
 type Extensions = HashMap<TypeId, Box<dyn Any + Send + Sync>>;
 type MiddlewareObserver = Box<dyn Fn(&MiddlewareInfo<'_>) + Send + Sync>;
 type DeniedHook<S> = Box<dyn Fn(BaseContext<S>, Denied) -> BoxFuture<'static, crate::Result> + Send + Sync>;
+pub(crate) type LanguageHook<S> = Box<dyn Fn(BaseContext<S>) -> BoxFuture<'static, Option<Locale>> + Send + Sync>;
 type Hook<S> = Box<dyn FnOnce(Client<S>) -> BoxFuture<'static, crate::Result> + Send>;
 
 impl<S> Clone for Client<S> {

@@ -15,6 +15,7 @@ mod events;
 mod help;
 mod http;
 mod landing;
+mod languages;
 mod later;
 mod middleware;
 mod migrating;

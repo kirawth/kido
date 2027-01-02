@@ -1,0 +1,8 @@
+hello = "Hallo {name}!"
+
+[ticket]
+closed = '"{title}" wurde von {user} geschlossen.'  # another order
+
+[members]
+one = "ein Mitglied"
+other = "{count} Mitglieder"

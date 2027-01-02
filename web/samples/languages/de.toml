@@ -1,0 +1,8 @@
+hello = "Hallo {name}!"
+
+[ticket]
+closed = "{user} hat dieses Ticket geschlossen."
+
+[members]
+one = "{count} Mitglied"
+other = "{count} Mitglieder"

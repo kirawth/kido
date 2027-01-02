@@ -319,6 +319,28 @@ impl<S> BaseContext<S> {
         self.interaction()?.locale.as_ref()
     }
 
+    /// The languages to answer in, the best one first: what [`ClientBuilder::language`] says, the user's, and the
+    /// server's. Discord only sends the last two with interactions. For prefix commands, the server's is known if the
+    /// bot keeps [`Guild`] in its cache.
+    ///
+    /// [`ClientBuilder::language`]: crate::client::ClientBuilder::language
+    pub async fn languages(&self) -> Vec<Locale> {
+        let mut languages = Vec::new();
+        if let Some(choose) = &self.client().shared().language {
+            languages.extend(choose(self.clone()).await);
+        }
+        match (self.interaction(), self.guild_id()) {
+            (Some(interaction), _) => {
+                languages.extend(interaction.locale.iter().chain(&interaction.guild_locale).cloned());
+            }
+            (None, Some(guild)) => {
+                languages.extend(self.cache().find::<Guild>(guild).await.map(|guild| guild.preferred_locale));
+            }
+            (None, None) => {}
+        }
+        languages
+    }
+
     /// Answers the user.
     ///
     /// The first call responds to the interaction, or fills in the answer after a [`defer`](Self::defer).

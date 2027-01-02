@@ -1,0 +1,24 @@
+---
+title: Premium
+description: Commands for those who bought something from your bot.
+---
+
+Discord can sell subscriptions and single products for a bot. Each has an ID, its SKU. This command only runs for users and servers that have bought it:
+
+<include cwd>samples/src/languages.rs#premium</include>
+
+Everyone else sees "This is a premium feature." with Discord's button to buy it. [`on_denied`](/docs/guides/middleware#in-your-words) changes the words: the reason is `Denied::NotPremium(sku)`.
+
+Inside a handler, ask for it:
+
+<include cwd>samples/src/languages.rs#sku</include>
+
+`ctx.entitlements()` lists everything that the user and the server have bought. Discord sends it with slash commands and clicks. For prefix commands, Kido asks for it each time.
+
+## Try it
+
+During development, give everything to everyone:
+
+<include cwd>samples/src/languages.rs#unlock</include>
+
+To see what buyers see, make a test entitlement with `client.http().create_test_entitlement(..)`. Nobody pays for that.

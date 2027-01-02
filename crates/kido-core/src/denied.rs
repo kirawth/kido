@@ -6,7 +6,7 @@
 use std::fmt;
 use std::time::Duration;
 
-use crate::model::{Number, Permissions, RoleId};
+use crate::model::{Number, Permissions, RoleId, SkuId};
 
 /// Why something did not run. As text, it is what users see by default.
 ///
@@ -28,6 +28,8 @@ pub enum Denied {
     BotPermissions(Permissions),
     /// The user does not have this role.
     Role(RoleId),
+    /// Neither the user nor the server has bought this.
+    NotPremium(SkuId),
     /// It is not for this user or place, as [`Not`](crate::middleware::Not) says.
     NotAllowed,
     /// The button, menu or form is for somebody else.
@@ -124,6 +126,7 @@ impl fmt::Display for Denied {
             Self::UserPermissions(missing) => write!(f, "You need these permissions: {}.", missing.names()),
             Self::BotPermissions(missing) => write!(f, "I need these permissions: {}.", missing.names()),
             Self::Role(role) => write!(f, "You need the role <@&{role}>."),
+            Self::NotPremium(_) => f.write_str("This is a premium feature."),
             Self::NotAllowed => f.write_str("You cannot use this here."),
             Self::NotYours => f.write_str("This is not for you."),
             Self::Running => f.write_str("This is still running. Wait until it is done."),

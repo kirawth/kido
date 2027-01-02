@@ -88,6 +88,8 @@ New:
 - `Storage` is where all of this is remembered: in memory, in a file with `FileStorage`, in Redis, or in your own database
 - `client.lock("import")` makes sure that only one process does something
 - `Clock::manual` turns the time forward in tests
+- `kido::languages!` makes a method for each text in a folder with a file per language. Names and values are checked while compiling, and each language counts in its own way. `Texts::of(&ctx)` picks the user's language, the server's, or what `ClientBuilder::language` says
+- `middleware = HasSku<123>` is for what users and servers buy, and shows others the button to buy it. `ctx.has_sku(..)` and `ctx.entitlements()` ask inside a handler, and `unlock_premium` gives everything to everyone during development
 
 Changed:
 

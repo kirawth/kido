@@ -1,0 +1,4 @@
+members.one = "{count} osoba"
+members.few = "{count} osoby"
+members.many = "{count} osób"
+members.other = "{count} osoby"

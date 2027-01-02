@@ -9,6 +9,7 @@ mod command;
 mod component;
 mod folder;
 mod function;
+mod languages;
 mod modal;
 mod pattern;
 
@@ -211,6 +212,41 @@ pub fn command_fn(settings: TokenStream, function: TokenStream) -> TokenStream {
 pub fn load(input: TokenStream) -> TokenStream {
     let folder = parse_macro_input!(input as folder::Folder);
     folder::expand(&folder).unwrap_or_else(syn::Error::into_compile_error).into()
+}
+
+/// Makes a method for each text in a folder with a file per language, such as `en-US.toml` and `de.toml`.
+///
+/// ```ignore
+/// kido::languages!(pub struct Texts("languages", default = "en-US"));
+///
+/// let texts = Texts::of(&ctx).await;
+/// ctx.reply(texts.hello("Mia")).await?;
+/// ctx.reply(texts.members(3)).await?;
+/// ```
+///
+/// A file has names and texts. `{name}` is a value, and becomes an argument of the method. Names in a table are put
+/// together, so this also makes `ticket_closed`:
+///
+/// ```toml
+/// hello = "Hello, {name}!"
+///
+/// [ticket]
+/// closed = "The ticket is closed."
+///
+/// [members]
+/// one = "{count} member"
+/// other = "{count} members"
+/// ```
+///
+/// A table with the forms `zero`, `one`, `two`, `few`, `many` and `other` is one text that depends on `count`. Each
+/// language needs `other` and the forms it has.
+///
+/// A text or value that the default language does not have is an error while compiling. A text that is not translated
+/// is taken from the default language, and listed in `Texts::MISSING`.
+#[proc_macro]
+pub fn languages(input: TokenStream) -> TokenStream {
+    let input = parse_macro_input!(input as languages::Languages);
+    languages::expand(&input).unwrap_or_else(syn::Error::into_compile_error).into()
 }
 
 /// Marks a function that handles an event, so that [`load!`] finds it.

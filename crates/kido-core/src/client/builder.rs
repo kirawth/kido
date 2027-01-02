@@ -19,8 +19,8 @@ use super::register::Target;
 use super::routes::Routes;
 use super::webhook::Intake;
 use super::{
-    Client, ClientError, DeniedHook, ErrorContext, Extensions, Hook, MiddlewareObserver, PrivateAnswers, Running,
-    SHARED, Shared, register, streams,
+    Client, ClientError, DeniedHook, ErrorContext, Extensions, Hook, LanguageHook, MiddlewareObserver, PrivateAnswers,
+    Running, SHARED, Shared, register, streams,
 };
 use crate::app_event::AppEvent;
 use crate::cache::{Caches, Caching, Old, Projection};
@@ -39,6 +39,7 @@ use crate::jobs::{Job, JobKind};
 use crate::middleware::{Flow, Middleware, MiddlewareInfo};
 use crate::modal::Modal;
 use crate::model::body::AllowedMentions;
+use crate::model::component::{ActionRow, Button};
 use crate::model::event::{
     Event, EventKind, GuildAuditLogEntryCreate, InteractionCreate, MessageCreate, MessageDelete, MessageDeleteBulk,
     MessageUpdate,
@@ -80,6 +81,8 @@ pub struct ClientBuilder<S> {
     on_finish: Vec<FinishHook<S>>,
     on_error: ErrorHook<S>,
     on_denied: DeniedHook<S>,
+    language: Option<LanguageHook<S>>,
+    premium_unlocked: bool,
     prefixes: PrefixRules<S>,
     on_unknown: Option<UnknownHook<S>>,
     wanted: Wanted,
@@ -188,6 +191,8 @@ impl<S: State> ClientBuilder<S> {
             on_finish: Vec::new(),
             on_error: Box::new(|ctx, error| Box::pin(default_error_hook(ctx, error))),
             on_denied: Box::new(|ctx, denied| Box::pin(default_denied_hook(ctx, denied))),
+            language: None,
+            premium_unlocked: false,
             prefixes: PrefixRules::default(),
             on_unknown: None,
             wanted: Wanted::default(),
@@ -632,6 +637,24 @@ impl<S: State> ClientBuilder<S> {
         self
     }
 
+    /// Chooses the language to answer somebody in, for example from the [`settings`](crate::settings) of their
+    /// server. `None` leaves it to what Discord says. See [`BaseContext::languages`].
+    pub fn language<F, Fut>(mut self, choose: F) -> Self
+    where
+        F: Fn(BaseContext<S>) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Option<Locale>> + Send + 'static,
+    {
+        self.language = Some(Box::new(move |ctx| Box::pin(choose(ctx))));
+        self
+    }
+
+    /// Acts as if everybody had bought everything, for development: `unlock_premium(cfg!(debug_assertions))`. See
+    /// [`premium`](crate::premium).
+    pub fn unlock_premium(mut self, unlock: bool) -> Self {
+        self.premium_unlocked = unlock;
+        self
+    }
+
     /// Gives the bot another clock, for tests.
     pub fn clock(mut self, clock: Clock) -> Self {
         self.clock = clock;
@@ -1039,6 +1062,8 @@ impl<S: State> ClientBuilder<S> {
             planned: Default::default(),
             signer: Signer::new(&signing_key),
             on_denied: self.on_denied,
+            language: self.language,
+            premium_unlocked: self.premium_unlocked,
             middleware_observers: self.middleware_observers,
             stop,
         }));
@@ -1124,7 +1149,10 @@ async fn default_error_hook<S: State>(ctx: ErrorContext<S>, error: Error) {
 }
 
 async fn default_denied_hook<S: State>(ctx: BaseContext<S>, denied: Denied) -> Result {
-    let message = CreateMessage::new().content(denied.to_string()).allowed_mentions(AllowedMentions::none());
+    let mut message = CreateMessage::new().content(denied.to_string()).allowed_mentions(AllowedMentions::none());
+    if let Denied::NotPremium(sku) = denied {
+        message = message.component(ActionRow::new([Button::premium(sku)]));
+    }
     // For a prefix command, such a text is no secret. It is only worth hiding by taking it away again.
     let brief = matches!(ctx.client().habits().private, PrivateAnswers::DeleteAfter(_));
     ctx.reply(if ctx.interaction().is_some() || brief { message.ephemeral() } else { message }).await?;
