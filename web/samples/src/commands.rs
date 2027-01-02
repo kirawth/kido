@@ -153,6 +153,31 @@ mod slow {
         // #endregion
     }
 
+    // #region other
+    async fn add_command(
+        ctx: &BaseContext<()>,
+        guild: GuildId,
+        name: &str,
+    ) -> kido::Result {
+        let mut command = ApplicationCommand::default();
+        command.name = name.to_owned();
+        command.description = "Made by this server".to_owned();
+        let app = ctx.client().application_id();
+        ctx.http()
+            .create_guild_application_command(app, guild, &command)
+            .await?;
+        Ok(())
+    }
+
+    fn other(token: &str) -> kido::client::ClientBuilder<()> {
+        Client::builder(token).on_other_command(|ctx| async move {
+            // Look up in your database what this server wants to say here.
+            ctx.reply(format!("This is `{}`.", ctx.name())).await?;
+            Ok(())
+        })
+    }
+    // #endregion
+
     // #region defer
     /// Summarize this channel
     #[derive(Command)]

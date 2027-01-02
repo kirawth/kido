@@ -37,6 +37,10 @@ New:
 - Middleware that puts others together: `Any<(A, B)>` and `Not<A>`. And `HasRole`, `InChannel`, and `Alone`, which runs something only once at a time
 - A tuple of middleware takes up to twelve instead of six
 - `ctx.require_above(user)` stops unless both the user and the bot stand above somebody
+- `client.command_changes(..)` shows what registering commands would change, and the log names what it did
+- `dev_guild_if(cfg!(debug_assertions), guild)` registers commands in one server during development, and cleans it up afterwards
+- `client.command_mention("ticket close")` gives a link to a slash command
+- `on_other_command` handles commands that servers make while the bot runs. `ctx.options()` reads their options
 
 Changed:
 

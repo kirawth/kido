@@ -1,15 +1,16 @@
 use std::any::TypeId;
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
 use tokio::sync::{Semaphore, mpsc, watch};
 use tokio::task::JoinSet;
 
 use super::dispatch::{
-    self, Dispatch, ErrorHook, EventHandler, FinishHook, Finished, GlobalMiddleware, OldHandler, Switch,
+    self, Dispatch, ErrorHook, EventHandler, FinishHook, Finished, GlobalMiddleware, OldHandler, OtherHook, Switch,
 };
 use super::peers::{Question, Questions};
 use super::prefixes::{PrefixRules, Prefixes, UnknownCommand, UnknownHook};
+use super::register::Target;
 use super::routes::Routes;
 use super::webhook::Intake;
 use super::{
@@ -74,7 +75,8 @@ pub struct ClientBuilder<S> {
     questions: Questions<S>,
     shards: Option<u32>,
     max_handlers: usize,
-    dev_guild: Option<GuildId>,
+    target: Target,
+    on_other: Option<OtherHook<S>>,
     register: bool,
     request_observers: Vec<RequestObserver>,
     middleware_observers: Vec<MiddlewareObserver>,
@@ -110,6 +112,7 @@ impl ClientBuilder<()> {
             || self.prefixes.optional.is_some()
             || self.on_unknown.is_some()
             || !self.on_finish.is_empty()
+            || self.on_other.is_some()
         {
             builder
                 .problems
@@ -132,7 +135,7 @@ impl ClientBuilder<()> {
         builder.cluster = self.cluster;
         builder.shards = self.shards;
         builder.max_handlers = self.max_handlers;
-        builder.dev_guild = self.dev_guild;
+        builder.target = self.target;
         builder.register = self.register;
         builder
     }
@@ -170,7 +173,8 @@ impl<S: State> ClientBuilder<S> {
             questions: Questions::new(),
             shards: None,
             max_handlers: MAX_HANDLERS,
-            dev_guild: None,
+            target: Target::default(),
+            on_other: None,
             register: true,
             request_observers: Vec::new(),
             middleware_observers: Vec::new(),
@@ -493,8 +497,40 @@ impl<S: State> ClientBuilder<S> {
     }
 
     /// Registers global commands in one guild instead, for development.
-    pub fn dev_guild(mut self, guild: impl Into<GuildId>) -> Self {
-        self.dev_guild = Some(guild.into());
+    ///
+    /// They stay there when the bot starts without this, next to the global ones.
+    /// [`dev_guild_if`](Self::dev_guild_if) also cleans up.
+    pub fn dev_guild(self, guild: impl Into<GuildId>) -> Self {
+        self.dev_guild_if(true, guild)
+    }
+
+    /// Like [`dev_guild`](Self::dev_guild) while you develop. Otherwise, it registers global commands, and
+    /// deletes the copies that development left in the guild. So the same code works in both cases:
+    ///
+    /// ```
+    /// # let bot = kido_core::client::Client::builder("token");
+    /// bot.dev_guild_if(cfg!(debug_assertions), 123456789012345678)
+    /// # ;
+    /// ```
+    pub fn dev_guild_if(mut self, developing: bool, guild: impl Into<GuildId>) -> Self {
+        let guild = Some(guild.into());
+        (self.target.dev_guild, self.target.clean) = if developing { (guild, None) } else { (None, guild) };
+        self
+    }
+
+    /// Handles slash and menu commands that the bot does not have as a type, such as those that a server made
+    /// for itself. [`BaseContext::name`] and [`BaseContext::options`] say what was used. Middleware for
+    /// everything runs first.
+    ///
+    /// Register them with [`Http::create_guild_application_command`]. With this hook, registering the bot's own
+    /// commands leaves others in a guild as they are. Global ones are still deleted.
+    pub fn on_other_command<F, Fut>(mut self, hook: F) -> Self
+    where
+        F: Fn(BaseContext<S>) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result> + Send + 'static,
+    {
+        self.on_other = Some(Arc::new(move |ctx| Box::pin(hook(ctx))));
+        self.target.keep_others = true;
         self
     }
 
@@ -675,9 +711,10 @@ impl<S: State> ClientBuilder<S> {
         let http = http.build();
         let failed = |doing| move |source| ClientError::Http { doing, source };
         let application = http.get_my_application().await.map_err(failed("get the application"))?;
-        if self.register {
-            register::register(&http, application.id, &self.routes, self.dev_guild).await?;
-        }
+        let command_ids = match self.register {
+            true => register::register(&http, application.id, &self.routes, self.target).await?,
+            false => Default::default(),
+        };
         let (stop, stopped) = watch::channel(false);
         let collectors = Collectors::default();
         self.wanted.message_collectors = collectors.messages.count.clone();
@@ -729,7 +766,8 @@ impl<S: State> ClientBuilder<S> {
             caches: self.caches,
             prefixes: self.prefixes,
             peers,
-            dev_guild: self.dev_guild,
+            target: self.target,
+            command_ids: RwLock::new(command_ids),
             extensions: self.extensions,
             typing: Typing::default(),
             running: Arc::default(),
@@ -748,6 +786,7 @@ impl<S: State> ClientBuilder<S> {
             auto_defer: self.auto_defer,
             check_autocomplete: self.check_autocomplete,
             on_finish: self.on_finish,
+            on_other: self.on_other,
             events: self.events,
             with_old: self.with_old,
             middleware: self.middleware,

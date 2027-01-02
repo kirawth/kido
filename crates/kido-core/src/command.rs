@@ -98,6 +98,13 @@ impl<'a> Options<'a> {
         }
     }
 
+    /// Reads an option whose name is only known while the bot runs. `None` if it is not there or has another
+    /// type.
+    pub fn find<T: OptionValue>(&self, name: &str) -> Option<T> {
+        let option = self.options.iter().find(|option| option.name == name)?;
+        T::read(option.value.as_ref()?, self.resolved)
+    }
+
     /// The chosen subcommand or group.
     pub fn subcommand(&self) -> Option<(&'a str, Options<'a>)> {
         use CommandOptionType::{SubCommand, SubCommandGroup};

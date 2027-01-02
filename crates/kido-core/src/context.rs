@@ -519,7 +519,11 @@ impl<S> BaseContext<S> {
         Ok(())
     }
 
-    pub(crate) fn options(&self) -> Result<Options<'_>> {
+    /// The options of a command as the user filled them in. Commands get them as their fields. This is for
+    /// [`on_other_command`](crate::client::ClientBuilder::on_other_command) and for middleware.
+    ///
+    /// For a prefix command, they are only there once its checks are over.
+    pub fn options(&self) -> Result<Options<'_>> {
         match &self.0.origin {
             Origin::Interaction(interaction) => match &interaction.data {
                 InteractionData::Command(data) | InteractionData::Autocomplete(data) => Ok(Options::new(data)),

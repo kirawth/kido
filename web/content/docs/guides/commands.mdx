@@ -19,6 +19,10 @@ Register the commands in one server, so that they are not visible everywhere bef
 
 <include cwd>samples/src/commands.rs#dev-guild</include>
 
+`.dev_guild_if(cfg!(debug_assertions), 123456789012345678)` does this only in debug builds. A release build then registers the commands everywhere and deletes the copies in your server, which would otherwise show every command twice.
+
+`client.command_changes(None)` tells what registering would add, change and delete, without doing it. Print it after a start with `.register_commands(false)` to look before you leap.
+
 A command that should always exist in one server only is added with `guild_command::<Hello>(guild_id)`.
 
 ## Answering
@@ -99,3 +103,15 @@ A tuple struct with a `User`, `Member` or `Message` is a command that users find
 ## Prefix commands
 
 With `#[command(prefix)]`, the same command can be used by writing a message, such as `!roll 20`. [Prefix commands](/docs/guides/prefix-commands) have a page of their own.
+
+## Mention a command
+
+`client.command_mention("ticket close").await?` gives you a text such as `</ticket close:123>`, which Discord shows as a link that opens the command.
+
+## Commands that servers make
+
+Some bots let each server add commands of its own. Those have no type, so one function handles all of them:
+
+<include cwd>samples/src/commands.rs#other</include>
+
+Middleware for everything runs first. Discord allows 100 such commands in a server.

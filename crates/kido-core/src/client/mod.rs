@@ -12,7 +12,7 @@ mod webhook;
 use std::any::{Any, TypeId};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::Duration;
 
 use tokio::sync::watch;
@@ -22,6 +22,7 @@ use tokio::time::timeout;
 pub use builder::ClientBuilder;
 pub use dispatch::{Ending, Finished};
 pub use prefixes::{Prefixes, UnknownCommand};
+pub use register::CommandChanges;
 pub use routes::RouteInfo;
 #[doc(hidden)]
 pub use routes::{guard, run_subcommand};
@@ -39,9 +40,10 @@ use crate::endpoint::{Endpoint, PublicKey};
 use crate::gateway::{GatewayError, Shards};
 use crate::http::{Http, HttpError, Raw};
 use crate::middleware::MiddlewareInfo;
-use crate::model::{ApplicationId, ChannelId, GuildId, Intents, Permissions, UserId};
+use crate::model::{ApplicationId, ChannelId, CommandType, GuildId, Intents, Permissions, UserId};
 use crate::{BoxFuture, Error};
 use prefixes::PrefixRules;
+use register::{CommandIds, Target};
 use routes::Routes;
 use webhook::Intake;
 
@@ -66,7 +68,8 @@ pub(crate) struct Shared<S> {
     pub caches: Caches,
     prefixes: PrefixRules<S>,
     peers: Option<Peers>,
-    dev_guild: Option<GuildId>,
+    target: Target,
+    command_ids: RwLock<CommandIds>,
     extensions: Extensions,
     pub typing: Typing,
     /// Handlers that may run only once at a time and do.
@@ -213,8 +216,42 @@ impl<S> Client<S> {
     /// Tells Discord about the bot's commands, as on start. With a guild, the global commands are
     /// registered there instead.
     pub async fn register_commands(&self, guild: Option<GuildId>) -> Result<(), ClientError> {
-        let Shared { http, application_id, routes, dev_guild, .. } = &*self.0;
-        register::register(http, *application_id, routes, guild.or(*dev_guild)).await
+        let Shared { http, application_id, routes, target, .. } = &*self.0;
+        let target = Target { dev_guild: guild.or(target.dev_guild), ..*target };
+        let ids = register::register(http, *application_id, routes, target).await?;
+        self.0.command_ids.write().unwrap_or_else(PoisonError::into_inner).extend(ids);
+        Ok(())
+    }
+
+    /// What [`register_commands`](Self::register_commands) would change, without changing it. To see that before
+    /// a start does it, switch that off with [`ClientBuilder::register_commands`].
+    pub async fn command_changes(&self, guild: Option<GuildId>) -> Result<Vec<CommandChanges>, HttpError> {
+        let Shared { http, application_id, routes, target, .. } = &*self.0;
+        let target = Target { dev_guild: guild.or(target.dev_guild), ..*target };
+        register::changes(http, *application_id, routes, target).await
+    }
+
+    /// Text that shows a slash command as a link, such as `</ticket close:123>`. Clicking it opens the command.
+    /// The name is the full one, as in [`CommandInfo::name`]. `None` if Discord does not know the command.
+    ///
+    /// The IDs are known from registering. A bot that did not do that asks Discord once.
+    pub async fn command_mention(&self, name: &str) -> Result<Option<String>, HttpError> {
+        let Shared { http, application_id, routes, target, command_ids, .. } = &*self.0;
+        let whole = name.split(' ').next().unwrap_or_default();
+        let Some(route) = routes.commands.get(&(CommandType::Chat, whole)) else { return Ok(None) };
+        let place = route.guild.or(target.dev_guild);
+        let known =
+            command_ids.read().unwrap_or_else(PoisonError::into_inner).get(&place).map(|ids| ids.get(whole).copied());
+        let id = match known {
+            Some(id) => id,
+            None => {
+                let ids = register::ids(http, *application_id, place).await?;
+                let id = ids.get(whole).copied();
+                command_ids.write().unwrap_or_else(PoisonError::into_inner).insert(place, ids);
+                id
+            }
+        };
+        Ok(id.map(|id| format!("</{name}:{id}>")))
     }
 
     /// Waits until the bot begins to stop. Handlers that run for long can use this to finish in time.

@@ -32,6 +32,8 @@ pub(super) type ErrorHook<S> = Box<dyn Fn(ErrorContext<S>, Error) -> BoxFuture<'
 
 pub(super) type FinishHook<S> = Box<dyn Fn(BaseContext<S>, Finished) -> BoxFuture<'static, ()> + Send + Sync>;
 
+pub(super) type OtherHook<S> = Arc<dyn Fn(BaseContext<S>) -> BoxFuture<'static, Result> + Send + Sync>;
+
 /// Discord waits 3 seconds for the first answer. The rest is for the way there.
 const SLOW: Duration = Duration::from_secs(2);
 
@@ -78,6 +80,8 @@ pub(super) struct Dispatch<S> {
     pub auto_defer: bool,
     /// Whether middleware runs before suggestions.
     pub check_autocomplete: bool,
+    /// What handles commands that the bot has no type for.
+    pub on_other: Option<OtherHook<S>>,
     /// What runs after every handler.
     pub on_finish: Vec<FinishHook<S>>,
     /// Limits how many handlers run at once.
@@ -289,6 +293,12 @@ impl<S: State> Dispatch<S> {
         match &interaction.data {
             InteractionData::Command(data) => {
                 let Some(route) = routes.commands.get(&(data.kind, data.name.as_str())) else {
+                    if let Some(hook) = self.on_other.clone() {
+                        return Some(self.call(context(&full_name(data)), async move |ctx| {
+                            ctx.0.progress.store(Ending::Ran as u8, Ordering::Relaxed);
+                            hook(ctx).await
+                        }));
+                    }
                     tracing::warn!(command = data.name, "Discord knows a command that this bot does not have");
                     return None;
                 };
