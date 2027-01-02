@@ -54,6 +54,8 @@ New:
 - `ctx.reply_long(text)` sends a text of any length, and `text::split` cuts one without breaking words, emoji or blocks of code
 - `CreateMessage::check` checks the limits without sending. The limit of 6000 characters for all embeds together is checked too
 - `kido-test` is a crate of its own: a Discord inside your tests, with users who type `/ban user:tom`, click, pick and fill in forms, a server that remembers what the bot did, messages compared as pictures, and a Discord that is slow or fails
+- `cargo kido` is a tool for the command line: `new` makes a bot that runs, `add` writes a file with a command, button, form or event, `dev` restarts the bot when a file changes, `check` finds wrong settings at Discord, and `deploy` writes files for Docker, Compose, systemd or Fly.io
+- `#[event_fn]` marks event handlers that `kido::load!` should find
 
 Changed:
 

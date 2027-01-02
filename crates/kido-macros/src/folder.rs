@@ -37,6 +37,8 @@ impl Parse for Folder {
 struct Found {
     /// Method of the builder and path of the type.
     handlers: Vec<(&'static str, Vec<Ident>, Ident)>,
+    /// Functions with `#[event_fn]`.
+    events: Vec<(Vec<Ident>, Ident)>,
     /// Types that are part of another command.
     subcommands: HashSet<String>,
 }
@@ -55,6 +57,7 @@ pub fn expand(folder: &Folder) -> syn::Result<TokenStream> {
         let method = Ident::new(method, Span::call_site());
         quote!(.#method::<#(#path::)*#ty>())
     });
+    let events = found.events.iter().map(|(path, name)| quote!(.event(#(#path::)*#name)));
     Ok(quote! {
         #(#docs)*
         #vis mod #name {
@@ -66,7 +69,7 @@ pub fn expand(folder: &Folder) -> syn::Result<TokenStream> {
             pub fn all(
                 bot: ::kido::client::ClientBuilder<#state>,
             ) -> ::kido::client::ClientBuilder<#state> {
-                bot #(#calls)*
+                bot #(#calls)* #(#events)*
             }
         }
     })
@@ -109,9 +112,12 @@ impl Found {
             Item::Struct(item) => (&item.attrs, &item.ident),
             Item::Enum(item) => (&item.attrs, &item.ident),
             Item::Fn(item) => {
-                let is_command = |attr: &Attribute| last(attr).is_some_and(|name| name == "command_fn");
-                if item.attrs.iter().any(is_command) {
+                let has = |wanted: &str| item.attrs.iter().filter_map(last).any(|name| name == wanted);
+                if has("command_fn") {
                     self.handlers.push(("command", path.to_vec(), item.sig.ident.clone()));
+                }
+                if has("event_fn") {
+                    self.events.push((path.to_vec(), item.sig.ident.clone()));
                 }
                 return;
             }

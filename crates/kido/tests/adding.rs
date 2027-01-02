@@ -43,5 +43,7 @@ async fn folders_functions_and_lists_add_commands() {
     assert_eq!(bot.answer(&id).await, "closed");
     let id = bot.click("reopen").await;
     assert_eq!(bot.response(&id).await["data"]["content"], "open");
+    bot.gateway.dispatch("GUILD_MEMBER_ADD", member("9")).await;
+    assert_eq!(bot.sent_message().await["content"], "Hi user9");
     bot.stop().await;
 }

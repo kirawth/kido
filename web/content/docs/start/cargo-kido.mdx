@@ -1,0 +1,55 @@
+---
+title: cargo kido
+description: A tool that starts, runs, checks and deploys bots.
+---
+
+```sh
+cargo install cargo-kido
+```
+
+## Start a bot
+
+```sh
+cargo kido new my-bot
+```
+
+It asks a few questions and writes a bot with one command, a button and a test. Put the token into the file `.env`, as `.env.example` shows, and Git leaves that file out. With `--yes`, it asks nothing. `--prefix` and `--docker` add prefix commands and a Dockerfile.
+
+## Add something
+
+| Command | Writes |
+| --- | --- |
+| `cargo kido add command ban` | `src/commands/ban.rs` with a command |
+| `cargo kido add button vote` | A button that carries a number |
+| `cargo kido add form report` | A form with two inputs |
+| `cargo kido add event guild_member_add` | A handler for an event |
+
+A name such as `admin/ban` puts the file into a folder. Because the bot uses [`load!`](/docs/start/project-layout#load-a-whole-folder), the file is all it takes. Nothing is ever overwritten.
+
+## While you write
+
+```sh
+cargo kido dev
+```
+
+This builds the bot and starts it. When you save a file, it builds again, and replaces the bot once the new one compiles. Until then, the old one keeps running. The bot gets the variables from `.env`.
+
+## Before you ask why it does not work
+
+```sh
+cargo kido check
+```
+
+It asks Discord about the bot and compares the answers with your code:
+
+- whether the token is right
+- whether the privileged intents that the code names are switched on
+- whether the bot has the permissions from your `bot_permissions` in its servers
+- how many of the 100 slash commands are used
+- settings that surprise people, such as an address for interactions, which keeps them from a bot on the gateway
+
+It changes nothing. If something has to be fixed, it ends with an error, so it can run before a release.
+
+## Deploy
+
+`cargo kido deploy docker` writes a `Dockerfile`. `compose`, `systemd` and `fly` write what those need, and tell you which commands to run. [Deployment](/docs/start/deployment) explains the files.

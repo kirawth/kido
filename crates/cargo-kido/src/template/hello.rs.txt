@@ -1,0 +1,31 @@
+use kido::prelude::*;
+
+/// Say hello
+#[derive(Command)]
+{{command}}pub struct Hello {
+    /// Whom to greet, yourself by default
+    user: Option<User>,
+}
+
+impl<S: State> Run<S> for Hello {
+    async fn run(self, ctx: Context<S>) -> kido::Result {
+        let user = self.user.as_ref().unwrap_or(ctx.user());
+        let message = CreateMessage::new()
+            .content(format!("Hello {}!", user.username))
+            .component(ActionRow::new([Again.button("Again")]));
+        ctx.reply(message).await?;
+        Ok(())
+    }
+}
+
+#[derive(Component)]
+#[component("hello:again")]
+pub struct Again;
+
+impl<S: State> Run<S> for Again {
+    async fn run(self, ctx: ComponentContext<S>) -> kido::Result {
+        let text = format!("Hello again, {}!", ctx.user().username);
+        ctx.reply(text).await?;
+        Ok(())
+    }
+}

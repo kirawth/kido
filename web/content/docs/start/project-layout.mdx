@@ -30,7 +30,7 @@ For a few commands in one place, `.plugin(kido::commands![Ban, Kick, Mute])` is 
 
 ## Load a whole folder
 
-`load!` makes a module from a folder and finds the commands, buttons and forms in it, so that a new file is all it takes:
+`load!` makes a module from a folder and finds the commands, buttons, forms and the event handlers with `#[event_fn]` in it, so that a new file is all it takes:
 
 ```rust title="src/main.rs"
 kido::load!(mod commands: () = "src/commands");

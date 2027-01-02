@@ -80,7 +80,7 @@ pub use kido_core::{
     endpoint, gateway, handler, http, middleware, modal, model, oauth2, plugin, stash, switches, text,
 };
 pub use kido_core::{client::Client, context::Context};
-pub use kido_macros::{Choice, Command, Component, Modal, command_fn, load};
+pub use kido_macros::{Choice, Command, Component, Modal, command_fn, event_fn, load};
 #[cfg(feature = "redis")]
 #[doc(inline)]
 pub use kido_redis as redis;
@@ -101,7 +101,7 @@ pub mod prelude {
     pub use kido_core::model::component::*;
     pub use kido_core::model::event::*;
     pub use kido_core::model::*;
-    pub use kido_macros::{Choice, Command, Component, Modal, command_fn};
+    pub use kido_macros::{Choice, Command, Component, Modal, command_fn, event_fn};
 }
 
 /// Adds several commands at once.

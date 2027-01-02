@@ -211,3 +211,30 @@ pub fn load(input: TokenStream) -> TokenStream {
     let folder = parse_macro_input!(input as folder::Folder);
     folder::expand(&folder).unwrap_or_else(syn::Error::into_compile_error).into()
 }
+
+/// Marks a function that handles an event, so that [`load!`] finds it.
+///
+/// ```ignore
+/// use std::sync::Arc;
+///
+/// use kido::prelude::*;
+///
+/// #[event_fn]
+/// pub async fn greet<S: State>(_: Client<S>, joined: Arc<GuildMemberAdd>) -> kido::Result {
+///     println!("{:?} joined", joined.user);
+///     Ok(())
+/// }
+/// ```
+///
+/// Without `load!`, add it with `.event(greet)`. The attribute is not needed then.
+#[proc_macro_attribute]
+pub fn event_fn(settings: TokenStream, function: TokenStream) -> TokenStream {
+    let item = function.clone();
+    let function = parse_macro_input!(item as ItemFn);
+    if !settings.is_empty() || function.sig.asyncness.is_none() || function.sig.inputs.len() != 2 {
+        let problem = "an event handler is an `async fn` that takes the client and the event, such as \
+                       `async fn greet<S: State>(client: Client<S>, joined: Arc<GuildMemberAdd>) -> kido::Result`";
+        return syn::Error::new_spanned(&function.sig, problem).into_compile_error().into();
+    }
+    quote::quote!(#function).into()
+}
