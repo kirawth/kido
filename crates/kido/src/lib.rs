@@ -43,6 +43,7 @@
 //! - [`help`] is a ready command that explains the others.
 //! - [`cache`] keeps what Discord sends, only as much as you choose.
 //! - [`cluster`] spreads a bot over several processes.
+//! - [`monitor`] shows how a running bot is doing: health checks, Prometheus, a page, and reports of errors.
 //! - [`collector`] waits for clicks, forms and messages inside a handler.
 //! - [`endpoint`] receives interactions and webhook events over HTTP instead of the gateway.
 //! - [`oauth2`] lets users log in with Discord.
@@ -86,7 +87,7 @@ pub use kido_core::voice;
 pub use kido_core::{
     Error, Reply, Result, app_event, automod, cache, client, clock, cluster, collector, command, component, context,
     cooldown, denied, dialog, endpoint, gateway, handler, http, invites, jobs, languages, lock, middleware, modal,
-    model, oauth2, page, plugin, premium, schedule, settings, stash, storage, switches, text, webhooks,
+    model, monitor, oauth2, page, plugin, premium, schedule, settings, stash, storage, switches, text, webhooks,
 };
 pub use kido_core::{client::Client, context::Context};
 pub use kido_macros::{Choice, Command, Component, Modal, TextOption, command_fn, event_fn, languages, load};

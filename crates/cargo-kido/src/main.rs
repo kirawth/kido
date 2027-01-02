@@ -25,7 +25,7 @@ Usage: cargo kido <command>
   add event <event>       Adds a handler, such as for guild_member_add
   dev [arguments]         Builds the bot and restarts it when a file changes
   check                   Looks at the token, intents, permissions, commands and settings at Discord
-  deploy <target>         Writes files for docker, compose, systemd or fly
+  deploy <target>         Writes files for docker, compose, kubernetes, systemd or fly
 
 `dev` and `check` read DISCORD_TOKEN from the environment or from the file .env.";
 

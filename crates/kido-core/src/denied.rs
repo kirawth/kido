@@ -7,6 +7,7 @@ use std::fmt;
 use std::time::Duration;
 
 use crate::model::{Number, Permissions, RoleId, SkuId};
+use crate::monitor::ErrorCode;
 
 /// Why something did not run. As text, it is what users see by default.
 ///
@@ -61,8 +62,8 @@ pub enum Denied {
     TimedOut,
     /// The answer should be a direct message, which the user does not accept.
     NoDirectMessages,
-    /// The handler failed. [`ClientBuilder::on_error`](crate::client::ClientBuilder::on_error) has the error.
-    Failed,
+    /// The handler failed. The error is in the log under this code, and [`ClientBuilder::on_error`](crate::client::ClientBuilder::on_error) has it.
+    Failed(ErrorCode),
     /// A reason of your own.
     Custom(String),
 }
@@ -144,7 +145,7 @@ impl fmt::Display for Denied {
             Self::NoDirectMessages => {
                 f.write_str("I cannot send you a direct message. Allow them in the privacy settings of this server.")
             }
-            Self::Failed => f.write_str("Something went wrong."),
+            Self::Failed(code) => write!(f, "Something went wrong. Error code: `{code}`"),
             Self::Custom(reason) => f.write_str(reason),
         }
     }

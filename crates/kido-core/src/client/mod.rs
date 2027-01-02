@@ -57,6 +57,7 @@ use crate::http::{Http, HttpError, Raw};
 use crate::lock::Locks;
 use crate::middleware::MiddlewareInfo;
 use crate::model::{ApplicationId, ChannelId, CommandType, GuildId, Intents, Locale, Permissions, UserId};
+use crate::monitor::ErrorCode;
 use crate::settings::SettingsCache;
 use crate::signature::Signer;
 use crate::stash::AnyStash;
@@ -433,6 +434,8 @@ pub struct ErrorContext<S> {
     pub context: Option<BaseContext<S>>,
     /// Name of what failed, such as `ticket close`, `ticket:{id}:close` or `MESSAGE_CREATE`.
     pub name: String,
+    /// What to tell the user, so that you find the error in the log.
+    pub code: ErrorCode,
 }
 
 impl<S> fmt::Debug for ErrorContext<S> {

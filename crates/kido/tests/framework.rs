@@ -84,7 +84,9 @@ async fn errors_and_panics_are_reported_without_details() {
     let mut bot = start(Client::builder(token()).command::<Fail>()).await;
     for how in ["panic", "error"] {
         let id = bot.command("fail", json!([{ "name": "how", "type": 3, "value": how }])).await;
-        assert_eq!(bot.answer(&id).await, "Something went wrong.");
+        let answer = bot.answer(&id).await;
+        assert!(answer.starts_with("Something went wrong. Error code: `ERR-"), "{answer}");
+        assert!(!answer.contains("secret"));
     }
     bot.stop().await;
 }

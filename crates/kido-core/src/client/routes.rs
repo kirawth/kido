@@ -16,6 +16,7 @@ use crate::handler::{Defer, Handler, Run, State, kind};
 use crate::middleware::{Flow, Middleware};
 use crate::modal::{Inputs, Modal};
 use crate::model::*;
+use crate::monitor;
 use crate::reply::Phase;
 use crate::signature::{self, Sign};
 use crate::{BoxFuture, Result};
@@ -317,6 +318,7 @@ where
         return input.run(ctx).await;
     }
     base.0.progress.store(Ending::Ran as u8, Ordering::Relaxed);
+    monitor::began();
     let running = catch_panic(input.run(ctx));
     let result = match H::TIMEOUT {
         Some(limit) => timeout(limit, running).await.ok(),

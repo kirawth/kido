@@ -348,6 +348,11 @@ async fn listen(node: &Arc<Connection>, lavalink: &Lavalink, mut socket: Socket)
         match incoming {
             Incoming::Ready { resumed, session_id } => {
                 was_ready = true;
+                // Players that are made from now on tell the server about themselves.
+                let players = lavalink.players();
+                if !resumed {
+                    players.iter().filter(|player| Arc::ptr_eq(&player.server(), node)).for_each(Player::repeat_all);
+                }
                 let (node, lavalink) = (node.clone(), lavalink.clone());
                 {
                     let mut state = lock(&node.state);
@@ -355,7 +360,7 @@ async fn listen(node: &Arc<Connection>, lavalink: &Lavalink, mut socket: Socket)
                     state.is_up = true;
                 }
                 node.is_lost.store(false, Ordering::Relaxed);
-                work.spawn(async move { begin(&node, &lavalink, resumed).await });
+                work.spawn(async move { begin(&node, &lavalink, players, resumed).await });
             }
             Incoming::PlayerUpdate { guild_id, state } => {
                 if let Some(player) = player_at(lavalink, node, guild_id) {
@@ -380,7 +385,7 @@ fn player_at(lavalink: &Lavalink, node: &Arc<Connection>, guild: GuildId) -> Opt
 }
 
 /// Brings a server that has just connected up to date.
-async fn begin(node: &Arc<Connection>, lavalink: &Lavalink, resumed: bool) {
+async fn begin(node: &Arc<Connection>, lavalink: &Lavalink, players: Vec<Player>, resumed: bool) {
     let name = node.node.name.as_str();
     tracing::info!(node = name, resumed, "connected to Lavalink");
     if let Some(session) = node.session() {
@@ -397,10 +402,10 @@ async fn begin(node: &Arc<Connection>, lavalink: &Lavalink, resumed: bool) {
         }
     }
     let mut work = JoinSet::new();
-    for player in lavalink.players() {
+    for player in players {
         let (node, server) = (node.clone(), player.server());
         if Arc::ptr_eq(&server, &node) {
-            work.spawn(async move { if resumed { player.compare().await } else { player.replay().await } });
+            work.spawn(async move { if resumed { player.compare().await } else { player.catch_up().await } });
         } else if server.is_lost() && !server.is_up() {
             work.spawn(async move { player.change_server(node).await });
         }

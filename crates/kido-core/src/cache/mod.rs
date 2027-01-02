@@ -562,6 +562,12 @@ impl Caches {
         self.kept.values().find(|kept| kept.resource == name || kept.name == name).map(|kept| &*kept.keeper)
     }
 
+    /// What is kept with its hits and misses. Unlike [`stats`](Self::stats), this asks no store.
+    pub(crate) fn uses(&self) -> Vec<(&'static str, u64, u64)> {
+        let uses = |kept: &Kept| (kept.name, kept.hits.load(Ordering::Relaxed), kept.misses.load(Ordering::Relaxed));
+        self.kept.values().map(uses).collect()
+    }
+
     /// What is kept and how many entries there are.
     pub async fn stats(&self) -> Vec<CacheStats> {
         let mut stats = Vec::new();

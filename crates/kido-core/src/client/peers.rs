@@ -117,7 +117,7 @@ pub struct Totals {
 }
 
 impl<S> Client<S> {
-    /// Every process of the bot with its shards. Without a [`cluster`](crate::cluster), that is this one, with an empty
+    /// Every process of the bot with its shards. Without a [`cluster`], that is this one, with an empty
     /// ID.
     pub async fn processes(&self) -> Result<Vec<Process>, HubError> {
         match self.peers() {
@@ -166,7 +166,7 @@ impl<S> Client<S> {
     }
 
     /// Asks the process that runs the shard of a guild, which may be this one. So whatever belongs to a guild, such as
-    /// its voice call, is reached from everywhere. Without a [`cluster`](crate::cluster), this works too.
+    /// its voice call, is reached from everywhere. Without a [`cluster`], this works too.
     ///
     /// The answer comes from [`ClientBuilder::on_ask`](super::ClientBuilder::on_ask).
     pub async fn ask_guild<Q: cluster::Question>(

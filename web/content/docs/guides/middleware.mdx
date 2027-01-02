@@ -97,7 +97,7 @@ Kido explains a refusal in English. `on_denied` replaces that in one place, for 
 
 <include cwd>samples/src/middleware.rs#denied</include>
 
-The reasons are listed in [`Denied`](https://docs.rs/kido/latest/kido/denied/enum.Denied.html). When a handler fails, the reason is `Denied::Failed`, unless you replaced [`on_error`](/docs/guides/errors).
+The reasons are listed in [`Denied`](https://docs.rs/kido/latest/kido/denied/enum.Denied.html). When a handler fails, the reason is `Denied::Failed` with the code of the error, unless you replaced [`on_error`](/docs/guides/errors).
 
 ## The order
 

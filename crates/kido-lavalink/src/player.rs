@@ -858,10 +858,9 @@ impl Player {
         }
     }
 
-    /// Tells the server everything.
-    pub(crate) async fn replay(&self) {
+    /// The server has to hear everything again. [`Player::catch_up`] has to follow.
+    pub(crate) fn repeat_all(&self) {
         lock(&self.0.state).news = news::ALL;
-        self.catch_up().await;
     }
 
     /// Finds out what has happened at a server that has gone on without the bot.

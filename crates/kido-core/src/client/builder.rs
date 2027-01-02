@@ -11,8 +11,8 @@ use tokio::task::JoinSet;
 
 use super::audit::Audited;
 use super::dispatch::{
-    self, Dispatch, ErrorHook, EventHandler, FinishHook, Finished, GlobalMiddleware, Listener, OldHandler, OtherHook,
-    Switch,
+    self, Dispatch, ErrorHook, ErrorObserver, EventHandler, FinishHook, Finished, GlobalMiddleware, Listener,
+    OldHandler, OtherHook, Switch,
 };
 use super::peers::{Answerer, Questions};
 use super::prefixes::{PrefixRules, Prefixes, UnknownCommand, UnknownHook};
@@ -47,6 +47,7 @@ use crate::model::event::{
 };
 use crate::model::presence::UpdatePresence;
 use crate::model::*;
+use crate::monitor::with_causes;
 use crate::plugin::Plugin;
 use crate::schedule::{self, Every, EveryKind, Kind, Recurring, Task, TaskKind};
 use crate::settings;
@@ -57,6 +58,8 @@ use crate::{BoxFuture, Error, Result};
 
 /// Handlers that may run at the same time by default.
 const MAX_HANDLERS: usize = 4096;
+/// From when on the log warns about a handler. Discord gives up on an interaction after this time.
+const SLOW_AFTER: Duration = Duration::from_secs(3);
 
 type OldCheck = fn(&Caches) -> Result<(), String>;
 type RequestObserver = Box<dyn Fn(&RequestInfo<'_>) + Send + Sync>;
@@ -83,6 +86,8 @@ pub struct ClientBuilder<S> {
     check_autocomplete: bool,
     on_finish: Vec<FinishHook<S>>,
     on_error: ErrorHook<S>,
+    error_observers: Vec<ErrorObserver<S>>,
+    slow_after: Option<Duration>,
     on_denied: DeniedHook<S>,
     language: Option<LanguageHook<S>>,
     premium_unlocked: bool,
@@ -195,6 +200,8 @@ impl<S: State> ClientBuilder<S> {
             check_autocomplete: true,
             on_finish: Vec::new(),
             on_error: Box::new(|ctx, error| Box::pin(default_error_hook(ctx, error))),
+            error_observers: Vec::new(),
+            slow_after: Some(SLOW_AFTER),
             on_denied: Box::new(|ctx, denied| Box::pin(default_denied_hook(ctx, denied))),
             language: None,
             premium_unlocked: false,
@@ -504,6 +511,14 @@ impl<S: State> ClientBuilder<S> {
         Fut: Future<Output = ()> + Send + 'static,
     {
         self.on_finish.push(Box::new(move |ctx, finished| Box::pin(hook(ctx, finished))));
+        self
+    }
+
+    /// The log warns about commands, components and modals that take longer than this, and says what took the time:
+    /// checks, requests, rate limits, and what you measure with [`timed`](crate::monitor::timed). Waiting for users
+    /// in a collector does not count. 3 seconds by default, `None` for never.
+    pub fn slow_after(mut self, time: impl Into<Option<Duration>>) -> Self {
+        self.slow_after = time.into();
         self
     }
 
@@ -913,6 +928,13 @@ impl<S: State> ClientBuilder<S> {
         self
     }
 
+    /// Calls a function with every error of a handler, before [`on_error`](Self::on_error). Unlike that, it replaces
+    /// nothing, so a plugin can count or report errors with it.
+    pub fn observe_errors(mut self, observer: impl Fn(&ErrorContext<S>, &Error) + Send + Sync + 'static) -> Self {
+        self.error_observers.push(Box::new(observer));
+        self
+    }
+
     /// Runs once before the first event is handled. An error stops the bot.
     pub fn on_start<F, Fut>(mut self, hook: F) -> Self
     where
@@ -1145,6 +1167,8 @@ impl<S: State> ClientBuilder<S> {
             middleware: self.middleware,
             switches: self.switches,
             on_error: self.on_error,
+            error_observers: self.error_observers,
+            slow_after: self.slow_after,
             on_unknown: self.on_unknown,
             slots: Arc::new(Semaphore::new(self.max_handlers)),
         });
@@ -1189,16 +1213,11 @@ fn at_kind<T>(handlers: &mut Vec<Vec<T>>, kind: EventKind) -> &mut Vec<T> {
 }
 
 async fn default_error_hook<S: State>(ctx: ErrorContext<S>, error: Error) {
-    let mut causes = String::new();
-    let mut source = error.source();
-    while let Some(cause) = source {
-        causes.push_str(&format!(": {cause}"));
-        source = cause.source();
-    }
-    tracing::error!(handler = ctx.name, "{error}{causes}");
+    tracing::error!(handler = ctx.name, code = %ctx.code, "{}", with_causes(&error));
+    let code = ctx.code;
     if let Some(ctx) = ctx.context {
         // Problems with the answer itself are logged there.
-        let _ = ctx.tell(Denied::Failed).await;
+        let _ = ctx.tell(Denied::Failed(code)).await;
     }
 }
 

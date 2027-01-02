@@ -60,7 +60,7 @@ async fn only_uses_that_ran_count() {
     assert_eq!(bot.sent_message().await["content"], "`times` has to be a whole number.\nUsage: `play <times>`");
     for (times_, answer) in [(2, "Not twice."), (0, "Something went wrong."), (1, "played")] {
         let id = bot.command("play", times(times_)).await;
-        assert_eq!(bot.answer(&id).await, answer);
+        assert!(bot.answer(&id).await.starts_with(answer));
     }
     // The server shares its try, so this is refused for somebody else.
     let data = json!({ "id": "1", "name": "play", "type": 1, "options": times(1) });

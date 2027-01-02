@@ -9,6 +9,7 @@ use futures_util::FutureExt;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep, timeout, timeout_at};
+use tracing::{Instrument, Span};
 
 use super::answers::SHOW;
 use super::prefixes::UnknownHook;
@@ -26,6 +27,7 @@ use crate::handler::State;
 use crate::middleware::Flow;
 use crate::model::event::{Event, EventKind, GuildAuditLogEntryCreate, InteractionCreate, MessageCreate};
 use crate::model::*;
+use crate::monitor::{self, ErrorCode};
 use crate::signature::{self, Verdict};
 use crate::{BoxFuture, Error, Result};
 
@@ -38,6 +40,8 @@ type Ready = Box<dyn FnOnce() -> BoxFuture<'static, Result> + Send>;
 pub(super) type GlobalMiddleware<S> = for<'a> fn(&'a BaseContext<S>) -> BoxFuture<'a, Result<Flow>>;
 pub(super) type Switch<S> = Box<dyn Fn(BaseContext<S>) -> BoxFuture<'static, Result<bool>> + Send + Sync>;
 pub(super) type ErrorHook<S> = Box<dyn Fn(ErrorContext<S>, Error) -> BoxFuture<'static, ()> + Send + Sync>;
+
+pub(super) type ErrorObserver<S> = Box<dyn Fn(&ErrorContext<S>, &Error) + Send + Sync>;
 
 pub(super) type FinishHook<S> = Box<dyn Fn(BaseContext<S>, Finished) -> BoxFuture<'static, ()> + Send + Sync>;
 
@@ -58,6 +62,8 @@ pub struct Finished {
     pub ending: Ending,
     /// How long it took, with all checks and requests.
     pub duration: Duration,
+    /// How much of that it waited for users in a collector.
+    pub waited: Duration,
 }
 
 /// What became of a command, component or modal.
@@ -79,6 +85,11 @@ pub enum Ending {
 const LONG: Duration = Duration::from_micros(200);
 /// How many times such a handler gets a task from the start, until it has another chance.
 const APART: u32 = 1000;
+
+/// What the log says about everything in an event handler.
+fn span(name: &'static str, shard: u32) -> Span {
+    tracing::info_span!(parent: None, "event", name, shard)
+}
 
 /// A handler for an event and how it behaved.
 pub(super) struct Listener<S> {
@@ -105,6 +116,9 @@ pub(super) struct Dispatch<S> {
     /// What decides whether a command is on.
     pub switches: Vec<Switch<S>>,
     pub on_error: ErrorHook<S>,
+    pub error_observers: Vec<ErrorObserver<S>>,
+    /// From when on the log warns about a handler.
+    pub slow_after: Option<Duration>,
     /// What to do with a prefix command that does not exist.
     pub on_unknown: Option<UnknownHook<S>>,
     /// Whether to answer clicks and forms that nothing handles.
@@ -237,10 +251,11 @@ pub(super) async fn run<S: State>(
             dispatch.spawn(&mut running, task).await;
         }
         for handler in dispatch.events.get(kind as usize).into_iter().flatten() {
-            dispatch.listen(&client, &mut running, handler, kind, &event).await;
+            dispatch.listen(&client, &mut running, handler, shard, kind, &event).await;
         }
         for handler in with_old {
-            dispatch.spawn(&mut running, dispatch.handle(&client, kind.name(), async move { handler().await })).await;
+            let task = dispatch.handle(&client, span(kind.name(), shard), kind.name(), async move { handler().await });
+            dispatch.spawn(&mut running, task).await;
         }
         while running.try_join_next().is_some() {}
     }
@@ -262,10 +277,12 @@ pub(super) async fn run_tasks<S: State>(
             Some(task) = tasks.recv() => match task {
                 Task::Work(name, work) => {
                     let (client, dispatch) = (client.clone(), dispatch.clone());
-                    running.spawn(async move {
+                    let span = tracing::info_span!("task", name);
+                    let work = async move {
                         let result = catch_panic(work).await;
                         dispatch.report(client, None, &name, result).await;
-                    });
+                    };
+                    running.spawn(work.instrument(span));
                 }
                 Task::Event(event) => dispatch.emitted(&client, &mut running, event).await,
             },
@@ -309,16 +326,18 @@ impl<S: State> Dispatch<S> {
         client: &Client<S>,
         running: &mut JoinSet<()>,
         listener: &Listener<S>,
+        shard: u32,
         kind: EventKind,
         event: &AnyEvent,
     ) {
         // Taken before the handler starts. One that holds something others wait for must not wait for them.
         let slot = self.slot().await;
         let mut handled = (listener.run)(client.clone(), event.clone());
+        let span = span(kind.name(), shard);
         let apart = listener.apart.load(Ordering::Relaxed);
         if apart == 0 {
             let started = Instant::now();
-            let finished = catch_panic(&mut handled).now_or_never();
+            let finished = span.in_scope(|| catch_panic(&mut handled).now_or_never());
             if started.elapsed() > LONG {
                 listener.apart.store(APART, Ordering::Relaxed);
             }
@@ -330,7 +349,7 @@ impl<S: State> Dispatch<S> {
         } else {
             listener.apart.store(apart - 1, Ordering::Relaxed);
         }
-        let task = self.handle(client, kind.name(), handled);
+        let task = self.handle(client, span, kind.name(), handled);
         running.spawn(async move {
             let _slot = slot;
             task.await;
@@ -341,7 +360,8 @@ impl<S: State> Dispatch<S> {
     async fn emitted(self: &Arc<Self>, client: &Client<S>, running: &mut JoinSet<()>, emitted: Emitted) {
         for handler in self.app_events.get(&emitted.kind).into_iter().flatten() {
             let (handler, event, to) = (handler.clone(), emitted.event.clone(), client.clone());
-            let task = self.handle(client, emitted.name, async move { handler(to, event).await });
+            let span = tracing::info_span!(parent: None, "event", name = emitted.name);
+            let task = self.handle(client, span, emitted.name, async move { handler(to, event).await });
             self.spawn(running, task).await;
         }
     }
@@ -350,19 +370,25 @@ impl<S: State> Dispatch<S> {
     fn handle(
         self: &Arc<Self>,
         client: &Client<S>,
+        span: Span,
         name: &'static str,
         handler: impl Future<Output = Result> + Send + 'static,
     ) -> BoxFuture<'static, ()> {
         let (dispatch, client) = (self.clone(), client.clone());
-        Box::pin(async move {
+        let handled = async move {
             let result = catch_panic(handler).await;
             dispatch.report(client, None, name, result).await;
-        })
+        };
+        Box::pin(handled.instrument(span))
     }
 
     pub async fn report(&self, client: Client<S>, context: Option<BaseContext<S>>, name: &str, result: Result) {
         if let Err(error) = result {
-            (self.on_error)(ErrorContext { client, context, name: name.to_owned() }, error).await;
+            let context = ErrorContext { client, context, name: name.to_owned(), code: ErrorCode::random() };
+            for observe in &self.error_observers {
+                observe(&context, &error);
+            }
+            (self.on_error)(context, error).await;
         }
     }
 
@@ -403,14 +429,23 @@ impl<S: State> Dispatch<S> {
         invoke: impl FnOnce(BaseContext<S>) -> Fut + Send + 'static,
     ) -> BoxFuture<'static, ()> {
         let dispatch = self.clone();
-        Box::pin(async move {
+        let (guild, shards) = (ctx.guild_id(), ctx.client().shards());
+        let span = tracing::info_span!(
+            parent: None,
+            "handler",
+            name = ctx.name(),
+            user = %ctx.user().id,
+            guild = guild.map(display),
+            shard = (!shards.is_empty()).then(|| guild.map_or(0, |guild| shards.of_guild(guild))),
+        );
+        let handled = async move {
             let started = Instant::now();
             let run = async {
                 if dispatch.all_middleware(&ctx).await? == Flow::Stop { Ok(()) } else { invoke(ctx.clone()).await }
             };
-            let run = catch_panic(run);
+            let run = monitor::measure(catch_panic(run));
             tokio::pin!(run);
-            let result = if dispatch.auto_defer && ctx.interaction().is_some() {
+            let (result, measured) = if dispatch.auto_defer && ctx.interaction().is_some() {
                 tokio::select! {
                     biased;
                     result = &mut run => result,
@@ -445,11 +480,16 @@ impl<S: State> Dispatch<S> {
             if ctx.interaction().is_none() {
                 ctx.end_command(ending == Ending::Ran).await;
             }
-            let finished = Finished { ending, duration: started.elapsed() };
+            let finished = Finished { ending, duration: started.elapsed(), waited: measured.waited };
+            let busy = finished.duration.saturating_sub(finished.waited);
+            if dispatch.slow_after.is_some_and(|most| busy > most) {
+                tracing::warn!("took {:.1} s: {measured}", busy.as_secs_f64());
+            }
             for hook in &dispatch.on_finish {
                 hook(ctx.clone(), finished).await;
             }
-        })
+        };
+        Box::pin(handled.instrument(span))
     }
 
     fn interaction(

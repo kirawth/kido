@@ -42,6 +42,11 @@ fn a_new_bot_passes_its_own_test() {
     assert!(!kido(&bot, &["add", "button", "vote"], &[]).status.success(), "nothing is overwritten");
     assert!(said(&kido(&bot, &["add", "event", "member_add"], &[])).contains("guild_member_add"));
     assert!(kido(&bot, &["deploy", "systemd"], &[]).status.success());
+    for (target, file) in [("compose", "compose.yaml"), ("kubernetes", "kubernetes.yaml"), ("fly", "fly.toml")] {
+        assert!(kido(&bot, &["deploy", target], &[]).status.success());
+        let text = std::fs::read_to_string(bot.join(file)).unwrap();
+        assert!(!text.contains("{{") && !text.contains('\t'), "{text}");
+    }
     assert!(std::fs::read_to_string(bot.join("my-bot.service")).unwrap().contains("ExecStart=/usr/local/bin/my-bot"));
     assert!(std::fs::read_to_string(bot.join("Dockerfile")).unwrap().contains("CMD [\"my-bot\"]"));
 

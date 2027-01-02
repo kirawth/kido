@@ -17,6 +17,7 @@ use crate::handler::State;
 use crate::modal::Modal;
 use crate::model::InteractionData;
 use crate::model::event::{Event, EventKind, MessageCreate};
+use crate::monitor::waited_for_users;
 
 /// Items that may wait to be collected. More are treated as if nobody was waiting.
 const QUEUE: usize = 32;
@@ -194,7 +195,10 @@ impl<S: State, T, R: Clone + 'static> Collector<S, T, R> {
         }
         let quiet = self.idle.map(later).filter(|quiet| *quiet < self.ends);
         loop {
-            let Ok(item) = timeout_at(quiet.unwrap_or(self.ends), self.receiver.recv()).await else {
+            let started = Instant::now();
+            let received = timeout_at(quiet.unwrap_or(self.ends), self.receiver.recv()).await;
+            waited_for_users(started.elapsed());
+            let Ok(item) = received else {
                 return self.end(if quiet.is_some() { Ended::Idle } else { Ended::Time });
             };
             if let Some(item) = (self.read)(item?) {

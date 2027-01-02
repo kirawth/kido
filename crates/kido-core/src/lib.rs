@@ -4,7 +4,7 @@
 //! - [`client`] puts a bot together and runs it.
 //! - [`command`], [`component`] and [`modal`] define what users can do, [`context`] answers them.
 //! - [`middleware`], [`collector`], [`cache`] and [`plugin`] build on these.
-//! - [`cluster`] spreads a bot over several processes.
+//! - [`cluster`] spreads a bot over several processes, and [`monitor`] shows how it is doing.
 //! - [`oauth2`] logs users in, [`endpoint`] receives requests from Discord.
 //! - [`text`] writes Discord's message markup.
 //! - [`http`] and [`gateway`] talk to Discord, [`model`] has its types. None of the three knows about
@@ -39,6 +39,7 @@ pub mod lock;
 pub mod middleware;
 pub mod modal;
 pub mod model;
+pub mod monitor;
 pub mod oauth2;
 pub mod page;
 pub mod plugin;

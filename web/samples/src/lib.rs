@@ -21,6 +21,7 @@ mod lavalink;
 mod middleware;
 mod migrating;
 mod modals;
+mod monitor;
 mod oauth;
 mod options;
 mod plugins;

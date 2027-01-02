@@ -127,7 +127,7 @@ async fn hooks_know_how_a_command_ended() {
         [("run", "ran"), ("stop", "No."), ("fail", "Something went wrong."), ("hang", "This took too long.")]
     {
         bot.say(&format!("!end {how}")).await;
-        assert_eq!(bot.sent_message().await["content"], answer);
+        assert!(bot.sent_message().await["content"].as_str().unwrap().starts_with(answer));
     }
     bot.stop().await;
     let expected =

@@ -108,13 +108,19 @@ New:
 - `call.record(..)` and `call.record_mixed(..)` write what people say to files, but only of those who agreed
 - `Speaker` and `Transcriber` connect programs that speak and understand speech: `call.say(..)` and `call.transcribe(..)`
 - `call.start_stage(..)`, `ask_to_speak`, `speak_on_stage`, `let_speak`, `set_status` and `play_soundboard` do in one call what took a request with a body
-- - Questions between processes are structs: a `Question` says what comes back. `client.ask_guild(..)` runs one in the process that has a server, and also works in a bot with one process. `client.process_of(guild)` says which one that is
+- Questions between processes are structs: a `Question` says what comes back. `client.ask_guild(..)` runs one in the process that has a server, and also works in a bot with one process. `client.process_of(guild)` says which one that is
 - `client.totals()` adds up servers, members and memory of all processes. `ShardInfo` has `guilds` and `members`
 - `peers.move_shard(7, process)` moves a shard to another process by hand, without losing an event
 - With interactions over HTTP and several processes, a click reaches the process whose collector waits for it
 - An interaction that is recorded and sent again over HTTP is refused
 - Messages and sessions in Redis are encrypted, not only signed
 - `kido-lavalink` is a new crate for music through [Lavalink](https://lavalink.dev) 4: search, a queue, filters, lyrics and events. When a server goes down, its players go on at another one, and they go on while the bot restarts
+- The plugin `Monitor` serves `/live` and `/ready` for health checks, `/metrics` for Prometheus, and a page with shards, processes, commands, requests, rate limits, the cache and the last errors. There is a dashboard for Grafana
+- The plugin `ErrorReports` writes errors to a channel or sends them to Sentry, the same one only once in 10 minutes. `ClientBuilder::observe_errors` is the hook behind it
+- Users see a code such as `ERR-7K2F` when something fails, and the log has it next to the error
+- Every line in the log says which command, user, server and shard it is about. These are spans of `tracing`, also around requests, so that OpenTelemetry can show a command as a timeline
+- The log warns about commands that take longer than 3 seconds, and says what took the time: checks, requests, rate limits, or what you measure with `monitor::timed`. `ClientBuilder::slow_after` changes the limit
+- `cargo kido deploy kubernetes`, and health checks in the files for Docker Compose
 
 Changed:
 
@@ -140,6 +146,7 @@ Changed:
 - `member.user` is an `Arc<User>`, some fields that are rarely set are in a `Box`, and `ImageHash` is no longer text inside. `ImageHash::as_str` is gone, use `to_string()`
 - `Track::stop` takes a track that waits out of the queue at once. Before, it stayed in the list until its turn
 - `Peers::ask` and `ClientBuilder::on_ask` take a `Question` instead of a topic and JSON, and answers have an `AskError` instead of a text. Every process is in the list now, also those that did not answer
+- `Denied::Failed` has the code of the error, and its text shows it
 - Processes of version 3 and 4 do not understand each other. Stop the old ones before you start the new ones
 
 Faster:

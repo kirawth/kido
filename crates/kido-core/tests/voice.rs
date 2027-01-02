@@ -470,7 +470,11 @@ async fn repeats() {
 
 /// A second of a tone, as samples.
 fn tone(loudness: f64, seconds: u32) -> Source {
-    let sample = move |at: u32| (f64::from(at) * 440.0 * std::f64::consts::TAU / 48_000.0).sin() * loudness;
+    tone_of(440.0, loudness, seconds)
+}
+
+fn tone_of(pitch: f64, loudness: f64, seconds: u32) -> Source {
+    let sample = move |at: u32| (f64::from(at) * pitch * std::f64::consts::TAU / 48_000.0).sin() * loudness;
     let samples: Vec<u8> =
         (0..48_000 * seconds).flat_map(|at| [(sample(at) as i16).to_le_bytes(); 2].concat()).collect();
     Source::pcm(Cursor::new(samples))
@@ -612,7 +616,8 @@ async fn records_those_who_agreed() {
     let mut setup = setup().await;
     let (call, mut connection) = join_company(&mut setup).await;
     let folder = std::env::temp_dir().join(format!("kido-record-{}", fastrand::u64(..)));
-    call.play(tone(8_000.0, 20));
+    // So low that it cannot cancel itself out when it is there twice, some milliseconds apart. One wave fills a frame.
+    call.play(tone_of(50.0, 8_000.0, 20));
 
     let recording = call.record(&folder);
     recording.allow(1);
@@ -623,7 +628,7 @@ async fn records_those_who_agreed() {
     let frames = read_recording(&folder.join("1.opus"));
     // They began to speak after the recording did.
     assert!(frames[0] < 0.001, "{frames:?}");
-    let loud = frames.iter().filter(|loud| (**loud - 0.17).abs() < 0.03).count();
+    let loud = frames.iter().filter(|loud| (0.01..0.19).contains(*loud)).count();
     assert!((45..=51).contains(&loud), "{loud} of {} frames: {frames:?}", frames.len());
 
     let recording = call.record_mixed(folder.join("all.ogg"));

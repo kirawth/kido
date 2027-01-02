@@ -30,6 +30,8 @@ use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::{TokioExecutor, TokioTimer};
 
+use tracing::{Instrument, Span};
+
 pub use hyper::{Method, StatusCode};
 
 pub use error::{DiscordError, FieldError, HttpError};
@@ -41,6 +43,7 @@ pub use user::UserHttp;
 use crate::cluster::AnyHub;
 use crate::model::Secret;
 use crate::model::body::AllowedMentions;
+use crate::monitor;
 use ratelimit::RateLimiter;
 use request::Parts;
 pub(crate) use request::{Builder, encode};
@@ -289,21 +292,28 @@ impl Http {
 
     /// Sends a request, or shares the answer if the same question is already on its way.
     async fn send(&self, parts: &Parts) -> Result<(StatusCode, Bytes), HttpError> {
+        let span = tracing::debug_span!(
+            "request",
+            method = %parts.method,
+            route = %parts.route.template,
+            status = tracing::field::Empty,
+        );
         if parts.method == Method::GET {
             let question = format!("{}{}", parts.route.path, parts.content.query);
-            return self.0.together.ask(question, self.send_this(parts)).await;
+            return self.0.together.ask(question, self.send_this(parts, &span)).instrument(span.clone()).await;
         }
-        let result = self.send_this(parts).await;
+        let result = self.send_this(parts, &span).instrument(span.clone()).await;
         self.0.together.changed();
         result
     }
 
     /// Sends a request, repeating it where that is safe.
-    async fn send_this(&self, parts: &Parts) -> Result<(StatusCode, Bytes), HttpError> {
+    async fn send_this(&self, parts: &Parts, span: &Span) -> Result<(StatusCode, Bytes), HttpError> {
         let repeatable = parts.content.once || parts.method != Method::POST && parts.method != Method::PATCH;
         let Retries { most, wait } = self.0.retries;
         let mut retry = 0;
         loop {
+            let asked = Instant::now();
             let permit = self.0.limiter.acquire(&parts.method, &parts.route, parts.low_priority);
             let permit = match parts.longest_wait {
                 Some(longest) => {
@@ -311,8 +321,13 @@ impl Http {
                 }
                 None => permit.await?,
             };
+            monitor::limited(asked.elapsed());
             let sent = Instant::now();
             let result = self.attempt(parts).await;
+            monitor::requested(&parts.method, &parts.route.template, sent.elapsed());
+            if let Ok((status, ..)) = &result {
+                span.record("status", status.as_u16());
+            }
             if let Some(observer) = &self.0.observer {
                 observer(&RequestInfo {
                     method: &parts.method,
@@ -356,6 +371,13 @@ impl Http {
             tokio::time::sleep(wait).await;
             retry += 1;
         }
+    }
+
+    /// Sends a request to another service over the same connections, without the token of the bot.
+    pub(crate) async fn send_elsewhere(&self, request: hyper::Request<Full<Bytes>>) -> Result<StatusCode, HttpError> {
+        let answer = tokio::time::timeout(self.0.timeout, self.0.client.request(request)).await;
+        let answer = answer.map_err(|_| HttpError::Timeout)?;
+        Ok(answer.map_err(|error| HttpError::Connection(error.into()))?.status())
     }
 
     async fn attempt(&self, parts: &Parts) -> Result<(StatusCode, HeaderMap, Bytes), Failure> {

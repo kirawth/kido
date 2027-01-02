@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bot</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --back: light-dark(#f6f7f9, #111318); --card: light-dark(#fff, #1a1d24); --line: light-dark(#e1e4ea, #2b303a);
+    --text: light-dark(#1b1e25, #e7e9ee); --soft: light-dark(#5b6270, #9aa1b0);
+    --good: light-dark(#157f3d, #4ade80); --warn: light-dark(#a15c00, #fbbf24); --bad: light-dark(#c02626, #f87171);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0 auto; max-width: 72rem; padding: 1.5rem 1rem 4rem; background: var(--back); color: var(--text);
+    font: 15px/1.5 system-ui, sans-serif; }
+  header { display: flex; flex-wrap: wrap; gap: .25rem 1rem; align-items: baseline; }
+  h1 { font-size: 1.25rem; margin: 0; }
+  h2 { font-size: 1rem; margin: 2rem 0 .5rem; }
+  .soft { color: var(--soft); }
+  .good { color: var(--good); } .warn { color: var(--warn); } .bad { color: var(--bad); }
+  #tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .75rem; margin-top: 1rem; }
+  .tile, .table, form { background: var(--card); border: 1px solid var(--line); border-radius: .5rem; }
+  .tile { padding: .75rem 1rem; }
+  .tile b { display: block; font-size: 1.4rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .table { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+  th, td { padding: .4rem 1rem; text-align: left; border-top: 1px solid var(--line); white-space: nowrap; }
+  tr:first-child th { border-top: 0; color: var(--soft); font-weight: 500; }
+  td.n, th.n { text-align: right; }
+  td.wide { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 16rem; }
+  form { max-width: 24rem; margin: 20vh auto 0; padding: 1.5rem; display: grid; gap: .75rem; }
+  input, button { font: inherit; padding: .5rem .75rem; border-radius: .375rem; border: 1px solid var(--line);
+    background: var(--back); color: inherit; }
+  button { cursor: pointer; }
+  [hidden] { display: none !important; }
+</style>
+<form id="login" hidden>
+  <label for="key">Key of the monitor</label>
+  <input id="key" type="password" autocomplete="current-password" required>
+  <button>Open</button>
+  <span id="wrong" class="bad" role="alert" hidden>That is not the key.</span>
+</form>
+<main id="main" hidden>
+  <header><h1>Bot <span id="bot"></span></h1><span id="about" class="soft"></span><span id="state" role="status"></span></header>
+  <div id="tiles"></div>
+  <div id="lists"></div>
+</main>
+<script>
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const number = new Intl.NumberFormat("en");
+  let key = sessionStorage.getItem("key");
+  let cache = [];
+
+  // Everything is set as text, never as HTML, because names and errors can hold anything.
+  const make = (tag, text, ...names) => {
+    const element = document.createElement(tag);
+    element.textContent = text ?? "";
+    element.className = names.filter(Boolean).join(" ");
+    return element;
+  };
+  const ago = (seconds) => {
+    for (const [name, size] of [["d", 86400], ["h", 3600], ["min", 60]])
+      if (seconds >= size) return Math.floor(seconds / size) + " " + name;
+    return Math.max(0, Math.floor(seconds)) + " s";
+  };
+  const size = (bytes) => bytes ? Math.round(bytes / 1048576) + " MiB" : "unknown";
+
+  /** A table. Each column is a name, how to read the cell, and whether it is a number. */
+  const table = (title, rows, columns) => {
+    if (!rows.length) return [];
+    const box = make("div", "", "table"), body = document.createElement("table");
+    const head = body.insertRow();
+    for (const [name, , kind] of columns) {
+      const cell = make("th", name, kind);
+      cell.scope = "col";
+      head.append(cell);
+    }
+    for (const row of rows) {
+      const line = body.insertRow();
+      for (const [, read, kind] of columns) {
+        const value = read(row), [text, tone] = Array.isArray(value) ? value : [value];
+        line.append(make("td", typeof text === "number" ? number.format(text) : text, kind, tone));
+      }
+    }
+    box.append(body);
+    return [make("h2", title), box];
+  };
+
+  const millis = (latency) => latency == null ? "" : Math.round(latency.secs * 1000 + latency.nanos / 1e6) + " ms";
+  const tone = (status) => status === "Connected" ? "good" : status === "Stopped" ? "bad" : "warn";
+
+  const show = (bot) => {
+    const sum = (read) => bot.shards.reduce((all, shard) => all + read(shard), 0);
+    const connected = bot.shards.filter((shard) => shard.status === "Connected").length;
+    const ready = connected === bot.shards.length;
+    $("bot").textContent = bot.application_id;
+    $("about").textContent = `Kido ${bot.version}, running for ${ago(bot.now - bot.started_at)}`;
+    $("state").textContent = bot.problem ?? (ready ? "ready" : "not ready");
+    $("state").className = bot.problem ? "bad" : ready ? "good" : "warn";
+    const tiles = [
+      ["Shards connected", `${connected} / ${bot.shards.length}`], ["Servers", sum((shard) => shard.guilds)],
+      ["Members", sum((shard) => shard.members)], ["Events", bot.events], ["Memory", size(bot.memory)],
+    ];
+    $("tiles").replaceChildren(...tiles.map(([name, value]) => {
+      const tile = make("div", "", "tile");
+      tile.append(make("b", typeof value === "number" ? number.format(value) : value), make("span", name, "soft"));
+      return tile;
+    }));
+    $("lists").replaceChildren(
+      ...table("Last errors", bot.errors, [
+        ["When", (error) => ago(bot.now - error.at) + " ago"], ["Code", (error) => error.code],
+        ["Handler", (error) => error.name], ["Error", (error) => error.error, "wide"],
+      ]),
+      ...(bot.cluster ? table("Processes", bot.processes, [
+        ["ID", (process) => process.id], ["Shards", (process) => process.shards.map((shard) => shard.id).join(", "), "wide"],
+        ["Servers", (process) => process.shards.reduce((all, shard) => all + shard.guilds, 0), "n"],
+        ["Memory", (process) => size(process.memory), "n"],
+      ]) : []),
+      ...table("Shards of this process", bot.shards, [
+        ["Shard", (shard) => shard.id, "n"], ["Status", (shard) => [shard.status, tone(shard.status)]],
+        ["Latency", (shard) => millis(shard.latency), "n"], ["Servers", (shard) => shard.guilds, "n"],
+        ["Members", (shard) => shard.members, "n"], ["Sessions", (shard) => shard.identifies, "n"],
+        ["Resumed", (shard) => shard.resumes, "n"], ["Missed heartbeats", (shard) => shard.missed_heartbeats, "n"],
+      ]),
+      ...table("Commands, components and modals", bot.handlers, [
+        ["Name", (handler) => handler.name], ["Used", (handler) => handler.count, "n"],
+        ["Average", (handler) => handler.average_ms + " ms", "n"], ["Stopped by a check", (handler) => handler.endings.stopped, "n"],
+        ["Failed", (handler) => [handler.endings.failed, handler.endings.failed && "bad"], "n"],
+        ["Timed out", (handler) => [handler.endings.timed_out, handler.endings.timed_out && "bad"], "n"],
+      ]),
+      ...table("Requests to Discord", bot.requests, [
+        ["Route", (route) => route.route], ["Sent", (route) => route.count, "n"],
+        ["Average", (route) => route.average_ms + " ms", "n"],
+        ["Rate limited", (route) => [route.limited, route.limited && "warn"], "n"],
+        ["Failed", (route) => [route.failed, route.failed && "bad"], "n"],
+      ]),
+      ...table("Cache", cache, [
+        ["Kept", (kept) => kept.projection], ["From", (kept) => kept.resource], ["Entries", (kept) => kept.entries, "n"],
+        ["Found", (kept) => kept.hits, "n"], ["Not found", (kept) => kept.misses, "n"],
+      ]),
+    );
+  };
+
+  const ask = async (path) => {
+    const answer = await fetch(path, { headers: { authorization: `Bearer ${key}` } });
+    if (answer.status === 401) throw "key";
+    return answer.json();
+  };
+  const login = (wrong) => {
+    sessionStorage.removeItem("key");
+    key = null;
+    $("login").hidden = false;
+    $("main").hidden = true;
+    $("wrong").hidden = !wrong;
+  };
+  let round = 0;
+  const load = async () => {
+    if (!key) return;
+    try {
+      // Counting the cache can take many questions to a store such as Redis.
+      if (round++ % 30 === 0) cache = await ask("cache.json");
+      show(await ask("status.json"));
+      $("main").hidden = false;
+      $("login").hidden = true;
+    } catch (error) {
+      if (error === "key") return login(true);
+      $("state").textContent = "the bot does not answer";
+      $("state").className = "bad";
+    }
+  };
+  $("login").onsubmit = (event) => {
+    event.preventDefault();
+    key = $("key").value;
+    try { new Headers({ authorization: key }); } catch { return login(true); }
+    sessionStorage.setItem("key", key);
+    round = 0;
+    load();
+  };
+  key ? load() : login(false);
+  setInterval(() => document.hidden || load(), 2000);
+</script>
+</html>

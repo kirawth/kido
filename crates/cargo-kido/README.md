@@ -9,7 +9,7 @@ cargo kido new my-bot        # asks a few questions and makes a bot that runs
 cargo kido add command ban   # adds a file with a command, button, form or event
 cargo kido dev               # builds and restarts the bot when a file changes
 cargo kido check             # looks at the token, intents, permissions and commands
-cargo kido deploy docker     # writes files for Docker, Compose, systemd or Fly.io
+cargo kido deploy docker     # writes files for Docker, Compose, Kubernetes, systemd or Fly.io
 ```
 
 The [guide](https://kido.h4sib.pro/docs/start/cargo-kido) explains each of them.

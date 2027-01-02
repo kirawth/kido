@@ -1,0 +1,103 @@
+---
+title: Monitoring
+description: Health checks, numbers, a page for the browser, reports of errors, and a log that says who did what.
+---
+
+Three things tell you how a running bot is doing: pages it serves itself, reports it sends, and the log.
+
+## Pages
+
+<include cwd>samples/src/monitor.rs#pages</include>
+
+The bot now answers on this address:
+
+| Path | What it has |
+| --- | --- |
+| `/live` | 200 as long as the bot runs |
+| `/ready` | 200 once every shard of this process is connected, and 503 until then |
+| `/metrics` | Numbers for Prometheus |
+| `/` | A page for people, if you set a key |
+
+**Do not open this port to the internet.** The first three need no key, and nothing is encrypted. `127.0.0.1` is only reached from the same machine. In a container, use `0.0.0.0:9000` and do not publish the port. To open the page from your computer, go through SSH: `ssh -L 9000:127.0.0.1:9000 my-server`, and then visit `http://127.0.0.1:9000`.
+
+### The page
+
+It shows the shards, all processes of a cluster, which commands are used and how long they take, requests and rate limits, the cache, and the last 50 errors. It asks for the key, which needs 16 characters or more. Read it from the environment, like the token.
+
+### Health checks
+
+`cargo kido deploy compose` and `cargo kido deploy kubernetes` write files with health checks in them. They are switched off until your bot has the plugin. [Deployment](/docs/start/deployment#health-checks) has them too.
+
+### Prometheus and Grafana
+
+Let Prometheus read `/metrics`:
+
+```yaml title="prometheus.yml"
+scrape_configs:
+  - job_name: my-bot
+    static_configs:
+      - targets: ["127.0.0.1:9000"]
+```
+
+For Grafana, there is a [dashboard](https://kido.h4sib.pro/kido-grafana.json) to import: events, commands, errors, requests, rate limits, latency, servers and memory.
+
+| Name | What it counts |
+| --- | --- |
+| `kido_events_total` | Events, by `event` |
+| `kido_handlers_total` | Commands, components and modals, by `name` and by `ending`: `ran`, `stopped`, `failed`, `timed_out` |
+| `kido_handler_duration_seconds` | How long they took, as a histogram |
+| `kido_requests_total` | Requests, by `route` and `status` |
+| `kido_request_duration_seconds` | How long they took |
+| `kido_shard_connected`, `kido_shard_latency_seconds`, `kido_shard_sessions_total` | The shards of this process |
+| `kido_guilds`, `kido_members`, `kido_memory_bytes` | This process. Memory is only known on Linux |
+| `kido_cache_hits_total`, `kido_cache_misses_total` | The cache, by `projection` |
+
+No user and no server is in them.
+
+## Errors
+
+When a command fails, the user sees a code such as `ERR-7K2F`, and the same code is in the log next to the error. So when somebody writes to you, you find out what happened.
+
+These plugins also tell you without a log:
+
+<include cwd>samples/src/monitor.rs#reports</include>
+
+The DSN is in the settings of your project at Sentry. Other programs that take the same reports, such as GlitchTip, work too.
+
+The same error is reported once in 10 minutes, with how often it came in between. A report has the code, the name of the command, the server, the shard and the text of the error. It has no user and no message, but the text is what your code wrote. So do not put private data into errors.
+
+To send errors anywhere else, use `observe_errors`. Unlike [`on_error`](/docs/guides/errors), it replaces nothing:
+
+<include cwd>samples/src/monitor.rs#observe</include>
+
+## What takes so long?
+
+The log warns about everything that takes longer than 3 seconds, and says what took the time:
+
+```text
+WARN handler{name="points" user=8 guild=50 shard=0}: took 3.4 s: checks 2 ms, 1 requests 120 ms (POST /interactions/…), database 3.2 s
+```
+
+Kido measures checks, requests and waiting for rate limits itself. Wrap your own parts in `timed`:
+
+<include cwd>samples/src/monitor.rs#timed</include>
+
+Time in which a collector waits for a user does not count. Another limit:
+
+<include cwd>samples/src/monitor.rs#slow</include>
+
+## The log
+
+Every line from a handler, also your own, says where it comes from: the command, the user, the server and the shard. That works because Kido opens a span of [`tracing`](https://docs.rs/tracing) around it:
+
+| Span | Around | Details |
+| --- | --- | --- |
+| `handler` | A command, component or modal | `name`, `user`, `guild`, `shard` |
+| `event` | An event handler | `name`, `shard` |
+| `task` | What `client.spawn` runs | `name` |
+| `part` | What `timed` measures | `name` |
+| `request` | A request to Discord, at the level DEBUG | `method`, `route`, `status` |
+
+### OpenTelemetry
+
+Because these are ordinary spans, [`tracing-opentelemetry`](https://docs.rs/tracing-opentelemetry) can send them to Jaeger, Tempo, Honeycomb and others. You then see one command as a timeline, with its parts and requests. Add its layer where you set up the log, and let the spans of Kido through with `RUST_LOG=info,kido_core=debug`. Kido needs no setting for this.

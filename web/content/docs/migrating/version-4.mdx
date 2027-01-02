@@ -181,6 +181,16 @@ ctx.deny("Not now.").await
 
 The old way still works.
 
+"Something went wrong." now ends with a code that is also in the log: "Something went wrong. Error code: `ERR-7K2F`". For that, `Denied::Failed` has a value:
+
+```rust
+// 3.0
+Denied::Failed => "Oops!".to_owned(),
+
+// 4.0
+Denied::Failed(code) => format!("Oops! Tell us this code: {code}"),
+```
+
 ## What you may be able to delete
 
 - Your help command: [the plugin `Help`](/docs/guides/help)
