@@ -132,21 +132,27 @@ async fn started<S: State>(client: Client<S>, guild: Arc<GuildCreate>) -> Result
 
 async fn created<S: State>(client: Client<S>, event: Arc<InviteCreate>) -> Result {
     if let (Some(tracker), Some(guild)) = (client.extension::<Tracker>(), event.guild_id) {
-        let invite = Invite {
-            code: event.code.clone(),
-            inviter: event.inviter.clone(),
-            guild_id: Some(guild),
-            max_age: Some(event.max_age),
-            max_uses: Some(event.max_uses),
-            uses: Some(event.uses),
-            temporary: event.temporary,
-            created_at: Some(event.created_at),
-            expires_at: event.expires_at,
-            ..Invite::default()
-        };
-        tracker.guilds().entry(guild).or_default().invites.insert(event.code.clone(), invite);
+        tracker.guilds().entry(guild).or_default().invites.insert(event.code.clone(), event.to_invite());
     }
     Ok(())
+}
+
+impl InviteCreate {
+    /// The invite, as far as the event tells.
+    pub(crate) fn to_invite(&self) -> Invite {
+        Invite {
+            code: self.code.clone(),
+            inviter: self.inviter.clone(),
+            guild_id: self.guild_id,
+            max_age: Some(self.max_age),
+            max_uses: Some(self.max_uses),
+            uses: Some(self.uses),
+            temporary: self.temporary,
+            created_at: Some(self.created_at),
+            expires_at: self.expires_at,
+            ..Invite::default()
+        }
+    }
 }
 
 /// Discord deletes an invite with its last use, before or after it says that somebody joined. So only those are

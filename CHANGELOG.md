@@ -77,6 +77,11 @@ New:
 - The plugin `InviteTracker` finds out which invite somebody used to join
 - `client.members(guild)` loads all members of a server through the gateway, finds them by name, or gets those with certain IDs
 - `http.all_guild_bans(..)`, `all_messages(..)`, `all_reactions(..)` and others go through lists of any length, page by page, as a `Stream` or one by one
+- The cache can keep `Ban`, `Invite` and `AutoModerationRule`
+- `cache.search(..)` finds entries by any field, and `cache.scan(..)` goes through them in parts
+- `client.refresh_cache::<Ban>(guild)` loads everything of a kind from Discord and repairs what differs
+- `InMemory::saved_in("cache")` keeps the cache over a restart in files
+- `CacheStats` counts how often something was found and how often not. `gyo cache` shows it
 
 Changed:
 

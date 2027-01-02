@@ -38,7 +38,7 @@ impl<P> fmt::Debug for MemoryStore<P> {
 }
 
 impl<P> MemoryStore<P> {
-    fn new(policy: Policy) -> Self {
+    pub(super) fn new(policy: Policy) -> Self {
         // Each shard gets its share of the limit, so small limits need few shards to be exact.
         let shards = policy.limit.map_or(SHARDS, |limit| (limit / 256).clamp(1, SHARDS));
         let shard = |index: usize| {
@@ -56,6 +56,37 @@ impl<P> MemoryStore<P> {
         // The high bits, because the maps inside use the low ones.
         let index = (hash >> 32) as usize % self.shards.len();
         self.shards.get(index).expect("the remainder is less than the number of shards")
+    }
+
+    /// Puts back an entry that was written some time ago.
+    pub(super) fn restore(&self, key: Key, value: P, age: Duration) {
+        // A clock that began later cannot tell the age. Such an entry may be too old.
+        let Some(at) = Instant::now().checked_sub(age) else { return };
+        write(self.shard(key)).set(key, value, at);
+    }
+
+    pub(super) fn parts(&self) -> usize {
+        self.shards.len()
+    }
+
+    /// Hands out the entries of one part, the oldest first, and how long ago they were written.
+    pub(super) fn visit(&self, part: usize, mut visit: impl FnMut(Key, &P, Duration)) {
+        let Some(shard) = self.shards.get(part).map(read) else { return };
+        let find = |key: Key| shard.scopes.get(&key.scope)?.get(&key.id);
+        let Some(age) = &shard.age else {
+            for (&scope, entries) in &shard.scopes {
+                entries.iter().for_each(|(&id, entry)| visit(Key { scope, id }, entry, Duration::ZERO));
+            }
+            return;
+        };
+        for &(key, number) in &age.order {
+            if let Some(&(current, at)) = age.written.get(&key)
+                && current == number
+                && let Some(entry) = find(key)
+            {
+                visit(key, entry, at.elapsed());
+            }
+        }
     }
 
     /// The shards that can have entries of a scope.
@@ -97,9 +128,9 @@ impl Age {
         self.ttl.zip(written).is_some_and(|(ttl, written)| written.elapsed() >= ttl)
     }
 
-    fn write(&mut self, key: Key) {
+    fn write(&mut self, key: Key, at: Instant) {
         self.next += 1;
-        self.written.insert(key, (self.next, Instant::now()));
+        self.written.insert(key, (self.next, at));
         self.order.push_back((key, self.next));
         if self.order.len() > 2 * self.written.len() + 64 {
             let written = &self.written;
@@ -125,10 +156,10 @@ impl Age {
 }
 
 impl<P> Shard<P> {
-    fn set(&mut self, key: Key, value: P) {
+    fn set(&mut self, key: Key, value: P, at: Instant) {
         self.scopes.entry(key.scope).or_default().insert(key.id, value);
         if let Some(age) = &mut self.age {
-            age.write(key);
+            age.write(key, at);
         }
         self.drop_old();
     }
@@ -169,7 +200,7 @@ impl<P: Projection> Store<P> for MemoryStore<P> {
             }
         }
         for (key, value) in entries {
-            write(self.shard(key)).set(key, value);
+            write(self.shard(key)).set(key, value, Instant::now());
         }
     }
 
@@ -192,6 +223,13 @@ impl<P: Projection> Store<P> for MemoryStore<P> {
             entries.extend(current.map(|(&id, value)| (id, value.clone())));
         }
         entries
+    }
+
+    async fn ids(&self, scope: u64) -> Vec<u64> {
+        let of = |shard: &RwLock<Shard<P>>| -> Vec<u64> {
+            read(shard).scopes.get(&scope).map(|entries| entries.keys().copied().collect()).unwrap_or_default()
+        };
+        self.shards_of(scope).iter().flat_map(of).collect()
     }
 
     async fn clear(&self, scope: u64) {

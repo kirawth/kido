@@ -132,9 +132,13 @@ async fn cache<S: State>(ctx: ModeContext<S>) -> Result<Output> {
     }
     let rows = stats.into_iter().map(|stats| {
         let name = stats.projection.rsplit("::").next().unwrap_or(stats.projection);
-        [stats.resource.to_owned(), name.to_owned(), stats.entries.to_string()]
+        let found = match stats.hits + stats.misses {
+            0 => "-".to_owned(),
+            reads => format!("{} % of {reads}", stats.hits * 100 / reads),
+        };
+        [stats.resource.to_owned(), name.to_owned(), stats.entries.to_string(), found]
     });
-    Ok(Output::code(table(["resource", "kept as", "entries"], rows.collect())))
+    Ok(Output::code(table(["resource", "kept as", "entries", "found"], rows.collect())))
 }
 
 async fn commands<S: State>(ctx: ModeContext<S>) -> Result<Output> {

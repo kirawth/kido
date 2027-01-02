@@ -35,12 +35,15 @@
 #[cfg(any(test, feature = "conformance"))]
 pub mod conformance;
 mod memory;
+mod repair;
 mod resource;
+mod saved;
 
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
 use std::fmt;
 use std::panic::AssertUnwindSafe;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -55,9 +58,11 @@ use crate::gateway::{Decode, Incoming, Wanted};
 use crate::model::event::EventKind;
 use crate::model::{Intents, UserId};
 pub use memory::{InMemory, MemoryStore};
+pub use repair::{Loadable, Repaired};
 use resource::Change;
-pub use resource::Resource;
 use resource::sealed::{Feed, ToScope};
+pub use resource::{InviteKey, Resource};
+pub use saved::{SavedInMemory, SavedStore};
 
 /// What is kept of a resource.
 ///
@@ -149,6 +154,20 @@ pub trait Store<P: Projection>: Send + Sync + 'static {
     fn remove(&self, keys: Vec<Key>) -> impl Future<Output = ()> + Send;
     /// Reads every entry of a scope, in no particular order.
     fn list(&self, scope: u64) -> impl Future<Output = Vec<(u64, P)>> + Send;
+    /// The ID of every entry of a scope, in no particular order.
+    fn ids(&self, scope: u64) -> impl Future<Output = Vec<u64>> + Send {
+        async move { self.list(scope).await.into_iter().map(|(id, _)| id).collect() }
+    }
+    /// Reads several entries of a scope. Missing ones are left out.
+    fn get_many(&self, scope: u64, ids: Vec<u64>) -> impl Future<Output = Vec<(u64, P)>> + Send {
+        async move {
+            let mut entries = Vec::with_capacity(ids.len());
+            for id in ids {
+                entries.extend(self.get(Key { scope, id }).await.map(|entry| (id, entry)));
+            }
+            entries
+        }
+    }
     /// Deletes every entry of a scope.
     fn clear(&self, scope: u64) -> impl Future<Output = ()> + Send;
     /// Deletes every entry.
@@ -230,6 +249,8 @@ impl<C: Cache> Caching<C> {
             keeper: Arc::new(Keeper { store, keep_deleted: policy.keep_deleted, only: None }),
             events: P::Of::events(),
             intents: P::Of::INTENTS,
+            hits: AtomicU64::new(0),
+            misses: AtomicU64::new(0),
         });
         self
     }
@@ -255,6 +276,8 @@ impl<C: Cache> Caching<C> {
             events: <MemberAccess as Projection>::Of::events(),
             // Discord sends changes of the bot itself without the intent for members.
             intents: Intents::GUILDS,
+            hits: AtomicU64::new(0),
+            misses: AtomicU64::new(0),
         });
         caching
     }
@@ -270,6 +293,9 @@ struct Kept {
     keeper: Arc<dyn Update>,
     events: Vec<(EventKind, Decode)>,
     intents: Intents,
+    /// How often somebody asked for an entry that was there, and that was not.
+    hits: AtomicU64,
+    misses: AtomicU64,
 }
 
 /// The bot's cache, from `ctx.cache()` or `client.cache()`.
@@ -350,6 +376,7 @@ impl Caches {
         let (Some(change), Some(store)) = (change, self.store::<P>()) else { return Old(Vec::new()) };
         let keys = match change {
             Change::Set(entries) => entries.into_iter().map(|(key, _)| key).collect(),
+            Change::Make(key, _) => vec![key],
             Change::Remove(keys) => keys,
             Change::Clear(scope) | Change::Replace(scope, _) => {
                 return Old(store.list(scope).await.into_iter().map(|(_, entry)| entry).collect());
@@ -393,7 +420,59 @@ impl Caches {
     /// Things that belong to a guild need its ID as well: `get::<Role>((guild_id, role_id))`. Messages
     /// need the ID of their channel.
     pub async fn get<P: Projection>(&self, key: impl Into<KeyOf<P>>) -> Option<P> {
-        self.store::<P>()?.get(key.into().into()).await
+        let entry = self.store::<P>()?.get(key.into().into()).await;
+        if let Some(kept) = self.kept.get(&TypeId::of::<P>()) {
+            let counter = if entry.is_some() { &kept.hits } else { &kept.misses };
+            counter.fetch_add(1, Ordering::Relaxed);
+        }
+        entry
+    }
+
+    /// Goes through the entries of a guild, or of a channel for messages, in parts of a few hundred. This
+    /// needs far less memory than [`list`](Self::list) if there are many.
+    ///
+    /// ```
+    /// # use kido_core::cache::Caches;
+    /// # use kido_core::model::{GuildId, Member};
+    /// async fn boosters(cache: &Caches, guild: GuildId) -> usize {
+    ///     let mut parts = cache.scan::<Member>(guild).await;
+    ///     let mut boosters = 0;
+    ///     while let Some(part) = parts.next().await {
+    ///         boosters += part.iter().filter(|(_, member)| member.premium_since.is_some()).count();
+    ///     }
+    ///     boosters
+    /// }
+    /// ```
+    pub async fn scan<P: Projection>(&self, scope: impl Into<<P::Of as Resource>::Scope>) -> Scan<'_, P> {
+        let scope = scope.into().raw();
+        let store = self.store::<P>();
+        let ids = match store {
+            Some(store) => store.ids(scope).await,
+            None => Vec::new(),
+        };
+        Scan { store, scope, ids }
+    }
+
+    /// Finds the entries of a guild, or of a channel for messages, that `filter` accepts.
+    ///
+    /// ```
+    /// # use kido_core::cache::Caches;
+    /// # use kido_core::model::{GuildId, Member, RoleId};
+    /// # async fn example(cache: &Caches, guild: GuildId, role: RoleId) {
+    /// let team = cache.search::<Member>(guild, |member| member.roles.contains(&role)).await;
+    /// # }
+    /// ```
+    pub async fn search<P: Projection>(
+        &self,
+        scope: impl Into<<P::Of as Resource>::Scope>,
+        mut filter: impl FnMut(&P) -> bool,
+    ) -> Vec<(<P::Of as Resource>::Id, P)> {
+        let mut parts = self.scan::<P>(scope).await;
+        let mut found = Vec::new();
+        while let Some(part) = parts.next().await {
+            found.extend(part.into_iter().filter(|(_, entry)| filter(entry)));
+        }
+        found
     }
 
     /// Reads every entry of a guild, or of a channel for messages, with its ID. Guilds and users are not
@@ -468,6 +547,8 @@ impl Caches {
                 projection: kept.name,
                 resource: kept.resource,
                 entries: kept.keeper.count().await,
+                hits: kept.hits.load(Ordering::Relaxed),
+                misses: kept.misses.load(Ordering::Relaxed),
             });
         }
         stats.sort_by_key(|stats| (stats.resource, stats.projection));
@@ -523,6 +604,38 @@ pub struct CacheStats {
     pub resource: &'static str,
     /// Number of entries.
     pub entries: usize,
+    /// How often [`Caches::get`] found what it looked for since the start of the bot.
+    pub hits: u64,
+    /// How often it did not.
+    pub misses: u64,
+}
+
+/// Entries in parts, from [`Caches::scan`].
+#[must_use]
+pub struct Scan<'a, P> {
+    store: Option<&'a dyn ErasedStore<P>>,
+    scope: u64,
+    /// What is still to come.
+    ids: Vec<u64>,
+}
+
+impl<P> fmt::Debug for Scan<'_, P> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Scan").field("left", &self.ids.len()).finish_non_exhaustive()
+    }
+}
+
+impl<P: Projection> Scan<'_, P> {
+    /// The next entries with their IDs. What was deleted in the meantime is left out, so a part can even be
+    /// empty. `None` at the end.
+    pub async fn next(&mut self) -> Option<Vec<(<P::Of as Resource>::Id, P)>> {
+        if self.ids.is_empty() {
+            return None;
+        }
+        let part = self.ids.split_off(self.ids.len().saturating_sub(500));
+        let entries = self.store?.get_many(self.scope, part).await;
+        Some(entries.into_iter().map(|(id, entry)| (id.into(), entry)).collect())
+    }
 }
 
 /// [`Store`] with boxed futures, so that stores of different types fit together.
@@ -531,6 +644,8 @@ trait ErasedStore<P>: Send + Sync {
     fn set(&self, entries: Vec<(Key, P)>) -> BoxFuture<'_, ()>;
     fn remove(&self, keys: Vec<Key>) -> BoxFuture<'_, ()>;
     fn list(&self, scope: u64) -> BoxFuture<'_, Vec<(u64, P)>>;
+    fn ids(&self, scope: u64) -> BoxFuture<'_, Vec<u64>>;
+    fn get_many(&self, scope: u64, ids: Vec<u64>) -> BoxFuture<'_, Vec<(u64, P)>>;
     fn clear(&self, scope: u64) -> BoxFuture<'_, ()>;
     fn clear_all(&self) -> BoxFuture<'_, ()>;
     fn count(&self) -> BoxFuture<'_, usize>;
@@ -552,6 +667,14 @@ impl<P: Projection, T: Store<P>> ErasedStore<P> for T {
 
     fn list(&self, scope: u64) -> BoxFuture<'_, Vec<(u64, P)>> {
         Box::pin(Store::list(self, scope))
+    }
+
+    fn ids(&self, scope: u64) -> BoxFuture<'_, Vec<u64>> {
+        Box::pin(Store::ids(self, scope))
+    }
+
+    fn get_many(&self, scope: u64, ids: Vec<u64>) -> BoxFuture<'_, Vec<(u64, P)>> {
+        Box::pin(Store::get_many(self, scope, ids))
     }
 
     fn clear(&self, scope: u64) -> BoxFuture<'_, ()> {
@@ -602,6 +725,7 @@ impl<P: Projection> Update for Keeper<P> {
         match change {
             Change::Set(entries) if entries.is_empty() => None,
             Change::Set(entries) => Some(self.store.set(project(entries))),
+            Change::Make(key, resource) => Some(self.store.set(project(vec![(key, &*resource)]))),
             Change::Remove(_) | Change::Clear(_) if self.keep_deleted => None,
             Change::Remove(keys) => Some(self.store.remove(keys)),
             Change::Clear(scope) => Some(self.store.clear(scope)),

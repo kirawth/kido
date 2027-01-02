@@ -256,6 +256,22 @@ impl<P: Projection> Store<P> for RedisStore<P> {
         entries.into_iter().filter_map(|(id, json)| Some((id, parse(&json)?))).collect()
     }
 
+    async fn ids(&self, scope: u64) -> Vec<u64> {
+        let mut ids = cmd("HKEYS");
+        ids.arg(self.hash(scope));
+        read(self.ask_trimmed(ids).await)
+    }
+
+    async fn get_many(&self, scope: u64, ids: Vec<u64>) -> Vec<(u64, P)> {
+        if ids.is_empty() {
+            return Vec::new();
+        }
+        let mut get = cmd("HMGET");
+        get.arg(self.hash(scope)).arg(&ids);
+        let entries: Vec<Option<Vec<u8>>> = read(self.ask_trimmed(get).await);
+        ids.into_iter().zip(entries).filter_map(|(id, json)| Some((id, parse(&json?)?))).collect()
+    }
+
     async fn clear(&self, scope: u64) {
         let scope = self.scope(scope);
         self.link.tell(scope.clear(), vec![scope]).await;

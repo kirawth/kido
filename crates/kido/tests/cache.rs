@@ -247,3 +247,54 @@ async fn old_values_need_a_cache_that_has_them() {
     assert!(problems[0].contains("MESSAGE_UPDATE, but the cache does not keep it"), "{problems:?}");
     assert!(problems[1].contains("MESSAGE_UPDATE, which does not change any"), "{problems:?}");
 }
+
+#[tokio::test]
+async fn bans_invites_and_repairs() {
+    let (done, mut handled) = mpsc::unbounded_channel();
+    let caching = Caching::new(InMemory)
+        .keep::<Ban>(Policy::new())
+        .keep::<Invite>(Policy::new())
+        .keep::<Role>(Policy::new())
+        .keep::<MemberName>(Policy::new());
+    let bot = Client::builder(token()).cache(caching).event(move |_, _: Arc<TypingStart>| {
+        let _ = done.send(());
+        async { Ok(()) }
+    });
+    let mut bot = start(bot).await;
+    let client = bot.running.client().clone();
+    let cache = client.cache();
+    let id = GuildId::new(50);
+    let invite = json!({
+        "code": "abc", "channel_id": "1", "inviter": user("8"), "uses": 0, "max_uses": 5, "max_age": 0, "temporary": false,
+        "created_at": "2024-01-01T00:00:00+00:00",
+    });
+    for (name, data) in [
+        ("GUILD_CREATE", guild()),
+        ("GUILD_BAN_ADD", with_guild(json!({ "user": user("3") }))),
+        ("INVITE_CREATE", with_guild(invite)),
+    ] {
+        apply(&mut bot, &mut handled, name, data).await;
+    }
+    assert_eq!(cache.get::<Ban>((id, 3.into())).await.unwrap().user.username, "user3");
+    assert_eq!(cache.get::<Invite>((id, "abc".into())).await.unwrap().max_uses, Some(5));
+    assert!(cache.get::<Invite>((id, "abd".into())).await.is_none());
+    let invites = cache.stats().await.into_iter().find(|stats| stats.resource == "invite").unwrap();
+    assert_eq!((invites.entries, invites.hits, invites.misses), (1, 1, 1));
+    apply(&mut bot, &mut handled, "INVITE_DELETE", with_guild(json!({ "code": "abc", "channel_id": "1" }))).await;
+    assert_eq!(cache.count::<Invite>().await, 0);
+
+    let found = cache.search::<MemberName>(id, |name| name.0.as_deref() == Some("Ben")).await;
+    assert_eq!(found, [(UserId::new(9), MemberName(Some("Ben".into())))]);
+
+    // User 3 was unbanned and user 4 banned without the bot noticing.
+    let bans = json!([{ "user": user("4"), "reason": "spam" }]);
+    bot.discord.rest.once("GET", "/guilds/50/bans", kido_test::Reply::json(bans));
+    let repaired = client.refresh_cache::<Ban>(id).await.unwrap();
+    assert_eq!((repaired.added, repaired.changed, repaired.removed), (1, 0, 1));
+    assert_eq!(cache.list::<Ban>(id).await[0].1.reason.as_deref(), Some("spam"));
+    let roles = json!([{ "id": "1", "name": "one" }, { "id": "2", "name": "renamed" }]);
+    bot.discord.rest.once("GET", "/guilds/50/roles", kido_test::Reply::json(roles));
+    let repaired = client.refresh_cache::<Role>(id).await.unwrap();
+    assert_eq!((repaired.added, repaired.changed, repaired.removed), (0, 1, 0));
+    assert!(client.refresh_cache::<Channel>(id).await.is_err(), "channels are not kept");
+}

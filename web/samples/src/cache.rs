@@ -88,3 +88,42 @@ async fn cooldowns(token: &str) -> kido::Result<ClientBuilder<()>> {
     // #endregion
     Ok(bot)
 }
+
+mod more {
+    use kido::cache::{Caching, InMemory, Policy};
+    use kido::client::ClientBuilder;
+    use kido::prelude::*;
+
+    async fn search<S: State>(
+        ctx: &Context<S>,
+        guild: GuildId,
+        role: RoleId,
+    ) {
+        // #region search
+        let team = ctx
+            .cache()
+            .search::<Member>(guild, |member| member.roles.contains(&role))
+            .await;
+        // #endregion
+        drop(team);
+    }
+
+    fn saved(bot: ClientBuilder<()>) -> ClientBuilder<()> {
+        // #region saved
+        let messages = Caching::new(InMemory::saved_in("cache"))
+            .keep::<Message>(Policy::new().limit(10_000));
+        // #endregion
+        bot.cache(messages)
+    }
+
+    // #region refresh
+    async fn load_bans<S: State>(
+        client: &Client<S>,
+        guild: GuildId,
+    ) -> kido::Result {
+        let repaired = client.refresh_cache::<Ban>(guild).await?;
+        println!("{} bans were missing", repaired.added);
+        Ok(())
+    }
+    // #endregion
+}

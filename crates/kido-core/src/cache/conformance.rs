@@ -114,6 +114,12 @@ async fn large_scopes(store: &impl Store<Note>) {
     store.set((0..5_000).map(|id| (key(7, id), Note::new(id))).collect()).await;
     assert_eq!(store.count().await, 5_000);
     assert_eq!(list(store, 7).await, notes(0..5_000));
+    let mut ids = store.ids(7).await;
+    ids.sort_unstable();
+    assert_eq!((ids, store.ids(8).await), ((0..5_000).collect(), vec![]));
+    let mut some = store.get_many(7, vec![3, 9_999, 4_000]).await;
+    some.sort();
+    assert_eq!((some, store.get_many(7, vec![]).await), (notes([3, 4_000]), vec![]));
     store.clear(7).await;
     assert_eq!(store.count().await, 0);
 }
