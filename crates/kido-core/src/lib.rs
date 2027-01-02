@@ -24,6 +24,7 @@ pub mod cooldown;
 #[doc(hidden)]
 pub mod custom_id;
 pub mod denied;
+pub mod dialog;
 pub mod endpoint;
 pub mod gateway;
 pub mod handler;

@@ -5,6 +5,7 @@ use crate::model::component::*;
 
 const MESSAGE_COMPONENTS: usize = 40;
 const LAYOUT_TEXT: usize = 4000;
+const EMBED_TEXT: usize = 6000;
 
 /// A message or modal breaks one of Discord's limits. Nothing was sent.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -64,6 +65,12 @@ pub(super) fn validate_message(
     count("embeds", embeds.len(), 0, 10)?;
     embeds.iter().enumerate().try_for_each(|(index, embed)| validate_embed(&format!("embeds[{index}]"), embed))?;
 
+    let letters = embeds.iter().map(embed_letters).sum::<usize>();
+    if letters > EMBED_TEXT {
+        let problem = format!("have {letters} characters in total, the limit is {EMBED_TEXT}");
+        return Err(ValidationError::new("embeds", problem));
+    }
+
     let layout = flags.contains(MessageFlags::IS_COMPONENTS_V2);
     if layout && classic {
         return Err(ValidationError::new(
@@ -92,6 +99,19 @@ pub(super) fn validate_message(
         ));
     }
     Ok(())
+}
+
+/// What Discord counts for the limit of all embeds together.
+fn embed_letters(embed: &Embed) -> usize {
+    let count = |text: &str| text.chars().count();
+    let texts = [
+        embed.title.as_deref(),
+        embed.description.as_deref(),
+        embed.footer.as_ref().map(|footer| footer.text.as_str()),
+        embed.author.as_ref().map(|author| author.name.as_str()),
+    ];
+    let fields = embed.fields.iter().map(|field| count(&field.name) + count(&field.value));
+    texts.into_iter().flatten().map(count).chain(fields).sum()
 }
 
 fn validate_embed(path: &str, embed: &Embed) -> Result {
@@ -386,6 +406,27 @@ mod tests {
         );
         let many = (0..41).fold(CreateMessage::new(), |message, _| message.component(Separator::new()));
         assert_eq!(error(many), "components has 41 components in total, the limit is 40");
+    }
+
+    #[test]
+    fn embeds_share_a_limit() {
+        let embed = || Embed::new().title("x".repeat(100)).description("y".repeat(2900));
+        let two = CreateMessage::new().embed(embed()).embed(embed());
+        assert_eq!(two.check(), Ok(()));
+        assert_eq!(
+            error(two.embed(Embed::new().title("z"))),
+            "embeds have 6001 characters in total, the limit is 6000"
+        );
+    }
+
+    #[test]
+    fn buttons_can_be_switched_off_everywhere() {
+        let buttons = [Button::primary("a", "A"), Button::link("https://kido.h4sib.pro", "B")];
+        let message = CreateMessage::from(Container::new().child(ActionRow::new(buttons)));
+        let AnyComponent::Container(container) = &message.disabled().components[0] else { panic!() };
+        let AnyComponent::ActionRow(row) = &container.components[0] else { panic!() };
+        let off = |index: usize| matches!(&row.components[index], AnyComponent::Button(button) if button.disabled == Some(true));
+        assert_eq!((off(0), off(1)), (true, false));
     }
 
     #[test]

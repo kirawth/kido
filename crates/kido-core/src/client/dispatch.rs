@@ -136,6 +136,10 @@ pub(super) async fn run<S: State>(client: Client<S>, dispatch: Arc<Dispatch<S>>,
         }
         client.cache().update(&incoming).await;
         let Incoming { kind, event } = incoming;
+        let collectors = &client.shared().collectors;
+        if collectors.collecting.has(kind) {
+            collectors.events.offer_all(&(kind, event.clone()));
+        }
         if kind == EventKind::InteractionCreate {
             if let Ok(interaction) = event.clone().downcast::<InteractionCreate>()
                 && let Some(task) = dispatch.interaction(&client, interaction)
@@ -144,11 +148,9 @@ pub(super) async fn run<S: State>(client: Client<S>, dispatch: Arc<Dispatch<S>>,
             }
         } else if kind == EventKind::MessageCreate
             && let Ok(message) = event.clone().downcast::<MessageCreate>()
+            && let Some(task) = prefix::command(&client, &dispatch, message)
         {
-            client.shared().collectors.messages.offer_all(&message);
-            if let Some(task) = prefix::command(&client, &dispatch, message) {
-                dispatch.spawn(&mut running, task).await;
-            }
+            dispatch.spawn(&mut running, task).await;
         }
         for handler in dispatch.events.get(kind as usize).into_iter().flatten() {
             let (for_handler, handler, event) = (client.clone(), handler.clone(), event.clone());

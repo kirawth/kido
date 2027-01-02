@@ -847,3 +847,32 @@ impl From<String> for AnyComponent {
         TextDisplay::new(text).into()
     }
 }
+
+impl AnyComponent {
+    /// Switches off every button, menu and menu item in it. Links still work.
+    pub fn disable(&mut self) {
+        match self {
+            Self::Button(button) => match button.style {
+                Some(ButtonStyle::Link | ButtonStyle::Premium) => {}
+                _ => button.disabled = Some(true),
+            },
+            Self::StringSelect(menu) => menu.disabled = Some(true),
+            Self::UserSelect(menu) => menu.disabled = Some(true),
+            Self::RoleSelect(menu) => menu.disabled = Some(true),
+            Self::MentionableSelect(menu) => menu.disabled = Some(true),
+            Self::ChannelSelect(menu) => menu.disabled = Some(true),
+            Self::MenuActionItem(item) if item.style != Some(MenuItemStyle::Link) => item.disabled = Some(true),
+            Self::ActionRow(ActionRow { components, .. }) | Self::Container(Container { components, .. }) => {
+                components.iter_mut().for_each(Self::disable);
+            }
+            Self::Section(section) => section.accessory.disable(),
+            Self::Collapsible(collapsible) => {
+                collapsible.items.iter_mut().flat_map(|item| &mut item.components).for_each(Self::disable);
+            }
+            Self::OverflowMenu(menu) => {
+                menu.groups.iter_mut().flat_map(|group| &mut group.components).for_each(Self::disable);
+            }
+            _ => {}
+        }
+    }
+}

@@ -48,6 +48,11 @@ New:
 - `owner_only` on components lets only the user click for whom they were made, and `signed` keeps others from changing the values. `ctx.sign(..)` makes such a button. Forms can be `signed` too
 - `client.stash(..)` stores a value that is too large for a custom ID and gives a short key for it, in memory, in Redis or in a place of your own
 - `ClientBuilder::signing_key` signs custom IDs with a secret that outlives the token
+- `dialog::Confirm` asks yes or no, and `dialog::Pages` shows pages with buttons, a form to go to a page, and search
+- `client.collect::<MessageReactionAdd>(..)` waits for any event, and `collect_clicks` for any button or menu. Collectors can end after a number of items or after some silence, take new time, and say why they ended
+- `reply.disable()`, `CreateMessage::disabled()` and `AnyComponent::disable()` switch buttons and menus off
+- `ctx.reply_long(text)` sends a text of any length, and `text::split` cuts one without breaking words, emoji or blocks of code
+- `CreateMessage::check` checks the limits without sending. The limit of 6000 characters for all embeds together is checked too
 
 Changed:
 

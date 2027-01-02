@@ -21,7 +21,7 @@ mod tests;
 use std::any::Any;
 use std::fmt;
 use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use tokio::sync::{mpsc, watch};
@@ -32,7 +32,7 @@ pub use command::{GatewayCommand, RequestMembers, UpdateVoiceState};
 pub(crate) use shard::tls;
 
 use crate::cluster::{About, Cluster, Peers, Seal};
-use crate::model::event::{Event, EventKind, MessageCreate};
+use crate::model::event::{Event, EventKind};
 use crate::model::presence::UpdatePresence;
 use crate::model::{GatewayBotInfo, GuildId, Intents, Timestamp, parse};
 use identify::IdentifyQueue;
@@ -108,8 +108,40 @@ pub struct RawEvent<'a> {
 pub(crate) struct Wanted {
     decoders: Vec<Option<Decode>>,
     pub observers: Vec<RawObserver>,
-    /// How many collectors wait for messages. They need messages parsed even without a handler.
-    pub message_collectors: Arc<AtomicUsize>,
+    /// What collectors wait for. Those events are parsed even without a handler.
+    pub collecting: Arc<Collecting>,
+}
+
+/// How many collectors wait for each kind of event.
+pub(crate) struct Collecting(Box<[(AtomicUsize, OnceLock<Decode>)]>);
+
+impl Default for Collecting {
+    fn default() -> Self {
+        Self(EventKind::ALL.iter().map(|_| Default::default()).collect())
+    }
+}
+
+impl Collecting {
+    pub fn add<E: Event>(&self) {
+        if let Some((count, decoder)) = self.0.get(E::KIND as usize) {
+            decoder.get_or_init(|| decode::<E>);
+            count.fetch_add(1, Ordering::Release);
+        }
+    }
+
+    pub fn remove(&self, kind: EventKind) {
+        if let Some((count, _)) = self.0.get(kind as usize) {
+            count.fetch_sub(1, Ordering::Release);
+        }
+    }
+
+    pub fn has(&self, kind: EventKind) -> bool {
+        self.0.get(kind as usize).is_some_and(|(count, _)| count.load(Ordering::Acquire) > 0)
+    }
+
+    fn decoder(&self, kind: EventKind) -> Option<Decode> {
+        self.has(kind).then(|| self.0.get(kind as usize)?.1.get().copied())?
+    }
 }
 
 impl Wanted {
@@ -128,11 +160,7 @@ impl Wanted {
     }
 
     pub fn decoder(&self, kind: EventKind) -> Option<Decode> {
-        let collecting = || {
-            let waiting = kind == EventKind::MessageCreate && self.message_collectors.load(Ordering::Relaxed) > 0;
-            waiting.then_some(decode::<MessageCreate> as Decode)
-        };
-        self.decoders.get(kind as usize).copied().flatten().or_else(collecting)
+        self.decoders.get(kind as usize).copied().flatten().or_else(|| self.collecting.decoder(kind))
     }
 }
 

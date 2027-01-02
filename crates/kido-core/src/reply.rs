@@ -132,6 +132,18 @@ impl Reply {
         }
     }
 
+    /// Switches off all buttons and menus of the message, such as when a collector has ended.
+    pub async fn disable(&self) -> Result<(), HttpError> {
+        let mut components = self.message().await?.components;
+        if components.is_empty() {
+            return Ok(());
+        }
+        components.iter_mut().for_each(AnyComponent::disable);
+        let edit = components.into_iter().fold(EditMessage::new(), EditMessage::component);
+        self.edit(edit).await?;
+        Ok(())
+    }
+
     /// Deletes the message.
     pub async fn delete(&self) -> Result<(), HttpError> {
         match &self.place {

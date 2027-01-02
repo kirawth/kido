@@ -291,6 +291,17 @@ impl CreateMessage {
         self
     }
 
+    /// Switches off all buttons and menus, such as for a message whose time is over.
+    pub fn disabled(mut self) -> Self {
+        self.components.iter_mut().for_each(AnyComponent::disable);
+        self
+    }
+
+    /// Checks Discord's limits without sending the message. Sending does the same.
+    pub fn check(&self) -> Result<(), ValidationError> {
+        self.clone().prepare()
+    }
+
     /// Replies to a message in the same channel.
     pub fn reply_to(mut self, message: MessageId) -> Self {
         self.message_reference = Some(MessageReference { message_id: Some(message), ..Default::default() });

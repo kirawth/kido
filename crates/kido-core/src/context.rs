@@ -21,6 +21,7 @@ use crate::model::event::{InteractionCreate, MessageCreate};
 use crate::model::*;
 use crate::reply::{Phase, Place, Reply, Responder};
 use crate::signature;
+use crate::text;
 use crate::{Error, Result};
 
 /// The context of a command. `S` is the bot's state, `M` the middleware of the command.
@@ -346,6 +347,21 @@ impl<S> BaseContext<S> {
         }
     }
 
+    /// Answers with a text of any length. It is sent as up to five messages, cut by
+    /// [`text::split`](crate::text::split), or as the file `text.txt` if it is longer than that.
+    pub async fn reply_long(&self, text: impl Into<String>) -> Result<Vec<Reply>> {
+        let text = text.into();
+        let parts = text::split(&text, 2000);
+        if parts.len() > 5 {
+            return Ok(vec![self.reply(File::new("text.txt", text)).await?]);
+        }
+        let mut replies = Vec::with_capacity(parts.len());
+        for part in parts {
+            replies.push(self.reply(part).await?);
+        }
+        Ok(replies)
+    }
+
     /// Signs a component, so that nobody can change its values. Make the button or menu with the result:
     /// `ctx.sign(CloseTicket { id }).button("Close")`.
     ///
@@ -519,7 +535,7 @@ impl<S> BaseContext<S> {
     }
 
     /// Changes the message a component or modal belongs to.
-    async fn update_message(&self, message: EditMessage) -> Result {
+    pub(crate) async fn update_message(&self, message: EditMessage) -> Result {
         let interaction = self.interaction().ok_or(ResponseError::Prefix("an update"))?;
         match self.0.responder.claim(&[Phase::Open]).await {
             Ok(claim) => {

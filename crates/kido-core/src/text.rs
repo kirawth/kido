@@ -131,6 +131,105 @@ pub fn escape(text: &str) -> String {
     escaped
 }
 
+/// Cuts a text into parts of at most `limit` characters, such as 2000 for the content of a message.
+///
+/// It cuts between lines if it can, otherwise between words. Emoji and mentions stay whole. A block of code
+/// that goes on in the next part is closed and opened again. Parts of less than 100 characters are not possible.
+///
+/// ```
+/// use kido_core::text::split;
+///
+/// let parts = split(&"Some words. ".repeat(300), 2000);
+/// assert_eq!(parts.len(), 2);
+/// ```
+pub fn split(text: &str, limit: usize) -> Vec<String> {
+    const CLOSING: &str = "\n```";
+    let limit = limit.max(100);
+    let mut parts = Vec::new();
+    let mut rest = text;
+    // The language of the block of code that the last part was in.
+    let mut block: Option<&str> = None;
+    loop {
+        let start = block.map_or_else(String::new, |language| format!("```{language}\n"));
+        let room = limit - start.chars().count();
+        if rest.char_indices().nth(room).is_none() {
+            if !rest.trim().is_empty() {
+                parts.push(start + rest);
+            }
+            return parts;
+        }
+        let end = rest.char_indices().nth(room - CLOSING.len()).map_or(rest.len(), |(index, _)| index);
+        let (mut piece, mut after) = rest.split_at(cut(rest, end));
+        let mut open = block;
+        for (fence, _) in piece.match_indices("```") {
+            open = if open.is_some() { None } else { Some(language(rest.get(fence + 3..).unwrap_or_default())) };
+        }
+        if let Some(language) = open
+            && let Some(fence) = piece.rfind("```")
+            && fence > 0
+            && piece.get(fence + 3..).is_some_and(|code| code.trim_end().len() <= language.len())
+            && piece.matches("```").count() % 2 == usize::from(block.is_none())
+        {
+            // Only the start of a block would be left here. It moves to the next part.
+            (piece, after) = rest.split_at(fence);
+            open = None;
+        }
+        let empty = piece.trim().is_empty();
+        let mut part = start + piece.trim_end();
+        rest = if open.is_some() {
+            part.push_str(CLOSING);
+            after.strip_prefix('\n').unwrap_or(after)
+        } else {
+            after.trim_start()
+        };
+        if !empty {
+            parts.push(part);
+        }
+        block = open;
+    }
+}
+
+/// The language behind the start of a block of code.
+fn language(code: &str) -> &str {
+    let line = code.split_once('\n').map_or("", |(line, _)| line);
+    let fits =
+        line.len() <= 20 && line.chars().all(|letter| letter.is_ascii_alphanumeric() || "+-#_.".contains(letter));
+    if fits { line } else { "" }
+}
+
+/// Where to cut so that at most `end` bytes come before. Never 0.
+fn cut(text: &str, end: usize) -> usize {
+    let (window, after) = text.split_at(end);
+    let line = if after.starts_with('\n') { Some(end) } else { window.rfind('\n').filter(|line| line * 2 >= end) };
+    let word = || if after.starts_with(char::is_whitespace) { Some(end) } else { window.rfind(char::is_whitespace) };
+    if let Some(space) = line.or_else(word).filter(|space| *space > 0) {
+        return space;
+    }
+    let inner = window.char_indices().rev().map(|(index, _)| index);
+    std::iter::once(end).chain(inner).find(|index| *index > 0 && can_cut(text, *index)).unwrap_or(end)
+}
+
+/// Whether what users see as one letter stays whole.
+fn can_cut(text: &str, index: usize) -> bool {
+    let (before, after) = text.split_at(index);
+    let (Some(last), Some(next)) = (before.chars().next_back(), after.chars().next()) else { return true };
+    let is_flag = |letter: &char| ('\u{1f1e6}'..='\u{1f1ff}').contains(letter);
+    if is_flag(&last) && is_flag(&next) {
+        return before.chars().rev().take_while(is_flag).count() % 2 == 0;
+    }
+    let joins = matches!(next,
+        '\u{200d}' | '\u{fe0e}' | '\u{fe0f}' | '\u{20e3}' | '\u{300}'..='\u{36f}' | '\u{1f3fb}'..='\u{1f3ff}'
+        | '\u{e0020}'..='\u{e007f}');
+    // `<:name:id>`, `<@id>` and the like.
+    let in_tag = before.rfind('<').is_some_and(|start| {
+        let tag = text.get(start..).unwrap_or_default();
+        let inside = |end: usize| start + end >= index && end < 70;
+        tag.find('>').is_some_and(inside)
+            && tag.get(1..).is_some_and(|tag| tag.starts_with([':', 'a', '@', '#', 't', '/']))
+    });
+    !(joins || in_tag || matches!(last, '\u{200d}' | '\\') || last == '`' && next == '`')
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -157,6 +256,50 @@ mod tests {
             let text = "`".repeat(backticks);
             assert!(!code(&text).trim_matches('`').contains("``"), "{backticks}");
             assert_eq!(code_block("", &text).matches("```").count(), 2, "{backticks}");
+        }
+    }
+
+    #[test]
+    #[allow(clippy::indexing_slicing, reason = "a failure here is a failed test")]
+    fn long_text_is_cut_where_it_does_not_hurt() {
+        let lengths = |parts: &[String]| parts.iter().map(|part| part.chars().count()).collect::<Vec<_>>();
+        assert!(split(" \n", 100).is_empty());
+        assert_eq!(split("short ", 100), ["short "]);
+
+        let words = "word ".repeat(100);
+        let parts = split(&words, 100);
+        assert!(lengths(&parts)[..5].iter().all(|length| (80..=100).contains(length)), "{parts:?}");
+        assert_eq!(parts.join(" ").trim_end(), words.trim_end());
+
+        // Lines are better than words.
+        let lines = format!("{}\n{}", "a b ".repeat(15), "c d ".repeat(20));
+        assert!(split(&lines, 100)[1].starts_with("c d"), "{lines}");
+
+        for whole in ["👩‍👩‍👧", "🇩🇪", "<:blob:123456789012345678>", "👍🏽", "e\u{301}", "<@123456789012345678>"]
+        {
+            for before in 0..30 {
+                let parts = split(&format!("{}{}", "x".repeat(before), whole.repeat(30)), 100);
+                let count = parts.iter().map(|part| part.matches(whole).count()).sum::<usize>();
+                assert_eq!(count, 30, "{whole} {parts:?}");
+                assert!(lengths(&parts).iter().all(|length| *length <= 100), "{parts:?}");
+            }
+        }
+        assert_eq!(lengths(&split(&"x".repeat(250), 100)), [96, 96, 58]);
+    }
+
+    #[test]
+    fn code_goes_on_in_the_next_part() {
+        let code: String = (0..40).map(|line| format!("    let x{line} = 1;\n")).collect();
+        for before in 0..120 {
+            let text = format!("{}\n```rust\n{code}```\nafter", "y".repeat(before));
+            let parts = split(&text, 100);
+            for part in &parts {
+                assert!(part.chars().count() <= 100, "{part}");
+                assert_eq!(part.matches("```").count() % 2, 0, "{part}");
+                assert!(!part.contains("```rust\n```"), "{part}");
+            }
+            let lines = parts.iter().flat_map(|part| part.lines()).filter(|line| line.starts_with("    let")).count();
+            assert_eq!(lines, 40, "{parts:?}");
         }
     }
 

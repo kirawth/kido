@@ -742,7 +742,7 @@ impl<S: State> ClientBuilder<S> {
         };
         let (stop, stopped) = watch::channel(false);
         let collectors = Collectors::default();
-        self.wanted.message_collectors = collectors.messages.count.clone();
+        self.wanted.collecting = collectors.collecting.clone();
         let wanted = Arc::new(self.wanted);
         let token: Box<str> = self.token.trim().trim_start_matches("Bot ").into();
         let signing_key = self.signing_key.unwrap_or_else(|| token.as_bytes().to_vec());

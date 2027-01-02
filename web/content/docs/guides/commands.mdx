@@ -43,6 +43,10 @@ Embeds and components are built the same way:
 
 ## Who is notified
 
+Discord takes 2000 characters per message. `ctx.reply_long(text)` cuts a longer text into several messages, or sends it as a file if it is very long. Words, emoji and blocks of code stay whole. `text::split` does the same for other places.
+
+Kido checks the limits of Discord before it sends a message, and the error says which part is too long. `CreateMessage::check` only checks.
+
 A mention of a user or role in a message notifies them. `@everyone` and `@here` do not, because they often come from text that a user typed. A message can decide for itself, and the client for all messages:
 
 <include cwd>samples/src/commands.rs#mentions</include>
